@@ -1,0 +1,363 @@
+package main
+
+import (
+	"bytes"
+	"encoding/xml"
+	"fmt"
+	"html"
+	"strings"
+)
+
+type TallyResponse struct {
+	Created     int    `xml:"BODY>DATA>IMPORTRESULT>CREATED"`
+	Altered     int    `xml:"BODY>DATA>IMPORTRESULT>ALTERED"`
+	LastVchID   int64  `xml:"BODY>DATA>IMPORTRESULT>LASTVCHID"`
+	RemoteID    string `xml:"BODY>DATA>IMPORTRESULT>REMOTEID"`
+	LineError   string `xml:"BODY>DATA>IMPORTRESULT>LINEERROR"`
+	FlatErr     string `xml:"LINEERROR"`
+	BodyErr     string `xml:"BODY>DATA>LINEERROR"`
+	Status      int    `xml:"HEADER>STATUS"`
+	CompanyName string `xml:"BODY>DATA>COMPANY>NAME"`
+	CompanyGUID string `xml:"BODY>DATA>COMPANY>GUID"`
+}
+
+func CheckTallyExportError(raw []byte) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return "empty XML response from Tally"
+	}
+	var parsed TallyResponse
+	if err := xml.Unmarshal(trimmed, &parsed); err != nil {
+		return fmt.Sprintf("malformed Tally XML: %v", err)
+	}
+	if strings.TrimSpace(parsed.LineError) != "" {
+		return strings.TrimSpace(parsed.LineError)
+	}
+	if strings.TrimSpace(parsed.FlatErr) != "" {
+		return strings.TrimSpace(parsed.FlatErr)
+	}
+	if strings.TrimSpace(parsed.BodyErr) != "" {
+		return strings.TrimSpace(parsed.BodyErr)
+	}
+	return ""
+}
+
+func CheckCompanyInfo(raw []byte, expectedName, expectedGUID string) string {
+	var parsed TallyResponse
+	if err := xml.Unmarshal(bytes.TrimSpace(raw), &parsed); err != nil {
+		return ""
+	}
+	if parsed.CompanyGUID != "" && expectedGUID != "" && !strings.EqualFold(strings.TrimSpace(parsed.CompanyGUID), strings.TrimSpace(expectedGUID)) {
+		return fmt.Sprintf("Tally active company GUID mismatch: open=%q expected=%q", parsed.CompanyGUID, expectedGUID)
+	}
+	if parsed.CompanyName != "" && expectedName != "" && !strings.EqualFold(strings.TrimSpace(parsed.CompanyName), strings.TrimSpace(expectedName)) {
+		return fmt.Sprintf("Tally active company mismatch: open=%q expected=%q", parsed.CompanyName, expectedName)
+	}
+	return ""
+}
+
+func BuildCompanyInfoXML() string {
+	return `<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Data</TYPE><ID>CompanyInfo</ID></HEADER></ENVELOPE>`
+}
+
+func BuildExportDeltaXML(fromAlterID int64, companyName string) string {
+	if companyName == "" {
+		companyName = "Acme Distribution Pvt Ltd"
+	}
+	return fmt.Sprintf(`<ENVELOPE>
+  <HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>QuicksilverDeltaVouchers</ID></HEADER>
+  <BODY>
+    <DESC>
+      <STATICVARIABLES><SVCURRENTCOMPANY>%s</SVCURRENTCOMPANY><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT></STATICVARIABLES>
+      <TDL><TDLMESSAGE><COLLECTION NAME="QuicksilverDeltaVouchers"><TYPE>Voucher</TYPE><FETCH>REMOTEID,ALTERID,VOUCHERNUMBER,AMOUNT</FETCH><FILTER>AlterFilter</FILTER></COLLECTION><SYSTEM TYPE="Formula" NAME="AlterFilter">$AlterID > %d</SYSTEM></TDLMESSAGE></TDL>
+    </DESC>
+  </BODY>
+</ENVELOPE>`, html.EscapeString(companyName), fromAlterID)
+}
+
+type TallyDeltaVoucher struct {
+	RemoteID  string  `xml:"REMOTEID"`
+	AlterID   int64   `xml:"ALTERID"`
+	Number    string  `xml:"VOUCHERNUMBER"`
+	NetAmount float64 `xml:"AMOUNT"`
+}
+
+type TallyDeltaLedger struct {
+	GUID           string  `xml:"GUID"`
+	AlterID        int64   `xml:"ALTERID"`
+	Name           string  `xml:"NAME"`
+	Parent         string  `xml:"PARENT"`
+	Phone          string  `xml:"LEDGERPHONE"`
+	GSTIN          string  `xml:"PARTYGSTIN"`
+	CreditLimit    float64 `xml:"CREDITLIMIT"`
+	ClosingBalance float64 `xml:"CLOSINGBALANCE"`
+}
+
+type TallyDeltaItem struct {
+	GUID          string  `xml:"GUID"`
+	AlterID       int64   `xml:"ALTERID"`
+	Name          string  `xml:"NAME"`
+	Parent        string  `xml:"PARENT"`
+	HSNCode       string  `xml:"HSNCODE"`
+	GSTRate       float64 `xml:"GSTRATE"`
+	StandardPrice float64 `xml:"STANDARDPRICE"`
+}
+
+func ParseTallyExportResponse(raw []byte) ([]TallyDeltaVoucher, error) {
+	var env struct {
+		Vouchers []TallyDeltaVoucher `xml:"BODY>DATA>COLLECTION>VOUCHER"`
+	}
+	if err := xml.Unmarshal(bytes.TrimSpace(raw), &env); err != nil {
+		return nil, err
+	}
+	return env.Vouchers, nil
+}
+
+func BuildExportLedgerDeltaXML(fromAlterID int64, companyName string) string {
+	if companyName == "" {
+		companyName = "Acme Distribution Pvt Ltd"
+	}
+	return fmt.Sprintf(`<ENVELOPE>
+  <HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>QuicksilverDeltaLedgers</ID></HEADER>
+  <BODY>
+    <DESC>
+      <STATICVARIABLES><SVCURRENTCOMPANY>%s</SVCURRENTCOMPANY><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT></STATICVARIABLES>
+      <TDL><TDLMESSAGE><COLLECTION NAME="QuicksilverDeltaLedgers"><TYPE>Ledger</TYPE><FETCH>GUID,ALTERID,NAME,PARENT,LEDGERPHONE,PARTYGSTIN,CREDITLIMIT,CLOSINGBALANCE</FETCH><FILTER>AlterFilter</FILTER></COLLECTION><SYSTEM TYPE="Formula" NAME="AlterFilter">$AlterID > %d</SYSTEM></TDLMESSAGE></TDL>
+    </DESC>
+  </BODY>
+</ENVELOPE>`, html.EscapeString(companyName), fromAlterID)
+}
+
+func ParseTallyLedgerExportResponse(raw []byte) ([]TallyDeltaLedger, error) {
+	var env struct {
+		Ledgers []TallyDeltaLedger `xml:"BODY>DATA>COLLECTION>LEDGER"`
+	}
+	if err := xml.Unmarshal(bytes.TrimSpace(raw), &env); err != nil {
+		return nil, err
+	}
+	return env.Ledgers, nil
+}
+
+func BuildExportStockItemDeltaXML(fromAlterID int64, companyName string) string {
+	if companyName == "" {
+		companyName = "Acme Distribution Pvt Ltd"
+	}
+	return fmt.Sprintf(`<ENVELOPE>
+  <HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>QuicksilverDeltaItems</ID></HEADER>
+  <BODY>
+    <DESC>
+      <STATICVARIABLES><SVCURRENTCOMPANY>%s</SVCURRENTCOMPANY><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT></STATICVARIABLES>
+      <TDL><TDLMESSAGE><COLLECTION NAME="QuicksilverDeltaItems"><TYPE>StockItem</TYPE><FETCH>GUID,ALTERID,NAME,PARENT,HSNCODE,GSTRATE,STANDARDPRICE</FETCH><FILTER>AlterFilter</FILTER></COLLECTION><SYSTEM TYPE="Formula" NAME="AlterFilter">$AlterID > %d</SYSTEM></TDLMESSAGE></TDL>
+    </DESC>
+  </BODY>
+</ENVELOPE>`, html.EscapeString(companyName), fromAlterID)
+}
+
+func ParseTallyItemExportResponse(raw []byte) ([]TallyDeltaItem, error) {
+	var env struct {
+		Items []TallyDeltaItem `xml:"BODY>DATA>COLLECTION>STOCKITEM"`
+	}
+	if err := xml.Unmarshal(bytes.TrimSpace(raw), &env); err != nil {
+		return nil, err
+	}
+	return env.Items, nil
+}
+
+func resolveLedgerMapping(mappings map[string]string, key, fallback string) string {
+	if mappings != nil {
+		if v := strings.TrimSpace(mappings[key]); v != "" {
+			return v
+		}
+	}
+	return fallback
+}
+
+func BuildImportVoucherXML(v OutboxVoucher, companyName string, mappings ...map[string]string) string {
+	if companyName == "" {
+		companyName = "Acme Distribution Pvt Ltd"
+	}
+	var lm map[string]string
+	if len(mappings) > 0 {
+		lm = mappings[0]
+	}
+	vDate := strings.ReplaceAll(v.VoucherDate, "-", "")
+	if vDate == "" {
+		vDate = "20261128"
+	}
+	tallyType := "Sales Order"
+	switch v.VoucherType {
+	case "RECEIPT":
+		tallyType = "Receipt"
+	case "SALES_INVOICE", "SALES":
+		tallyType = "Sales"
+	case "DELIVERY_NOTE":
+		tallyType = "Delivery Note"
+	}
+
+	var extraXML strings.Builder
+	for _, line := range v.Lines {
+		taxable := line.LineTotal - (line.CGSTAmount + line.SGSTAmount + line.IGSTAmount)
+		if taxable <= 0 {
+			taxable = line.LineTotal
+		}
+		actualBoxes := line.Boxes + line.FreeBoxes
+		if actualBoxes <= 0 {
+			actualBoxes = 1
+		}
+		billedBoxes := line.Boxes
+		if billedBoxes <= 0 {
+			billedBoxes = actualBoxes
+		}
+		extraXML.WriteString(fmt.Sprintf(`
+            <ALLINVENTORYENTRIES.LIST>
+              <STOCKITEMNAME>%s</STOCKITEMNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <RATE>%.2f/Box</RATE>
+              <ACTUALQTY>%d Box</ACTUALQTY>
+              <BILLEDQTY>%d Box</BILLEDQTY>
+              <AMOUNT>%.2f</AMOUNT>
+            </ALLINVENTORYENTRIES.LIST>`,
+			html.EscapeString(line.ItemName),
+			line.UnitRate,
+			actualBoxes,
+			billedBoxes,
+			taxable,
+		))
+	}
+
+	if v.VoucherType == "RECEIPT" {
+		mode := strings.ToUpper(strings.TrimSpace(v.PaymentMode))
+		counterLedger := resolveLedgerMapping(lm, "cash_ledger", "Cash")
+		if mode == "BANK" || mode == "UPI" || mode == "CHEQUE" || mode == "NEFT" {
+			counterLedger = resolveLedgerMapping(lm, "bank_ledger", "HDFC Bank")
+		}
+		billAlloc := ""
+		if strings.TrimSpace(v.AgstRefNumber) != "" {
+			billAlloc = fmt.Sprintf(`
+              <BILLALLOCATIONS.LIST>
+                <NAME>%s</NAME>
+                <BILLTYPE>Agst Ref</BILLTYPE>
+                <AMOUNT>%.2f</AMOUNT>
+              </BILLALLOCATIONS.LIST>`, html.EscapeString(v.AgstRefNumber), v.NetAmount)
+		}
+		extraXML.WriteString(fmt.Sprintf(`
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>%s</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>%.2f</AMOUNT>%s
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>%s</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <AMOUNT>-%.2f</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>`,
+			html.EscapeString(v.PartyName), v.NetAmount, billAlloc,
+			html.EscapeString(counterLedger), v.NetAmount,
+		))
+	} else {
+		salesLedger := resolveLedgerMapping(lm, "sales_ledger", "Sales - GST")
+		taxableTotal := v.GrossAmount
+		if taxableTotal <= 0 {
+			taxableTotal = v.NetAmount - (v.CGSTTotal + v.SGSTTotal + v.IGSTTotal)
+		}
+		if taxableTotal <= 0 {
+			taxableTotal = v.NetAmount
+		}
+		extraXML.WriteString(fmt.Sprintf(`
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>%s</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <ISPARTYLEDGER>Yes</ISPARTYLEDGER>
+              <AMOUNT>-%.2f</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>%s</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>%.2f</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>`,
+			html.EscapeString(v.PartyName), v.NetAmount,
+			html.EscapeString(salesLedger), taxableTotal,
+		))
+		if v.CGSTTotal > 0 {
+			extraXML.WriteString(fmt.Sprintf(`
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>%s</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>%.2f</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>`, html.EscapeString(resolveLedgerMapping(lm, "cgst_ledger", "Output CGST")), v.CGSTTotal))
+		}
+		if v.SGSTTotal > 0 {
+			extraXML.WriteString(fmt.Sprintf(`
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>%s</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>%.2f</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>`, html.EscapeString(resolveLedgerMapping(lm, "sgst_ledger", "Output SGST")), v.SGSTTotal))
+		}
+		if v.IGSTTotal > 0 {
+			extraXML.WriteString(fmt.Sprintf(`
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>%s</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>%.2f</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>`, html.EscapeString(resolveLedgerMapping(lm, "igst_ledger", "Output IGST")), v.IGSTTotal))
+		}
+	}
+
+	return fmt.Sprintf(`<ENVELOPE>
+  <HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER>
+  <BODY>
+    <IMPORTDATA>
+      <REQUESTDESC>
+        <REPORTNAME>Vouchers</REPORTNAME>
+        <STATICVARIABLES><SVCURRENTCOMPANY>%s</SVCURRENTCOMPANY></STATICVARIABLES>
+      </REQUESTDESC>
+      <REQUESTDATA>
+        <TALLYMESSAGE xmlns:UDF="TallyUDF">
+          <VOUCHER REMOTEID="%s" VCHTYPE="%s" ACTION="Create">
+            <DATE>%s</DATE>
+            <VOUCHERNUMBER>%s</VOUCHERNUMBER>
+            <PARTYLEDGERNAME>%s</PARTYLEDGERNAME>
+            <AMOUNT>%.2f</AMOUNT>%s
+          </VOUCHER>
+        </TALLYMESSAGE>
+      </REQUESTDATA>
+    </IMPORTDATA>
+  </BODY>
+</ENVELOPE>`,
+		html.EscapeString(companyName),
+		html.EscapeString(v.AppSyncTxnID),
+		html.EscapeString(tallyType),
+		html.EscapeString(vDate),
+		html.EscapeString(v.VoucherNumber),
+		html.EscapeString(v.PartyName),
+		v.NetAmount,
+		extraXML.String(),
+	)
+}
+
+func ParseTallyImportResponse(raw []byte, fallbackTxnID string, fallbackAlterID int64) (remoteID string, alterID int64, lineErr string, err error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return "", 0, "", fmt.Errorf("empty tally xml response")
+	}
+	var parsed TallyResponse
+	if xmlErr := xml.Unmarshal(trimmed, &parsed); xmlErr != nil {
+		return "", 0, "", fmt.Errorf("invalid tally xml: %w", xmlErr)
+	}
+	if parsed.LineError != "" {
+		return "", 0, strings.TrimSpace(parsed.LineError), nil
+	}
+	if parsed.FlatErr != "" {
+		return "", 0, strings.TrimSpace(parsed.FlatErr), nil
+	}
+	remoteID = strings.TrimSpace(parsed.RemoteID)
+	if remoteID == "" {
+		remoteID = "TALLY-REM-" + fallbackTxnID
+	}
+	alterID = parsed.LastVchID
+	if alterID <= 0 {
+		alterID = fallbackAlterID
+	}
+	return remoteID, alterID, "", nil
+}

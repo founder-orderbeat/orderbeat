@@ -1,0 +1,539 @@
+package httpapi
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/quicksilver/backend-api/backend/internal/auth"
+	"github.com/quicksilver/backend-api/backend/internal/db"
+)
+
+func (s *Server) handleAuthRefresh(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		RefreshToken string `json:"refresh_token"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.RefreshToken == "" {
+		writeError(w, http.StatusBadRequest, "refresh_token required")
+		return
+	}
+	res, err := s.Auth.RefreshSession(r.Context(), in.RefreshToken)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleGetVoucherDetail(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	voucherID := r.PathValue("id")
+	var detail map[string]any
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		var appTxnID, vType, vNum, vDate, wfState, syncSt, originMode string
+		var partyID, partyName, sourcePrompt, irnStatus, irnHash string
+		var partyCode, partyGSTIN, partyCity, partyArea, partyPhone string
+		var compLegal, compGSTIN, compAddress, compState string
+		var gross, tax, net float64
+		var aiProv, reasonCodes, refIDs json.RawMessage
+		_ = tx.QueryRow(r.Context(), `
+			SELECT legal_name, COALESCE(company_gstin, ''), COALESCE(company_address, ''), COALESCE(state_code, '29')
+			FROM companies WHERE id = $1
+		`, claims.CompanyID).Scan(&compLegal, &compGSTIN, &compAddress, &compState)
+
+		if err := tx.QueryRow(r.Context(), `
+			SELECT v.app_sync_txn_id, v.voucher_type, v.voucher_number, v.voucher_date::text,
+			       v.workflow_state, v.sync_status, v.origin_mode,
+			       COALESCE(v.party_id::text,''), COALESCE(p.name,''),
+			       COALESCE(p.party_code,''), COALESCE(p.gstin,''), COALESCE(p.city_name,''), COALESCE(p.area_name,''), COALESCE(p.phone,''),
+			       v.gross_amount, v.tax_amount, v.net_amount,
+			       COALESCE(v.source_prompt,''),
+			       COALESCE(v.ai_provenance, '{}'::jsonb),
+			       COALESCE(v.rule_reason_codes, '[]'::jsonb),
+			       COALESCE(v.referenced_ids, '[]'::jsonb),
+			       COALESCE((SELECT status FROM invoice_irn_records ir WHERE ir.voucher_id = v.id), ''),
+			       COALESCE((SELECT irn_hash FROM invoice_irn_records ir WHERE ir.voucher_id = v.id), '')
+			FROM vouchers v
+			LEFT JOIN parties p ON p.id = v.party_id
+			WHERE v.id = $1
+		`, voucherID).Scan(
+			&appTxnID, &vType, &vNum, &vDate,
+			&wfState, &syncSt, &originMode,
+			&partyID, &partyName,
+			&partyCode, &partyGSTIN, &partyCity, &partyArea, &partyPhone,
+			&gross, &tax, &net,
+			&sourcePrompt, &aiProv, &reasonCodes, &refIDs,
+			&irnStatus, &irnHash,
+		); err != nil {
+			return fmt.Errorf("voucher not found")
+		}
+
+		type lineDTO struct {
+			LineNo    int     `json:"line_no"`
+			SKU       string  `json:"sku"`
+			ItemName  string  `json:"item_name"`
+			Boxes     int     `json:"boxes"`
+			LoosePcs  int     `json:"loose_pcs"`
+			FreeBoxes int     `json:"free_boxes"`
+			UnitRate  float64 `json:"unit_rate"`
+			GSTRate   float64 `json:"gst_rate"`
+			CGST      float64 `json:"cgst_amount"`
+			SGST      float64 `json:"sgst_amount"`
+			IGST      float64 `json:"igst_amount"`
+			Scheme    string  `json:"scheme_hint"`
+			LineTotal float64 `json:"line_total"`
+		}
+		var lines []lineDTO
+		lRows, err := tx.Query(r.Context(), `
+			SELECT vl.line_no, si.sku, si.name, vl.boxes, vl.loose_pcs, vl.free_boxes,
+			       vl.unit_rate, vl.gst_rate, vl.cgst_amount, vl.sgst_amount, vl.igst_amount,
+			       COALESCE(vl.scheme_hint,''), vl.line_total
+			FROM voucher_lines vl
+			JOIN stock_items si ON si.id = vl.item_id
+			WHERE vl.voucher_id = $1
+			ORDER BY vl.line_no ASC
+		`, voucherID)
+		if err == nil {
+			defer lRows.Close()
+			for lRows.Next() {
+				var l lineDTO
+				if lRows.Scan(&l.LineNo, &l.SKU, &l.ItemName, &l.Boxes, &l.LoosePcs, &l.FreeBoxes,
+					&l.UnitRate, &l.GSTRate, &l.CGST, &l.SGST, &l.IGST, &l.Scheme, &l.LineTotal) == nil {
+					lines = append(lines, l)
+				}
+			}
+		}
+
+		type allocDTO struct {
+			AgstRef     string  `json:"agst_ref_number"`
+			Amount      float64 `json:"allocated_amount"`
+			PaymentMode string  `json:"payment_mode"`
+		}
+		var allocs []allocDTO
+		aRows, err := tx.Query(r.Context(), `
+			SELECT agst_ref_number, allocated_amount, payment_mode
+			FROM receipt_allocations WHERE receipt_voucher_id = $1
+		`, voucherID)
+		if err == nil {
+			defer aRows.Close()
+			for aRows.Next() {
+				var a allocDTO
+				if aRows.Scan(&a.AgstRef, &a.Amount, &a.PaymentMode) == nil {
+					allocs = append(allocs, a)
+				}
+			}
+		}
+
+		detail = map[string]any{
+			"id":                 voucherID,
+			"app_sync_txn_id":    appTxnID,
+			"voucher_type":       vType,
+			"voucher_number":     vNum,
+			"voucher_date":       vDate,
+			"workflow_state":     wfState,
+			"sync_status":        syncSt,
+			"origin_mode":        originMode,
+			"company_legal_name": compLegal,
+			"company_gstin":      compGSTIN,
+			"company_address":    compAddress,
+			"company_state_code": compState,
+			"party_id":           partyID,
+			"party_name":         partyName,
+			"party_code":         partyCode,
+			"party_gstin":        partyGSTIN,
+			"party_city":         partyCity,
+			"party_area":         partyArea,
+			"party_phone":        partyPhone,
+			"gross_amount":       gross,
+			"tax_amount":        tax,
+			"net_amount":        net,
+			"source_prompt":     sourcePrompt,
+			"ai_provenance":     aiProv,
+			"rule_reason_codes": reasonCodes,
+			"referenced_ids":    refIDs,
+			"irn_status":        irnStatus,
+			"irn_hash":          irnHash,
+			"lines":             lines,
+			"allocations":       allocs,
+		}
+		return nil
+	})
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, detail)
+}
+
+func (s *Server) handleAnalyticsRoutes(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	q := r.URL.Query()
+	fromDate := strings.TrimSpace(q.Get("from"))
+	toDate := strings.TrimSpace(q.Get("to"))
+
+	type routeMetric struct {
+		AreaName       string  `json:"area_name"`
+		CityName       string  `json:"city_name"`
+		CommittedSales float64 `json:"committed_sales"`
+		Collections    float64 `json:"collections"`
+		OpenDue        float64 `json:"open_due"`
+		OrderCount     int     `json:"order_count"`
+	}
+	var out []routeMetric
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(r.Context(), `
+			SELECT p.area_name, p.city_name,
+			       COALESCE(SUM(CASE WHEN v.voucher_type IN ('SALES_ORDER','SALES_INVOICE') AND v.workflow_state = 'COMMITTED' THEN v.net_amount ELSE 0 END), 0) AS committed_sales,
+			       COALESCE(SUM(CASE WHEN v.voucher_type = 'RECEIPT' AND v.workflow_state = 'COMMITTED' THEN v.net_amount ELSE 0 END), 0) AS collections,
+			       COALESCE(MAX(area_dues.total_due), 0) AS open_due,
+			       COUNT(CASE WHEN v.voucher_type = 'SALES_ORDER' AND v.workflow_state = 'COMMITTED' THEN 1 END)::int AS order_count
+			FROM parties p
+			LEFT JOIN vouchers v ON v.party_id = p.id
+			  AND ($1 = '' OR v.voucher_date >= $1::date)
+			  AND ($2 = '' OR v.voucher_date <= $2::date)
+			LEFT JOIN (
+				SELECT area_name, SUM(open_due) AS total_due FROM parties GROUP BY area_name
+			) area_dues ON area_dues.area_name = p.area_name
+			GROUP BY p.area_name, p.city_name
+			ORDER BY committed_sales DESC, open_due DESC
+		`, fromDate, toDate)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var rm routeMetric
+			if err := rows.Scan(&rm.AreaName, &rm.CityName, &rm.CommittedSales, &rm.Collections, &rm.OpenDue, &rm.OrderCount); err != nil {
+				return err
+			}
+			out = append(out, rm)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+}
+
+func (s *Server) handleAnalyticsTimeseries(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	type tsPoint struct {
+		Date        string  `json:"date"`
+		Sales       float64 `json:"sales"`
+		Collections float64 `json:"collections"`
+	}
+	var out []tsPoint
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(r.Context(), `
+			SELECT voucher_date::text,
+			       COALESCE(SUM(CASE WHEN voucher_type IN ('SALES_ORDER','SALES_INVOICE') AND workflow_state = 'COMMITTED' THEN net_amount ELSE 0 END), 0),
+			       COALESCE(SUM(CASE WHEN voucher_type = 'RECEIPT' AND workflow_state = 'COMMITTED' THEN net_amount ELSE 0 END), 0)
+			FROM vouchers
+			WHERE workflow_state = 'COMMITTED'
+			GROUP BY voucher_date
+			ORDER BY voucher_date ASC
+			LIMIT 30
+		`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var pt tsPoint
+			if err := rows.Scan(&pt.Date, &pt.Sales, &pt.Collections); err != nil {
+				return err
+			}
+			out = append(out, pt)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+}
+
+// handleSyncBootstrap returns all offline master data needed for Mobile cold-start SQLite caching.
+func (s *Server) handleSyncBootstrap(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	var payload map[string]any
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		var compState string
+		var geofenceM int = 150
+		var reqPhoto bool = true
+		_ = tx.QueryRow(r.Context(), `SELECT state_code FROM companies WHERE id = $1`, claims.CompanyID).Scan(&compState)
+		_ = tx.QueryRow(r.Context(), `SELECT geofence_radius_m, require_shop_closed_photo FROM company_policies WHERE company_id = $1`, claims.CompanyID).Scan(&geofenceM, &reqPhoto)
+
+		type partyRow struct {
+			ID          string   `json:"id"`
+			PartyCode   string   `json:"party_code"`
+			Name        string   `json:"name"`
+			CityName    string   `json:"city_name"`
+			AreaName    string   `json:"area_name"`
+			StateCode   string   `json:"state_code"`
+			CreditLimit float64  `json:"credit_limit"`
+			OpenDue     float64  `json:"open_due"`
+			GeoLat      *float64 `json:"geo_lat"`
+			GeoLng      *float64 `json:"geo_lng"`
+			GeoRadiusM  int      `json:"geo_radius_m"`
+		}
+		var parties []partyRow
+		pRows, err := tx.Query(r.Context(), `
+			SELECT id::text, party_code, name, city_name, area_name, state_code, credit_limit, open_due, geo_lat, geo_lng, geo_radius_m
+			FROM parties WHERE is_active = TRUE ORDER BY name
+		`)
+		if err != nil {
+			return err
+		}
+		for pRows.Next() {
+			var p partyRow
+			if pRows.Scan(&p.ID, &p.PartyCode, &p.Name, &p.CityName, &p.AreaName, &p.StateCode, &p.CreditLimit, &p.OpenDue, &p.GeoLat, &p.GeoLng, &p.GeoRadiusM) == nil {
+				parties = append(parties, p)
+			}
+		}
+		pRows.Close()
+
+		type itemRow struct {
+			ID            string  `json:"id"`
+			SKU           string  `json:"sku"`
+			Name          string  `json:"name"`
+			StockGroup    string  `json:"stock_group"`
+			GSTRate       float64 `json:"gst_rate"`
+			BoxQty        int     `json:"box_qty"`
+			WholesaleRate float64 `json:"wholesale_rate"`
+		}
+		var items []itemRow
+		iRows, err := tx.Query(r.Context(), `
+			SELECT id::text, sku, name, stock_group, gst_rate, box_qty, wholesale_rate FROM stock_items ORDER BY name
+		`)
+		if err != nil {
+			return err
+		}
+		for iRows.Next() {
+			var it itemRow
+			if iRows.Scan(&it.ID, &it.SKU, &it.Name, &it.StockGroup, &it.GSTRate, &it.BoxQty, &it.WholesaleRate) == nil {
+				items = append(items, it)
+			}
+		}
+		iRows.Close()
+
+		type slabRow struct {
+			SKU       string `json:"sku"`
+			Code      string `json:"scheme_code"`
+			MinBoxes  int    `json:"min_boxes"`
+			FreeBoxes int    `json:"free_boxes"`
+		}
+		var slabs []slabRow
+		sRows, err := tx.Query(r.Context(), `
+			SELECT si.sku, ss.scheme_code, ss.min_boxes, ss.free_boxes
+			FROM scheme_slabs ss JOIN stock_items si ON si.id = ss.item_id
+			WHERE ss.is_active = TRUE
+		`)
+		if err == nil {
+			for sRows.Next() {
+				var sc slabRow
+				if sRows.Scan(&sc.SKU, &sc.Code, &sc.MinBoxes, &sc.FreeBoxes) == nil {
+					slabs = append(slabs, sc)
+				}
+			}
+			sRows.Close()
+		}
+
+		payload = map[string]any{
+			"company_state_code":        compState,
+			"geofence_radius_m":         geofenceM,
+			"require_shop_closed_photo": reqPhoto,
+			"parties":                   parties,
+			"items":                     items,
+			"scheme_slabs":              slabs,
+		}
+		return nil
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, payload)
+}
+
+func (s *Server) handleAgentKeys(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if claims.Role != "ADMIN" && !claims.CanManageSync {
+		writeError(w, http.StatusForbidden, "admin or sync delegation required")
+		return
+	}
+	if r.Method == http.MethodPost {
+		var in struct {
+			Label string `json:"label"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		if in.Label == "" {
+			in.Label = "Primary Tally LAN Bridge"
+		}
+		rawBytes := make([]byte, 24)
+		_, _ = rand.Read(rawBytes)
+		plainToken := "qsa_" + hex.EncodeToString(rawBytes)
+		prefix := plainToken[:12]
+		id := uuid.NewString()
+		err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+			_, err := tx.Exec(r.Context(), `
+				INSERT INTO agent_credentials (id, company_id, label, token_prefix, token_hash, created_by)
+				VALUES ($1,$2,$3,$4,$5,$6)
+			`, id, claims.CompanyID, in.Label, prefix, hashAgentToken(plainToken), claims.UserID)
+			if err != nil {
+				return err
+			}
+			return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "AGENT_KEY_CREATED", "AGENT_CREDENTIAL", id, map[string]any{"label": in.Label})
+		})
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"id": id, "label": in.Label, "token": plainToken, "prefix": prefix})
+		return
+	}
+
+	type keyDTO struct {
+		ID         string `json:"id"`
+		Label      string `json:"label"`
+		Prefix     string `json:"token_prefix"`
+		Status     string `json:"status"`
+		LastSeenAt string `json:"last_seen_at"`
+	}
+	var out []keyDTO
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(r.Context(), `
+			SELECT id::text, label, token_prefix, status, COALESCE(last_seen_at::text,'')
+			FROM agent_credentials ORDER BY created_at DESC
+		`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var k keyDTO
+			if rows.Scan(&k.ID, &k.Label, &k.Prefix, &k.Status, &k.LastSeenAt) == nil {
+				out = append(out, k)
+			}
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+}
+
+func (s *Server) handleRevokeAgentKey(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if claims.Role != "ADMIN" && !claims.CanManageSync {
+		writeError(w, http.StatusForbidden, "admin or sync delegation required")
+		return
+	}
+	keyID := r.PathValue("id")
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(), `UPDATE agent_credentials SET status = 'REVOKED' WHERE id = $1`, keyID)
+		return err
+	})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": keyID, "status": "REVOKED"})
+}
+
+func (s *Server) handleAdminDevices(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	type devDTO struct {
+		ID          string `json:"id"`
+		UserID      string `json:"user_id"`
+		UserName    string `json:"user_name"`
+		DeviceLabel string `json:"device_label"`
+		Status      string `json:"status"`
+		LastSeenAt  string `json:"last_seen_at"`
+	}
+	var out []devDTO
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(r.Context(), `
+			SELECT ud.id::text, ud.user_id::text, u.full_name, ud.device_label, ud.status, COALESCE(ud.last_seen_at::text,'')
+			FROM user_devices ud JOIN users u ON u.id = ud.user_id
+			ORDER BY ud.last_seen_at DESC NULLS LAST
+		`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var d devDTO
+			if rows.Scan(&d.ID, &d.UserID, &d.UserName, &d.DeviceLabel, &d.Status, &d.LastSeenAt) == nil {
+				out = append(out, d)
+			}
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+}
+
+func (s *Server) handleRevokeDevice(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if claims.Role != "ADMIN" {
+		writeError(w, http.StatusForbidden, "admin role required")
+		return
+	}
+	devID := r.PathValue("id")
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(), `UPDATE user_devices SET status = 'REVOKED' WHERE id = $1`, devID)
+		if err != nil {
+			return err
+		}
+		_, _ = tx.Exec(r.Context(), `UPDATE user_sessions SET state = 'REVOKED', logged_out_at = NOW() WHERE device_id = $1 AND state = 'LOGGED_IN'`, devID)
+		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "DEVICE_REVOKED", "USER_DEVICE", devID, map[string]any{})
+	})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"device_id": devID, "status": "REVOKED"})
+}
+
+func (s *Server) handleMediaUpload(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if err := os.MkdirAll(s.Cfg.MediaDir, 0o750); err != nil {
+		writeError(w, http.StatusInternalServerError, "media storage init failed")
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 5<<20)) // 5MB cap
+	if err != nil || len(body) == 0 {
+		writeError(w, http.StatusBadRequest, "non-empty media body required")
+		return
+	}
+	contentType := r.Header.Get("Content-Type")
+	if contentType == "" {
+		contentType = "image/jpeg"
+	}
+	objKey := fmt.Sprintf("%s_%s.jpg", claims.CompanyID[:8], uuid.NewString()[:12])
+	targetPath := filepath.Join(s.Cfg.MediaDir, objKey)
+	if err := os.WriteFile(targetPath, body, 0o640); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed writing media")
+		return
+	}
+	err = s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(), `
+			INSERT INTO media_objects (company_id, object_key, content_type, byte_size, uploaded_by)
+			VALUES ($1,$2,$3,$4,$5)
+		`, claims.CompanyID, objKey, contentType, len(body), claims.UserID)
+		return err
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"object_key": objKey, "byte_size": len(body)})
+}

@@ -1,0 +1,888 @@
+package httpapi
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/quicksilver/backend-api/backend/internal/ai"
+	"github.com/quicksilver/backend-api/backend/internal/auth"
+	"github.com/quicksilver/backend-api/backend/internal/config"
+	"github.com/quicksilver/backend-api/backend/internal/db"
+	"github.com/quicksilver/backend-api/backend/internal/licensing"
+)
+
+type Server struct {
+	Cfg            config.Config
+	Store          *db.Store
+	Auth           *auth.Service
+	AI             *ai.Service
+	LicensePubKey  ed25519.PublicKey
+	LicensePrivKey ed25519.PrivateKey
+	Mux            *http.ServeMux
+}
+
+func NewServer(cfg config.Config, store *db.Store) *Server {
+	var pubKey ed25519.PublicKey
+	var privKey ed25519.PrivateKey
+	if cfg.LicensePublicKeyB64 != "" {
+		if raw, err := base64.StdEncoding.DecodeString(cfg.LicensePublicKeyB64); err == nil && len(raw) == ed25519.PublicKeySize {
+			pubKey = ed25519.PublicKey(raw)
+		}
+	}
+	if cfg.LicensePrivateKeyB64 != "" {
+		if raw, err := base64.StdEncoding.DecodeString(cfg.LicensePrivateKeyB64); err == nil && len(raw) == ed25519.PrivateKeySize {
+			privKey = ed25519.PrivateKey(raw)
+			if len(pubKey) == 0 {
+				pubKey = privKey.Public().(ed25519.PublicKey)
+			}
+		}
+	}
+	if cfg.AppEnv == "dev" && len(privKey) == 0 && len(pubKey) == 0 {
+		if genPub, genPriv, err := ed25519.GenerateKey(rand.Reader); err == nil {
+			pubKey = genPub
+			privKey = genPriv
+		}
+	}
+	provider := selectAIProvider(cfg)
+	s := &Server{
+		Cfg:            cfg,
+		Store:          store,
+		Auth:           auth.NewService(store, cfg),
+		AI:             ai.NewService(store, provider),
+		LicensePubKey:  pubKey,
+		LicensePrivKey: privKey,
+		Mux:            http.NewServeMux(),
+	}
+	s.registerRoutes()
+	return s
+}
+
+func selectAIProvider(cfg config.Config) ai.Provider {
+	switch strings.ToLower(strings.TrimSpace(cfg.AIProvider)) {
+	case "gemini":
+		if cfg.GeminiAPIKey != "" {
+			return ai.NewGeminiProvider(cfg.GeminiAPIKey, cfg.GeminiModel)
+		}
+		return nil
+	case "openai":
+		if cfg.OpenAIAPIKey != "" {
+			return ai.NewOpenAIProvider(cfg.OpenAIAPIKey, cfg.OpenAIBaseURL, cfg.OpenAIModel)
+		}
+		return nil
+	case "anthropic":
+		if cfg.AnthropicAPIKey != "" {
+			return ai.NewAnthropicProvider(cfg.AnthropicAPIKey, cfg.AnthropicModel)
+		}
+		return nil
+	case "fallback":
+		return nil
+	default: // "auto" or unset: pick first configured provider
+		if cfg.GeminiAPIKey != "" {
+			return ai.NewGeminiProvider(cfg.GeminiAPIKey, cfg.GeminiModel)
+		}
+		if cfg.OpenAIAPIKey != "" {
+			return ai.NewOpenAIProvider(cfg.OpenAIAPIKey, cfg.OpenAIBaseURL, cfg.OpenAIModel)
+		}
+		if cfg.AnthropicAPIKey != "" {
+			return ai.NewAnthropicProvider(cfg.AnthropicAPIKey, cfg.AnthropicModel)
+		}
+		return nil
+	}
+}
+
+func (s *Server) Handler() http.Handler {
+	return s.withProductionMiddleware(s.Mux)
+}
+
+func withCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Idempotency-Key, X-Payload-Hash")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) registerRoutes() {
+	s.Mux.HandleFunc("GET /healthz", s.handleHealth)
+	s.Mux.HandleFunc("GET /readyz", s.handleReady)
+	s.Mux.HandleFunc("GET /v1/workspace/resolve", s.handleWorkspaceResolve)
+
+	s.Mux.HandleFunc("POST /v1/auth/otp/request", s.handleOTPRequest)
+	s.Mux.HandleFunc("POST /v1/auth/otp/verify", s.handleOTPVerify)
+	s.Mux.HandleFunc("POST /v1/auth/refresh", s.handleAuthRefresh)
+	s.Mux.HandleFunc("POST /v1/auth/logout", s.requireAuth(s.handleLogout))
+
+	s.Mux.HandleFunc("POST /v1/shifts/start", s.requireAuth(s.handleShiftStart))
+	s.Mux.HandleFunc("POST /v1/shifts/end", s.requireAuth(s.handleShiftEnd))
+	s.Mux.HandleFunc("GET /v1/presence", s.requireAuth(s.handlePresence))
+
+	s.Mux.HandleFunc("GET /v1/parties", s.requireAuth(s.handleListParties))
+	s.Mux.HandleFunc("POST /v1/parties", s.requireAuth(s.handleCreateParty))
+	s.Mux.HandleFunc("GET /v1/items", s.requireAuth(s.handleListItems))
+	s.Mux.HandleFunc("POST /v1/items", s.requireAuth(s.handleCreateItem))
+	s.Mux.HandleFunc("GET /v1/batches", s.requireAuth(s.handleListBatches))
+	s.Mux.HandleFunc("GET /v1/master-aliases", s.requireAuth(s.handleListAliases))
+	s.Mux.HandleFunc("POST /v1/master-aliases", s.requireAuth(s.handleCreateAlias))
+
+	s.Mux.HandleFunc("GET /v1/vouchers", s.requireAuth(s.handleListVouchers))
+	s.Mux.HandleFunc("GET /v1/vouchers/{id}", s.requireAuth(s.handleGetVoucherDetail))
+	s.Mux.HandleFunc("POST /v1/orders", s.requireAuth(s.handleCreateOrder))
+	s.Mux.HandleFunc("POST /v1/vouchers/{id}/approve", s.requireAuth(s.handleApproveVoucher))
+	s.Mux.HandleFunc("POST /v1/vouchers/{id}/hold", s.requireAuth(s.handleHoldVoucher))
+	s.Mux.HandleFunc("POST /v1/receipts", s.requireAuth(s.handleCreateReceipt))
+	s.Mux.HandleFunc("POST /v1/visits", s.requireAuth(s.handleLogVisit))
+	s.Mux.HandleFunc("POST /v1/deliveries/pod", s.requireAuth(s.handleDeliveryPOD))
+	s.Mux.HandleFunc("POST /v1/deliveries/van-eod", s.requireAuth(s.handleVanEOD))
+	s.Mux.HandleFunc("GET /v1/expenses", s.requireAuth(s.handleListExpenses))
+	s.Mux.HandleFunc("POST /v1/expenses", s.requireAuth(s.handleCreateExpense))
+	s.Mux.HandleFunc("POST /v1/expenses/{id}/review", s.requireAuth(s.handleReviewExpense))
+
+	s.Mux.HandleFunc("POST /v1/routes/optimize", s.requireAuth(s.handleOptimizeRoute))
+	s.Mux.HandleFunc("GET /v1/territories", s.requireAuth(s.handleTerritories))
+	s.Mux.HandleFunc("POST /v1/territories", s.requireAuth(s.handleTerritories))
+	s.Mux.HandleFunc("GET /v1/vans", s.requireAuth(s.handleVans))
+	s.Mux.HandleFunc("POST /v1/vans", s.requireAuth(s.handleVans))
+	s.Mux.HandleFunc("GET /v1/routes", s.requireAuth(s.handleRoutes))
+	s.Mux.HandleFunc("POST /v1/routes", s.requireAuth(s.handleRoutes))
+	s.Mux.HandleFunc("POST /v1/routes/reassign", s.requireAuth(s.handleRouteReassign))
+	s.Mux.HandleFunc("PUT /v1/routes/{id}/stops", s.requireAuth(s.handleSaveRouteStops))
+	s.Mux.HandleFunc("GET /v1/invoices/irn", s.requireAuth(s.handleListIRNs))
+	s.Mux.HandleFunc("POST /v1/invoices/{id}/irn-cancel", s.requireAuth(s.handleIRNCancelOrCreditNote))
+	s.Mux.HandleFunc("GET /v1/analytics/summary", s.requireAuth(s.handleAnalyticsSummary))
+	s.Mux.HandleFunc("GET /v1/analytics/routes", s.requireAuth(s.handleAnalyticsRoutes))
+	s.Mux.HandleFunc("GET /v1/analytics/timeseries", s.requireAuth(s.handleAnalyticsTimeseries))
+	s.Mux.HandleFunc("GET /v1/analytics/pins", s.requireAuth(s.handleAnalyticsPins))
+	s.Mux.HandleFunc("POST /v1/analytics/pins", s.requireAuth(s.handleAnalyticsPins))
+	s.Mux.HandleFunc("DELETE /v1/analytics/pins/{id}", s.requireAuth(s.handleDeleteAnalyticsPin))
+	s.Mux.HandleFunc("GET /v1/sync/bootstrap", s.requireAuth(s.handleSyncBootstrap))
+	s.Mux.HandleFunc("POST /v1/media/upload", s.requireAuth(s.handleMediaUpload))
+	s.Mux.HandleFunc("GET /v1/audit-events", s.requireAuth(s.handleAuditEvents))
+	s.Mux.HandleFunc("GET /v1/auth/logs", s.requireAuth(s.handleAuthLogs))
+	s.Mux.HandleFunc("GET /v1/auth/passkeys", s.requireAuth(s.handlePasskeys))
+	s.Mux.HandleFunc("POST /v1/auth/passkeys", s.requireAuth(s.handlePasskeys))
+	s.Mux.HandleFunc("GET /v1/super-admin/tenants", s.requireAuth(s.handleSuperAdminTenants))
+	s.Mux.HandleFunc("POST /v1/super-admin/tenants", s.requireAuth(s.handleSuperAdminTenants))
+	s.Mux.HandleFunc("PATCH /v1/super-admin/tenants", s.requireAuth(s.handleSuperAdminTenants))
+	s.Mux.HandleFunc("POST /v1/super-admin/tenants/{id}/license", s.requireAuth(s.handleSuperAdminTenantLicense))
+
+	s.Mux.HandleFunc("GET /v1/admin/license", s.requireAuth(s.handleGetLicense))
+	s.Mux.HandleFunc("POST /v1/admin/license", s.requireAuth(s.handleUploadLicense))
+	s.Mux.HandleFunc("GET /v1/admin/policies", s.requireAuth(s.handleAdminPolicies))
+	s.Mux.HandleFunc("PUT /v1/admin/policies", s.requireAuth(s.handleAdminPolicies))
+	s.Mux.HandleFunc("GET /v1/admin/users", s.requireAuth(s.handleAdminUsers))
+	s.Mux.HandleFunc("POST /v1/admin/users", s.requireAuth(s.handleAdminUsers))
+	s.Mux.HandleFunc("PATCH /v1/admin/users/{id}", s.requireAuth(s.handleAdminPatchUser))
+	s.Mux.HandleFunc("GET /v1/admin/agent-keys", s.requireAuth(s.handleAgentKeys))
+	s.Mux.HandleFunc("POST /v1/admin/agent-keys", s.requireAuth(s.handleAgentKeys))
+	s.Mux.HandleFunc("POST /v1/admin/agent-keys/{id}/revoke", s.requireAuth(s.handleRevokeAgentKey))
+	s.Mux.HandleFunc("GET /v1/admin/devices", s.requireAuth(s.handleAdminDevices))
+	s.Mux.HandleFunc("POST /v1/admin/devices/{id}/revoke", s.requireAuth(s.handleRevokeDevice))
+	s.Mux.HandleFunc("POST /v1/admin/fy-split", s.requireAuth(s.handleAdminFYSplit))
+
+	s.Mux.HandleFunc("POST /v1/sync/heartbeat", s.handleSyncHeartbeat)
+	s.Mux.HandleFunc("GET /v1/sync/agent/watermarks", s.handleAgentWatermarks)
+	s.Mux.HandleFunc("GET /v1/sync/outbox/pending", s.handleOutboxPending)
+	s.Mux.HandleFunc("POST /v1/sync/outbox/{txnID}/ack", s.handleOutboxAck)
+	s.Mux.HandleFunc("POST /v1/sync/pull", s.handleSyncPull)
+	s.Mux.HandleFunc("POST /v1/sync/halt", s.handleSyncHalt)
+	s.Mux.HandleFunc("POST /v1/sync/resume", s.requireAuth(s.handleSyncResume))
+	s.Mux.HandleFunc("GET /v1/sync/watermarks", s.requireAuth(s.handleSyncWatermarks))
+	s.Mux.HandleFunc("GET /v1/sync/conflicts", s.requireAuth(s.handleListConflicts))
+	s.Mux.HandleFunc("POST /v1/sync/conflicts/{id}/resolve", s.requireAuth(s.handleResolveConflict))
+	s.Mux.HandleFunc("GET /v1/sync/dlq", s.requireAuth(s.handleListDLQ))
+	s.Mux.HandleFunc("POST /v1/sync/dlq/{id}/retry", s.requireAuth(s.handleRetryDLQ))
+	s.Mux.HandleFunc("POST /v1/sync/vouchers/idempotent", s.handleIdempotentVoucherSync)
+	s.Mux.HandleFunc("POST /v1/ai/drafts/sales-order", s.handleAIDraftOrder)
+	s.Mux.HandleFunc("POST /v1/ai/drafts/receipt", s.requireAuth(s.handleAIDraftReceipt))
+	s.Mux.HandleFunc("GET /v1/ai/proposals", s.requireAuth(s.handleAIProposals))
+	s.Mux.HandleFunc("POST /v1/ai/proposals/{id}/commit", s.requireAuth(s.handleCommitAIProposal))
+	s.Mux.HandleFunc("GET /v1/ai/growth-suggestions", s.requireAuth(s.handleAIGrowthSuggestions))
+	s.Mux.HandleFunc("POST /v1/ai/sync-triage", s.requireAuth(s.handleAISyncTriage))
+	s.Mux.HandleFunc("POST /v1/ai/analytics/query", s.requireAuth(s.handleAIAnalyticsQuery))
+	s.Mux.HandleFunc("GET /v1/ai/usage", s.requireAuth(s.handleAIUsage))
+}
+
+type authedHandler func(w http.ResponseWriter, r *http.Request, claims *auth.Claims)
+
+func (s *Server) requireAuth(fn authedHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		claims, err := s.Auth.AuthenticateRequest(r)
+		if err != nil {
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		fn(w, r, claims)
+	}
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	var latestAlterID int64 = 48963
+	var lastUpdated string
+	_ = s.Store.Pool.QueryRow(r.Context(), `
+		SELECT COALESCE(MAX(last_alter_id), 48963), COALESCE(TO_CHAR(MAX(updated_at), 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '')
+		FROM sync_stream_watermarks
+	`).Scan(&latestAlterID, &lastUpdated)
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":          "ok",
+		"service":         "quicksilver-backend-api",
+		"latest_alter_id": latestAlterID,
+		"last_heartbeat":  lastUpdated,
+	})
+}
+
+func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
+	if err := s.Store.Pool.Ping(r.Context()); err != nil {
+		writeError(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ready"})
+}
+
+func (s *Server) handleWorkspaceResolve(w http.ResponseWriter, r *http.Request) {
+	code := strings.TrimSpace(r.URL.Query().Get("code"))
+	if code == "" {
+		writeError(w, http.StatusBadRequest, "code query parameter is required")
+		return
+	}
+	var id, legalName, fyLabel, licenseStatus string
+	var isReadOnly, retailerEnabled bool
+	err := s.Store.Pool.QueryRow(r.Context(), `
+		SELECT id::text, legal_name, fy_label, is_read_only, retailer_portal_enabled, license_status
+		FROM companies
+		WHERE UPPER(workspace_code) = UPPER($1) OR UPPER(code) = UPPER($1)
+	`, code).Scan(&id, &legalName, &fyLabel, &isReadOnly, &retailerEnabled, &licenseStatus)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "workspace not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"company_id":              id,
+		"workspace_code":          strings.ToUpper(code),
+		"legal_name":              legalName,
+		"fy_label":                fyLabel,
+		"is_read_only":            isReadOnly,
+		"retailer_portal_enabled": retailerEnabled,
+		"license_status":          licenseStatus,
+	})
+}
+
+func (s *Server) handleOTPRequest(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		PhoneE164 string `json:"phone_e164"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	res, err := s.Auth.RequestOTP(r.Context(), body.PhoneE164)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleOTPVerify(w http.ResponseWriter, r *http.Request) {
+	var in auth.VerifyOTPInput
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	res, err := s.Auth.VerifyOTPAndBind(r.Context(), in)
+	if err != nil {
+		code := http.StatusUnauthorized
+		if errors.Is(err, auth.ErrForbidden) {
+			code = http.StatusForbidden
+		}
+		writeError(w, code, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	var body struct {
+		PendingWALCount int  `json:"pending_wal_count"`
+		Force           bool `json:"force"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	if err := s.Auth.Logout(r.Context(), claims, body.PendingWALCount, body.Force); err != nil {
+		if errors.Is(err, auth.ErrWALPendingWarn) {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"error":             "WAL_PENDING_WARNING",
+				"message":           err.Error(),
+				"pending_wal_count": body.PendingWALCount,
+			})
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "LOGGED_OUT"})
+}
+
+func (s *Server) handleShiftStart(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	var body struct {
+		CityName string `json:"city_name"`
+		AreaName string `json:"area_name"`
+		VanLabel string `json:"van_label"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if body.CityName == "" {
+		body.CityName = "Bengaluru"
+	}
+	if body.AreaName == "" {
+		body.AreaName = "Indiranagar East"
+	}
+	shiftID := uuid.NewString()
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(), `
+			UPDATE field_shifts SET status = 'SHIFT_ENDED', ended_at = NOW()
+			WHERE company_id = $1 AND user_id = $2 AND status = 'SHIFT_ACTIVE'
+		`, claims.CompanyID, claims.UserID)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(r.Context(), `
+			INSERT INTO field_shifts (id, company_id, user_id, city_name, area_name, van_label, status)
+			VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), 'SHIFT_ACTIVE')
+		`, shiftID, claims.CompanyID, claims.UserID, body.CityName, body.AreaName, body.VanLabel)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(r.Context(), `
+			INSERT INTO auth_login_logs (company_id, user_id, device_id, session_id, action, detail)
+			VALUES ($1, $2, $3, $4, 'SHIFT_STARTED', $5)
+		`, claims.CompanyID, claims.UserID, claims.DeviceID, claims.SessionID, body.CityName+" -> "+body.AreaName)
+		return err
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"shift_id": shiftID, "status": "SHIFT_ACTIVE"})
+}
+
+func (s *Server) handleShiftEnd(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(), `
+			UPDATE field_shifts SET status = 'SHIFT_ENDED', ended_at = NOW()
+			WHERE company_id = $1 AND user_id = $2 AND status = 'SHIFT_ACTIVE'
+		`, claims.CompanyID, claims.UserID)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(r.Context(), `
+			INSERT INTO auth_login_logs (company_id, user_id, device_id, session_id, action, detail)
+			VALUES ($1, $2, $3, $4, 'SHIFT_ENDED', 'Shift ended by user')
+		`, claims.CompanyID, claims.UserID, claims.DeviceID, claims.SessionID)
+		return err
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "SHIFT_ENDED"})
+}
+
+func parsePagination(r *http.Request, defaultLimit, maxLimit int) (int, int) {
+	q := r.URL.Query()
+	limit := defaultLimit
+	offset := 0
+	if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	if limit > maxLimit {
+		limit = maxLimit
+	}
+	if raw := strings.TrimSpace(q.Get("offset")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
+			offset = n
+		}
+	}
+	return limit, offset
+}
+
+func (s *Server) handleListParties(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	limit, offset := parsePagination(r, 50, 200)
+	searchQ := strings.TrimSpace(r.URL.Query().Get("q"))
+	type partyDTO struct {
+		ID             string   `json:"id"`
+		PartyCode      string   `json:"party_code"`
+		Name           string   `json:"name"`
+		CityName       string   `json:"city_name"`
+		AreaName       string   `json:"area_name"`
+		CreditLimit    float64  `json:"credit_limit"`
+		OpenDue        float64  `json:"open_due"`
+		DaysSinceOrder int      `json:"days_since_order"`
+		GeoLat         *float64 `json:"geo_lat"`
+		GeoLng         *float64 `json:"geo_lng"`
+		GeoRadiusM     int      `json:"geo_radius_m"`
+	}
+	items := make([]partyDTO, 0)
+	var total int
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(r.Context(), `
+			SELECT count(*)
+			FROM parties
+			WHERE ($1 = '' OR LOWER(name) LIKE '%' || LOWER($1) || '%' OR LOWER(party_code) LIKE '%' || LOWER($1) || '%' OR LOWER(city_name) LIKE '%' || LOWER($1) || '%')
+		`, searchQ).Scan(&total); err != nil {
+			return err
+		}
+		rows, err := tx.Query(r.Context(), `
+			SELECT id::text, party_code, name, city_name, area_name, credit_limit, open_due, days_since_order, geo_lat, geo_lng, geo_radius_m
+			FROM parties
+			WHERE ($1 = '' OR LOWER(name) LIKE '%' || LOWER($1) || '%' OR LOWER(party_code) LIKE '%' || LOWER($1) || '%' OR LOWER(city_name) LIKE '%' || LOWER($1) || '%')
+			ORDER BY name ASC
+			LIMIT $2 OFFSET $3
+		`, searchQ, limit, offset)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var p partyDTO
+			if err := rows.Scan(&p.ID, &p.PartyCode, &p.Name, &p.CityName, &p.AreaName, &p.CreditLimit, &p.OpenDue, &p.DaysSinceOrder, &p.GeoLat, &p.GeoLng, &p.GeoRadiusM); err != nil {
+				return err
+			}
+			items = append(items, p)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "limit": limit, "offset": offset})
+}
+
+func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	limit, offset := parsePagination(r, 50, 200)
+	searchQ := strings.TrimSpace(r.URL.Query().Get("q"))
+	type itemDTO struct {
+		ID            string  `json:"id"`
+		SKU           string  `json:"sku"`
+		Name          string  `json:"name"`
+		StockGroup    string  `json:"stock_group"`
+		GSTRate       float64 `json:"gst_rate"`
+		BoxQty        int     `json:"box_qty"`
+		WholesaleRate float64 `json:"wholesale_rate"`
+	}
+	items := make([]itemDTO, 0)
+	var total int
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(r.Context(), `
+			SELECT count(*)
+			FROM stock_items
+			WHERE ($1 = '' OR LOWER(name) LIKE '%' || LOWER($1) || '%' OR LOWER(sku) LIKE '%' || LOWER($1) || '%' OR LOWER(stock_group) LIKE '%' || LOWER($1) || '%')
+		`, searchQ).Scan(&total); err != nil {
+			return err
+		}
+		rows, err := tx.Query(r.Context(), `
+			SELECT id::text, sku, name, stock_group, gst_rate, box_qty, wholesale_rate
+			FROM stock_items
+			WHERE ($1 = '' OR LOWER(name) LIKE '%' || LOWER($1) || '%' OR LOWER(sku) LIKE '%' || LOWER($1) || '%' OR LOWER(stock_group) LIKE '%' || LOWER($1) || '%')
+			ORDER BY name ASC
+			LIMIT $2 OFFSET $3
+		`, searchQ, limit, offset)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var it itemDTO
+			if err := rows.Scan(&it.ID, &it.SKU, &it.Name, &it.StockGroup, &it.GSTRate, &it.BoxQty, &it.WholesaleRate); err != nil {
+				return err
+			}
+			items = append(items, it)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "limit": limit, "offset": offset})
+}
+
+func (s *Server) handleListVouchers(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	limit, offset := parsePagination(r, 50, 200)
+	q := r.URL.Query()
+	fromDate := strings.TrimSpace(q.Get("from"))
+	toDate := strings.TrimSpace(q.Get("to"))
+	vType := strings.TrimSpace(q.Get("type"))
+	syncStatus := strings.TrimSpace(q.Get("sync_status"))
+	wfState := strings.TrimSpace(q.Get("workflow_state"))
+	searchQ := strings.TrimSpace(q.Get("q"))
+
+	type voucherDTO struct {
+		ID            string  `json:"id"`
+		AppSyncTxnID  string  `json:"app_sync_txn_id"`
+		VoucherType   string  `json:"voucher_type"`
+		VoucherNumber string  `json:"voucher_number"`
+		VoucherDate   string  `json:"voucher_date"`
+		PartyName     string  `json:"party_name"`
+		WorkflowState string  `json:"workflow_state"`
+		SyncStatus    string  `json:"sync_status"`
+		OriginMode    string  `json:"origin_mode"`
+		NetAmount     float64 `json:"net_amount"`
+	}
+	items := make([]voucherDTO, 0)
+	var total int
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(r.Context(), `
+			SELECT count(*)
+			FROM vouchers v
+			LEFT JOIN parties p ON p.id = v.party_id
+			WHERE ($1 = '' OR v.voucher_date >= $1::date)
+			  AND ($2 = '' OR v.voucher_date <= $2::date)
+			  AND ($3 = '' OR v.voucher_type = $3)
+			  AND ($4 = '' OR v.sync_status = $4)
+			  AND ($5 = '' OR v.workflow_state = $5)
+			  AND ($6 = '' OR LOWER(v.voucher_number) LIKE '%' || LOWER($6) || '%' OR LOWER(COALESCE(p.name,'')) LIKE '%' || LOWER($6) || '%')
+		`, fromDate, toDate, vType, syncStatus, wfState, searchQ).Scan(&total); err != nil {
+			return err
+		}
+		rows, err := tx.Query(r.Context(), `
+			SELECT v.id::text, v.app_sync_txn_id, v.voucher_type, v.voucher_number, v.voucher_date::text,
+			       COALESCE(p.name, ''), v.workflow_state, v.sync_status, v.origin_mode, v.net_amount
+			FROM vouchers v
+			LEFT JOIN parties p ON p.id = v.party_id
+			WHERE ($1 = '' OR v.voucher_date >= $1::date)
+			  AND ($2 = '' OR v.voucher_date <= $2::date)
+			  AND ($3 = '' OR v.voucher_type = $3)
+			  AND ($4 = '' OR v.sync_status = $4)
+			  AND ($5 = '' OR v.workflow_state = $5)
+			  AND ($6 = '' OR LOWER(v.voucher_number) LIKE '%' || LOWER($6) || '%' OR LOWER(COALESCE(p.name,'')) LIKE '%' || LOWER($6) || '%')
+			ORDER BY v.voucher_date DESC, v.created_at DESC LIMIT $7 OFFSET $8
+		`, fromDate, toDate, vType, syncStatus, wfState, searchQ, limit, offset)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var v voucherDTO
+			if err := rows.Scan(&v.ID, &v.AppSyncTxnID, &v.VoucherType, &v.VoucherNumber, &v.VoucherDate, &v.PartyName, &v.WorkflowState, &v.SyncStatus, &v.OriginMode, &v.NetAmount); err != nil {
+				return err
+			}
+			items = append(items, v)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "limit": limit, "offset": offset})
+}
+
+func (s *Server) handleGetLicense(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	var licenseID, mode, planTier string
+	var maxCompanies, maxUsers, activeUsers int
+	var issuedAt, expiresAt, lastVerified time.Time
+	var graceDays int
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		_ = tx.QueryRow(r.Context(), `SELECT count(*) FROM users WHERE status = 'ACTIVE'`).Scan(&activeUsers)
+		return tx.QueryRow(r.Context(), `
+			SELECT license_id, deployment_mode, plan_tier, max_companies, max_active_users, issued_at, expires_at, grace_period_days, last_verified_at
+			FROM tenant_licenses
+			ORDER BY created_at DESC
+			LIMIT 1
+		`).Scan(&licenseID, &mode, &planTier, &maxCompanies, &maxUsers, &issuedAt, &expiresAt, &graceDays, &lastVerified)
+	})
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status":             "UNCONFIGURED_DEV",
+			"active_users_count": activeUsers,
+		})
+		return
+	}
+	status, evalErr := licensing.EvaluateStatus(licensing.Payload{
+		ExpiresAt:       expiresAt,
+		GracePeriodDays: graceDays,
+	}, time.Now().UTC(), lastVerified)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"license_id":         licenseID,
+		"deployment_mode":    mode,
+		"plan_tier":          planTier,
+		"max_companies":      maxCompanies,
+		"max_active_users":   maxUsers,
+		"active_users_count": activeUsers,
+		"expires_at":         expiresAt,
+		"grace_period_days":  graceDays,
+		"status":             status,
+		"warning":            errString(evalErr),
+	})
+}
+
+func (s *Server) handleUploadLicense(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if claims.Role != "ADMIN" {
+		writeError(w, http.StatusForbidden, "admin role required to manage license")
+		return
+	}
+	if len(s.LicensePubKey) != ed25519.PublicKeySize {
+		writeError(w, http.StatusInternalServerError, "LICENSE_PUBLIC_KEY_B64 is not configured on server")
+		return
+	}
+	var body struct {
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Token) == "" {
+		writeError(w, http.StatusBadRequest, "signed license token is required")
+		return
+	}
+	p, err := licensing.VerifyToken(s.LicensePubKey, body.Token)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if p.CompanyID != "" && p.CompanyID != claims.CompanyID {
+		writeError(w, http.StatusForbidden, "license company_id mismatch")
+		return
+	}
+	status, evalErr := licensing.EvaluateStatus(*p, time.Now().UTC(), time.Time{})
+	if evalErr != nil {
+		writeError(w, http.StatusForbidden, evalErr.Error())
+		return
+	}
+	entJSON, _ := json.Marshal(p.Entitlements)
+	err = s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(), `
+			INSERT INTO tenant_licenses (
+				company_id, license_id, deployment_mode, plan_tier, tally_company_guid,
+				hardware_fingerprint, max_companies, max_active_users, entitlements, ai_key_mode,
+				raw_signed_token, issued_at, expires_at, grace_period_days, last_verified_at
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13,$14,NOW())
+			ON CONFLICT (license_id) DO UPDATE SET
+				raw_signed_token = EXCLUDED.raw_signed_token,
+				expires_at = EXCLUDED.expires_at,
+				last_verified_at = NOW()
+		`, claims.CompanyID, p.LicenseID, p.DeploymentMode, p.PlanTier, p.TallyCompanyGUID,
+			p.HardwareFingerprint, p.MaxCompanies, p.MaxActiveUsers, string(entJSON), p.AIKeyMode,
+			body.Token, p.IssuedAt, p.ExpiresAt, p.GracePeriodDays)
+		if err != nil {
+			return err
+		}
+		readOnly := status == licensing.StatusReadOnlyExpired
+		_, err = tx.Exec(r.Context(), `
+			UPDATE companies SET license_status = $2, is_read_only = $3 WHERE id = $1
+		`, claims.CompanyID, status, readOnly)
+		if err != nil {
+			return err
+		}
+		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "LICENSE_UPDATED", "TENANT_LICENSE", p.LicenseID, map[string]any{
+			"deployment_mode": p.DeploymentMode,
+			"status":          status,
+			"expires_at":      p.ExpiresAt,
+		})
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"license_id": p.LicenseID,
+		"status":     status,
+		"expires_at": p.ExpiresAt,
+	})
+}
+
+func (s *Server) validateAgentToken(r *http.Request) bool {
+	_, ok := s.resolveAgentCompany(r, "")
+	return ok
+}
+
+func (s *Server) handleSyncHeartbeat(w http.ResponseWriter, r *http.Request) {
+	if !s.validateAgentToken(r) {
+		writeError(w, http.StatusUnauthorized, "invalid agent token")
+		return
+	}
+	var hb struct {
+		CompanyID   string `json:"company_id"`
+		CompanyGUID string `json:"company_guid"`
+		LastAlterID int64  `json:"last_alter_id"`
+		Timestamp   string `json:"timestamp"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&hb); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid heartbeat payload")
+		return
+	}
+	if hb.CompanyID == "" {
+		hb.CompanyID = "00000000-0000-0000-0000-000000000001"
+	}
+	var latest int64
+	err := s.Store.WithTenantTx(r.Context(), hb.CompanyID, func(tx pgx.Tx) error {
+		return tx.QueryRow(r.Context(), `
+			INSERT INTO sync_stream_watermarks (company_id, stream_name, last_alter_id, updated_at)
+			VALUES ($1, 'HEARTBEAT', $2, NOW())
+			ON CONFLICT (company_id, stream_name)
+			DO UPDATE SET last_alter_id = GREATEST(sync_stream_watermarks.last_alter_id, EXCLUDED.last_alter_id), updated_at = NOW()
+			RETURNING last_alter_id
+		`, hb.CompanyID, hb.LastAlterID).Scan(&latest)
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	log.Printf("[SYNC_HEARTBEAT] company=%s guid=%s alter_id=%d", hb.CompanyID, hb.CompanyGUID, latest)
+	writeJSON(w, http.StatusOK, map[string]any{"status": "acknowledged", "latest_alter_id": latest})
+}
+
+func (s *Server) handleIdempotentVoucherSync(w http.ResponseWriter, r *http.Request) {
+	// Accepts either an AGENT_LAN bearer token or an authenticated user JWT.
+	companyID := "00000000-0000-0000-0000-000000000001"
+	var actorUserID string
+	if !s.validateAgentToken(r) {
+		claims, err := s.Auth.AuthenticateRequest(r)
+		if err != nil {
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		companyID = claims.CompanyID
+		actorUserID = claims.UserID
+	}
+
+	var v struct {
+		CompanyID     string         `json:"company_id"`
+		AppSyncTxnID  string         `json:"app_sync_txn_id"`
+		VoucherType   string         `json:"voucher_type"`
+		VoucherNumber string         `json:"voucher_number"`
+		VoucherDate   string         `json:"voucher_date"`
+		NetAmount     float64        `json:"net_amount"`
+		OriginMode    string         `json:"origin_mode"`
+		Payload       map[string]any `json:"payload"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&v); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid voucher json")
+		return
+	}
+	if v.CompanyID != "" && actorUserID == "" {
+		companyID = v.CompanyID
+	}
+	txnID := strings.TrimSpace(v.AppSyncTxnID)
+	if txnID == "" {
+		txnID = strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	}
+	if txnID == "" {
+		writeError(w, http.StatusBadRequest, "app_sync_txn_id required")
+		return
+	}
+	if v.VoucherType == "" {
+		v.VoucherType = "SALES_ORDER"
+	}
+	if v.VoucherNumber == "" {
+		v.VoucherNumber = "SO/" + txnID
+	}
+	if v.VoucherDate == "" {
+		v.VoucherDate = time.Now().UTC().Format("2006-01-02")
+	}
+	if v.OriginMode == "" {
+		v.OriginMode = "MANUAL"
+	}
+
+	var resp struct {
+		AppSyncTxnID string `json:"app_sync_txn_id"`
+		Status       string `json:"status"`
+		RemoteID     string `json:"remote_id"`
+		AlterID      int64  `json:"alter_id"`
+		Idempotent   bool   `json:"idempotent_replay"`
+	}
+	resp.AppSyncTxnID = txnID
+
+	err := s.Store.WithTenantTx(r.Context(), companyID, func(tx pgx.Tx) error {
+		// Check if already persisted (idempotent replay).
+		var existingRemote string
+		var existingAlter *int64
+		var existingStatus string
+		err := tx.QueryRow(r.Context(), `
+			SELECT COALESCE(tally_remote_id, ''), tally_alter_id, sync_status
+			FROM vouchers WHERE company_id = $1 AND app_sync_txn_id = $2
+		`, companyID, txnID).Scan(&existingRemote, &existingAlter, &existingStatus)
+		if err == nil {
+			resp.Status = existingStatus
+			resp.RemoteID = existingRemote
+			if existingAlter != nil {
+				resp.AlterID = *existingAlter
+			}
+			resp.Idempotent = true
+			return nil
+		}
+
+		// Allocate next monotonic alter_id per company stream.
+		var nextAlter int64
+		if err := tx.QueryRow(r.Context(), `
+			INSERT INTO sync_stream_watermarks (company_id, stream_name, last_alter_id, updated_at)
+			VALUES ($1, 'VCH_OUTBOX', 48964, NOW())
+			ON CONFLICT (company_id, stream_name)
+			DO UPDATE SET last_alter_id = sync_stream_watermarks.last_alter_id + 1, updated_at = NOW()
+			RETURNING last_alter_id
+		`, companyID).Scan(&nextAlter); err != nil {
+			return err
+		}
+
+		remoteID := fmt.Sprintf("TALLY-REM-%d", nextAlter)
+		_, err = tx.Exec(r.Context(), `
+			INSERT INTO vouchers (
+				company_id, app_sync_txn_id, tally_remote_id, tally_alter_id,
+				voucher_type, voucher_number, voucher_date,
+				workflow_state, sync_status, origin_mode, net_amount, created_by
+			) VALUES ($1, $2, $3, $4, $5, $6, $7::date, 'COMMITTED', 'SYNCED', $8, $9, NULLIF($10, '')::uuid)
+		`, companyID, txnID, remoteID, nextAlter, v.VoucherType, v.VoucherNumber, v.VoucherDate, v.OriginMode, v.NetAmount, actorUserID)
+		if err != nil {
+			return err
+		}
+
+		resp.Status = "SYNCED"
+		resp.RemoteID = remoteID
+		resp.AlterID = nextAlter
+		resp.Idempotent = false
+		return db.LogAudit(r.Context(), tx, companyID, actorUserID, "VOUCHER_SYNCED", "VOUCHER", txnID, map[string]any{
+			"remote_id": remoteID,
+			"alter_id":  nextAlter,
+		})
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}

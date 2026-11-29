@@ -1,0 +1,85 @@
+Project Quicksilver (TallyFlow Agentic) — Running Sprint 1 on macOS
+Overview
+This guide explains how to set up, run, and verify the Project Quicksilver (TallyFlow Agentic v13.27) Sprint 1 complete suite locally on macOS, including PostgreSQL 16, the Go AGENT_LAN outbound sync worker, the Go backend API, a local mock Tally listener on :9000, and all three interactive Web and Mobile HTML prototypes.
+
+
+1. Prerequisites on macOS
+Install PostgreSQL 16 and Go using Homebrew if they are not already installed:
+
+brew install postgresql@16 go
+brew services start postgresql@16
+
+On Apple Silicon Macs, add the PostgreSQL 16 binaries to your PATH if psql or createdb is not immediately available:
+
+echo 'export PATH="/opt/homebrew/opt/postgresql@16/bin:$PATH"' >> ~/.zshrc
+source ~/.zshrc
+
+Verification: Run psql --version and go version to confirm both tools print valid version numbers.
+
+
+2. Unpack & Apply the PostgreSQL 16 Schema
+Extract Project_Quicksilver_v13_27_Sprint1_Full_Suite.zip (or Project_Quicksilver_Sprint1_Complete_Bundle.zip) into your working directory (for example ~/Documents/Project_tallyflow or ~/quicksilver-sprint1) and change into it:
+
+
+mkdir -p ~/quicksilver-sprint1
+unzip Project_Quicksilver_v13_27_Sprint1_Full_Suite.zip -d ~/quicksilver-sprint1
+cd ~/quicksilver-sprint1
+
+Create a local development database and run the Sprint 1 migration script:
+
+
+createdb quicksilver_dev
+psql -d quicksilver_dev -f db/migrations/001_sprint1_core_and_ai_ready.sql
+
+(If createdb reports a role mismatch, run createdb -U $(whoami) quicksilver_dev or create a postgres superuser role first. If you already created tallyflow_dev, you can continue using it.)
+
+Verification: Run psql -d quicksilver_dev -c "\dt" and verify that tables including companies, users (with can_manage_sync), user_devices, user_sessions, field_shifts, master_aliases, parties, stock_items, stock_batches, vouchers, sync_stream_watermarks, sync_conflicts, sync_dlq, and audit_events are listed.
+
+
+3. Run the Go Backend, AGENT_LAN & Optional Mock Tally (:9000)
+Open separate Terminal tabs in your project root directory:
+Terminal 1 — Backend API (:8080)
+
+cd backend
+go mod tidy
+go run .
+
+Verification: Run curl -s http://localhost:8080/healthz and confirm it returns {"last_heartbeat":...,"latest_alter_id":48963,"service":"quicksilver-backend-api","status":"ok"}. The backend exposes:
+GET /healthz
+POST /v1/sync/heartbeat
+POST /v1/sync/vouchers/idempotent
+POST /v1/ai/drafts/sales-order
+Terminal 2 — AGENT_LAN Sync Worker
+Make sure you cd into agent-lan before running Go commands:
+cd agent-lan
+TALLY_HTTP_URL="http://127.0.0.1:9000" CLOUD_API_URL="http://127.0.0.1:8080" go run .
+
+Verification: Confirm AGENT_LAN logs its startup line (company=00000000-0000-0000-0000-000000000001 tally=http://127.0.0.1:9000 cloud=http://127.0.0.1:8080) and that Terminal 1 logs [SYNC_HEARTBEAT] every 10 seconds. Until a Tally listener is running on :9000, AGENT_LAN safely logs Tally poll skipped: ... connect: connection refused and continues sending heartbeats.
+Terminal 3 (Optional) — Local Mock Tally XML Listener (:9000)
+To simulate Tally Prime on macOS and test the full idempotent voucher sync loop end-to-end:
+python3 -c '
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class MockTally(BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/xml")
+        self.end_headers()
+        self.wfile.write(b"<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><COMPANYNAME>Acme Distributors Pvt Ltd</COMPANYNAME></BODY></ENVELOPE>")
+HTTPServer(("127.0.0.1", 9000), MockTally).serve_forever()
+'
+Verification: On the next 10-second cycle, AGENT_LAN stops logging connection refused, increments $AlterID, and logs Voucher txn-demo-so-1042 -> status=SYNCED remote_id=TALLY-REM-48964 idempotent_replay=false (with idempotent_replay=true on subsequent cycles).
+
+
+4. Open All Three Web & Mobile HTML Prototypes
+Open the three standalone HTML files in your browser to test the complete multi-surface workflows:
+
+01_web_admin_flows_v13_18_complete.html — Web Admin & Platform Super-Admin suite (multi-company binding & April 1 FY Split Wizard, full Tally voucher/receipt mapping, 6 two-way conflict priority rules with Hybrid/Tally-First presets and financial collision quarantine, cash/bank/GST ledger mappings, ledger/stock/godown scope trays, user directory with Can Manage Sync delegation & disable/remove seat release, 150m geofence & Shop Closed photo policies, SVG analytics, and Super-Admin tenant/usage/NEFT/feature-flag/OTA controls).
+02_web_non_admin_user_flows_v13_26_unified_dated.html — Web Ops suite (searchable directory & dated transaction filters, rep/van reassignment, interactive territory mind-map & recency route optimizer, multi-route analytics & pinned dashboard, live login/shift presence tracker, sync conflicts/DLQ & AI Sync Doctor, AI Co-Pilot & chart builder, and login/shift/logout controls).
+03_mobile_user_flows_v13_27.html — Mobile flows (Field Sales Rep 4-tab flow with AI order prompt parsing & scheme slab tip, 150m geofence perimeter check, Shop Closed photo proof, login/logout with WAL guard, plus Delivery Executive POD/Van EOD and Owner/Manager Mobile Pulse views).
+
+
+5. Lean 0-Customer Runway Notes
+Keep local/dev resources single-instance and minimal while running internal tests with zero paying customers.
+Keep all AI outputs in DRAFT or PENDING_APPROVAL states until explicitly confirmed by an authorized user.
+Test idempotency, SQLCipher WAL queuing, conflict/DLQ quarantine, and draft-to-committed transitions against synthetic sandbox data before onboarding pilot distributors.
+

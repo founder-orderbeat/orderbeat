@@ -1,0 +1,1521 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/quicksilver/backend-api/backend/internal/auth"
+	"github.com/quicksilver/backend-api/backend/internal/db"
+	"github.com/quicksilver/backend-api/backend/internal/licensing"
+)
+
+func canManageSync(c *auth.Claims) bool {
+	return c.Role == "ADMIN" || c.Role == "ACCOUNTANT" || c.CanManageSync
+}
+
+type syncHaltInfo struct {
+	Halted       bool   `json:"sync_halted"`
+	Code         string `json:"halt_code,omitempty"`
+	Reason       string `json:"halt_reason,omitempty"`
+	Source       string `json:"halt_source,omitempty"`
+	HaltedAt     string `json:"sync_halted_at,omitempty"`
+	OpenConflict int    `json:"open_conflicts_count"`
+	FailedDLQ    int    `json:"failed_dlq_count"`
+}
+
+func loadSyncHaltState(ctx context.Context, pool *pgxpool.Pool, store *db.Store, companyID string) syncHaltInfo {
+	var info syncHaltInfo
+	_ = pool.QueryRow(ctx, `
+		SELECT COALESCE(sync_halted, FALSE),
+		       COALESCE(sync_halt_code, ''),
+		       COALESCE(sync_halt_reason, ''),
+		       COALESCE(sync_halt_source, ''),
+		       COALESCE(sync_halted_at::text, '')
+		FROM companies WHERE id = $1
+	`, companyID).Scan(&info.Halted, &info.Code, &info.Reason, &info.Source, &info.HaltedAt)
+	_ = store.WithTenantTx(ctx, companyID, func(tx pgx.Tx) error {
+		_ = tx.QueryRow(ctx, `SELECT count(*) FROM sync_conflicts WHERE resolution_status = 'OPEN'`).Scan(&info.OpenConflict)
+		_ = tx.QueryRow(ctx, `SELECT count(*) FROM sync_dlq WHERE status = 'FAILED_DLQ'`).Scan(&info.FailedDLQ)
+		return nil
+	})
+	return info
+}
+
+func haltTenantSync(ctx context.Context, pool *pgxpool.Pool, companyID, code, reason, source string) {
+	_, _ = pool.Exec(ctx, `
+		UPDATE companies
+		SET sync_halted = TRUE,
+		    sync_halt_code = COALESCE(NULLIF($2, ''), 'SYNC_ERROR'),
+		    sync_halt_reason = COALESCE(NULLIF($3, ''), 'Sync halted due to conflict or Tally error'),
+		    sync_halt_source = COALESCE(NULLIF($4, ''), 'CLOUD_TO_TALLY'),
+		    sync_halted_at = NOW()
+		WHERE id = $1
+	`, companyID, code, reason, source)
+}
+
+func classifyTallyErrorCode(fallbackCode, detail string) string {
+	low := strings.ToLower(detail)
+	switch {
+	case strings.Contains(low, "does not exist") || strings.Contains(low, "not found"):
+		return "MISSING_MASTER"
+	case strings.Contains(low, "period") || strings.Contains(low, "books beginning") || strings.Contains(low, "locked"):
+		return "PERIOD_LOCKED"
+	case strings.Contains(low, "negative") && strings.Contains(low, "stock"):
+		return "NEGATIVE_STOCK"
+	case strings.Contains(low, "duplicate") || strings.Contains(low, "already exists"):
+		return "DUPLICATE_VOUCHER"
+	case strings.TrimSpace(fallbackCode) != "":
+		return fallbackCode
+	default:
+		return "TALLY_LINEERROR"
+	}
+}
+
+func (s *Server) handleSyncWatermarks(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	type wmDTO struct {
+		StreamName  string `json:"stream_name"`
+		LastAlterID int64  `json:"last_alter_id"`
+		FilterHash  string `json:"filter_hash"`
+		UpdatedAt   string `json:"updated_at"`
+	}
+	out := make([]wmDTO, 0)
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(r.Context(), `
+			SELECT stream_name, last_alter_id, COALESCE(filter_hash, ''), updated_at::text
+			FROM sync_stream_watermarks ORDER BY stream_name
+		`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var wm wmDTO
+			if err := rows.Scan(&wm.StreamName, &wm.LastAlterID, &wm.FilterHash, &wm.UpdatedAt); err != nil {
+				return err
+			}
+			out = append(out, wm)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	halt := loadSyncHaltState(r.Context(), s.Store.Pool, s.Store, claims.CompanyID)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items":                out,
+		"sync_halted":          halt.Halted,
+		"halt_code":            halt.Code,
+		"halt_reason":          halt.Reason,
+		"halt_source":          halt.Source,
+		"sync_halted_at":       halt.HaltedAt,
+		"open_conflicts_count": halt.OpenConflict,
+		"failed_dlq_count":     halt.FailedDLQ,
+	})
+}
+
+func (s *Server) handleAgentWatermarks(w http.ResponseWriter, r *http.Request) {
+	companyID, ok := s.resolveAgentCompany(r, r.URL.Query().Get("company_id"))
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "invalid agent token")
+		return
+	}
+	type wmDTO struct {
+		StreamName  string `json:"stream_name"`
+		LastAlterID int64  `json:"last_alter_id"`
+		FilterHash  string `json:"filter_hash"`
+		UpdatedAt   string `json:"updated_at"`
+	}
+	out := make([]wmDTO, 0)
+	wmMap := make(map[string]int64)
+	err := s.Store.WithTenantTx(r.Context(), companyID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(r.Context(), `
+			SELECT stream_name, last_alter_id, COALESCE(filter_hash, ''), updated_at::text
+			FROM sync_stream_watermarks ORDER BY stream_name
+		`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var wm wmDTO
+			if err := rows.Scan(&wm.StreamName, &wm.LastAlterID, &wm.FilterHash, &wm.UpdatedAt); err != nil {
+				return err
+			}
+			out = append(out, wm)
+			wmMap[wm.StreamName] = wm.LastAlterID
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	halt := loadSyncHaltState(r.Context(), s.Store.Pool, s.Store, companyID)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"company_id":  companyID,
+		"items":       out,
+		"watermarks":  wmMap,
+		"sync_halted": halt.Halted,
+		"halt_code":   halt.Code,
+		"halt_reason": halt.Reason,
+		"halt_source": halt.Source,
+	})
+}
+
+func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
+	companyID, ok := s.resolveAgentCompany(r, r.URL.Query().Get("company_id"))
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "invalid agent token")
+		return
+	}
+	halt := loadSyncHaltState(r.Context(), s.Store.Pool, s.Store, companyID)
+	if halt.Halted {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"items":       []any{},
+			"sync_halted": true,
+			"halt_code":   halt.Code,
+			"halt_reason": halt.Reason,
+			"halt_source": halt.Source,
+		})
+		return
+	}
+	type outboxLine struct {
+		LineNo     int     `json:"line_no"`
+		SKU        string  `json:"sku"`
+		ItemName   string  `json:"item_name"`
+		Boxes      int     `json:"boxes"`
+		LoosePcs   int     `json:"loose_pcs"`
+		FreeBoxes  int     `json:"free_boxes"`
+		UnitRate   float64 `json:"unit_rate"`
+		GSTRate    float64 `json:"gst_rate"`
+		CGSTAmount float64 `json:"cgst_amount"`
+		SGSTAmount float64 `json:"sgst_amount"`
+		IGSTAmount float64 `json:"igst_amount"`
+		LineTotal  float64 `json:"line_total"`
+	}
+	type outboxItem struct {
+		voucherID     string
+		AppSyncTxnID  string       `json:"app_sync_txn_id"`
+		VoucherType   string       `json:"voucher_type"`
+		VoucherNumber string       `json:"voucher_number"`
+		VoucherDate   string       `json:"voucher_date"`
+		PartyName     string       `json:"party_name"`
+		GrossAmount   float64      `json:"gross_amount"`
+		TaxAmount     float64      `json:"tax_amount"`
+		NetAmount     float64      `json:"net_amount"`
+		CGSTTotal     float64      `json:"cgst_total"`
+		SGSTTotal     float64      `json:"sgst_total"`
+		IGSTTotal     float64      `json:"igst_total"`
+		PaymentMode   string       `json:"payment_mode,omitempty"`
+		AgstRefNumber string       `json:"agst_ref_number,omitempty"`
+		Lines         []outboxLine `json:"lines"`
+	}
+	out := make([]outboxItem, 0)
+	ledgerMappings := map[string]string{
+		"cash_ledger":  "Cash",
+		"bank_ledger":  "HDFC Bank",
+		"sales_ledger": "Sales - GST",
+		"cgst_ledger":  "Output CGST",
+		"sgst_ledger":  "Output SGST",
+		"igst_ledger":  "Output IGST",
+	}
+	err := s.Store.WithTenantTx(r.Context(), companyID, func(tx pgx.Tx) error {
+		var lmRaw []byte
+		if err := tx.QueryRow(r.Context(), `
+			SELECT COALESCE(ledger_mappings, '{}'::jsonb) FROM company_policies WHERE company_id = $1 LIMIT 1
+		`, companyID).Scan(&lmRaw); err == nil && len(lmRaw) > 0 {
+			var parsed map[string]string
+			if json.Unmarshal(lmRaw, &parsed) == nil {
+				for k, v := range parsed {
+					if strings.TrimSpace(v) != "" {
+						ledgerMappings[k] = strings.TrimSpace(v)
+					}
+				}
+			}
+		}
+
+		rows, err := tx.Query(r.Context(), `
+			SELECT v.id::text, v.app_sync_txn_id, v.voucher_type, v.voucher_number, v.voucher_date::text,
+			       COALESCE(p.name, 'Cash Customer'), COALESCE(v.gross_amount, v.net_amount), COALESCE(v.tax_amount, 0), v.net_amount
+			FROM vouchers v
+			LEFT JOIN parties p ON p.id = v.party_id
+			WHERE v.workflow_state = 'COMMITTED' AND v.sync_status = 'QUEUED_OUTBOX'
+			ORDER BY v.created_at ASC LIMIT 25
+		`)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var it outboxItem
+			if err := rows.Scan(&it.voucherID, &it.AppSyncTxnID, &it.VoucherType, &it.VoucherNumber, &it.VoucherDate, &it.PartyName, &it.GrossAmount, &it.TaxAmount, &it.NetAmount); err != nil {
+				rows.Close()
+				return err
+			}
+			it.Lines = make([]outboxLine, 0)
+			out = append(out, it)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+
+		for i := range out {
+			lRows, err := tx.Query(r.Context(), `
+				SELECT vl.line_no, si.sku, si.name, vl.boxes, vl.loose_pcs, vl.free_boxes,
+				       vl.unit_rate, vl.gst_rate, vl.cgst_amount, vl.sgst_amount, vl.igst_amount, vl.line_total
+				FROM voucher_lines vl
+				JOIN stock_items si ON si.id = vl.item_id
+				WHERE vl.voucher_id = $1
+				ORDER BY vl.line_no ASC
+			`, out[i].voucherID)
+			if err != nil {
+				return err
+			}
+			for lRows.Next() {
+				var l outboxLine
+				if err := lRows.Scan(&l.LineNo, &l.SKU, &l.ItemName, &l.Boxes, &l.LoosePcs, &l.FreeBoxes,
+					&l.UnitRate, &l.GSTRate, &l.CGSTAmount, &l.SGSTAmount, &l.IGSTAmount, &l.LineTotal); err != nil {
+					lRows.Close()
+					return err
+				}
+				out[i].CGSTTotal += l.CGSTAmount
+				out[i].SGSTTotal += l.SGSTAmount
+				out[i].IGSTTotal += l.IGSTAmount
+				out[i].Lines = append(out[i].Lines, l)
+			}
+			if err := lRows.Err(); err != nil {
+				lRows.Close()
+				return err
+			}
+			lRows.Close()
+
+			if out[i].VoucherType == "RECEIPT" {
+				_ = tx.QueryRow(r.Context(), `
+					SELECT COALESCE(payment_mode, 'CASH'), COALESCE(agst_ref_number, '')
+					FROM receipt_allocations WHERE receipt_voucher_id = $1 LIMIT 1
+				`, out[i].voucherID).Scan(&out[i].PaymentMode, &out[i].AgstRefNumber)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": out, "ledger_mappings": ledgerMappings})
+}
+
+func (s *Server) handleOutboxAck(w http.ResponseWriter, r *http.Request) {
+	txnID := r.PathValue("txnID")
+	var in struct {
+		CompanyID      string `json:"company_id"`
+		Status         string `json:"status"` // SYNCED | FAILED_DLQ
+		RemoteID       string `json:"remote_id"`
+		AlterID        int64  `json:"alter_id"`
+		ErrorCode      string `json:"error_code"`
+		ErrorDetail    string `json:"error_detail"`
+		SuggestedAlias string `json:"suggested_alias"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	companyID, ok := s.resolveAgentCompany(r, in.CompanyID)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "invalid agent token")
+		return
+	}
+	err := s.Store.WithTenantTx(r.Context(), companyID, func(tx pgx.Tx) error {
+		var voucherID string
+		if err := tx.QueryRow(r.Context(), `
+			SELECT id::text FROM vouchers WHERE company_id = $1 AND app_sync_txn_id = $2
+		`, companyID, txnID).Scan(&voucherID); err != nil {
+			return fmt.Errorf("voucher %s not found", txnID)
+		}
+		if in.Status == "SYNCED" {
+			_, err := tx.Exec(r.Context(), `
+				UPDATE vouchers SET sync_status = 'SYNCED', tally_remote_id = $2, tally_alter_id = $3, updated_at = NOW()
+				WHERE id = $1
+			`, voucherID, in.RemoteID, in.AlterID)
+			if err != nil {
+				return err
+			}
+			_, err = tx.Exec(r.Context(), `
+				INSERT INTO sync_stream_watermarks (company_id, stream_name, last_alter_id, updated_at)
+				VALUES ($1, 'VCH_OUTBOX', $2, NOW())
+				ON CONFLICT (company_id, stream_name)
+				DO UPDATE SET last_alter_id = GREATEST(sync_stream_watermarks.last_alter_id, EXCLUDED.last_alter_id), updated_at = NOW()
+			`, companyID, in.AlterID)
+			return err
+		}
+		errCode := classifyTallyErrorCode(in.ErrorCode, in.ErrorDetail)
+		_, err := tx.Exec(r.Context(), `UPDATE vouchers SET sync_status = 'FAILED_DLQ', updated_at = NOW() WHERE id = $1`, voucherID)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(r.Context(), `
+			INSERT INTO sync_dlq (company_id, voucher_id, app_sync_txn_id, error_code, error_detail, suggested_alias)
+			VALUES ($1,$2,$3,$4,$5,NULLIF($6,''))
+		`, companyID, voucherID, txnID, errCode, in.ErrorDetail, in.SuggestedAlias)
+		return err
+	})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if in.Status != "SYNCED" {
+		errCode := classifyTallyErrorCode(in.ErrorCode, in.ErrorDetail)
+		haltTenantSync(r.Context(), s.Store.Pool, companyID, errCode, in.ErrorDetail, "CLOUD_TO_TALLY")
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"app_sync_txn_id": txnID, "status": in.Status, "sync_halted": in.Status != "SYNCED"})
+}
+
+type syncPullDelta struct {
+	CompanyID     string         `json:"company_id"`
+	StreamName    string         `json:"stream_name"`
+	AppSyncTxnID  string         `json:"app_sync_txn_id"`
+	TallyRemoteID string         `json:"tally_remote_id"`
+	TallyAlterID  int64          `json:"tally_alter_id"`
+	FilterHash    string         `json:"filter_hash"`
+	TallyNetAmt   float64        `json:"tally_net_amount"`
+	TallySnapshot map[string]any `json:"tally_snapshot"`
+}
+
+func loadConflictPolicy(ctx context.Context, tx pgx.Tx, companyID string) map[string]string {
+	policy := map[string]string{
+		"ledger_master": "TALLY_WINS",
+		"stock_rate":    "TALLY_WINS",
+		"credit_limit":  "TALLY_WINS",
+		"sales_order":   "QUARANTINE_COLLISION",
+		"sales_invoice": "TALLY_WINS",
+		"receipt":       "APP_WINS",
+	}
+	var raw []byte
+	if err := tx.QueryRow(ctx, `
+		SELECT COALESCE(conflict_priority_rules, '{}'::jsonb) FROM company_policies WHERE company_id = $1 LIMIT 1
+	`, companyID).Scan(&raw); err == nil && len(raw) > 0 {
+		var parsed map[string]string
+		if json.Unmarshal(raw, &parsed) == nil {
+			for k, v := range parsed {
+				if strings.TrimSpace(v) != "" {
+					policy[k] = strings.ToUpper(strings.TrimSpace(v))
+				}
+			}
+		}
+	}
+	return policy
+}
+
+func snapStr(m map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if v, ok := m[k]; ok && v != nil {
+			if s := strings.TrimSpace(fmt.Sprint(v)); s != "" && s != "<nil>" {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+func snapFloat(m map[string]any, keys ...string) float64 {
+	for _, k := range keys {
+		v, ok := m[k]
+		if !ok || v == nil {
+			continue
+		}
+		switch t := v.(type) {
+		case float64:
+			return t
+		case int:
+			return float64(t)
+		case int64:
+			return float64(t)
+		case string:
+			if f, err := strconv.ParseFloat(strings.TrimSpace(t), 64); err == nil {
+				return f
+			}
+		}
+	}
+	return 0
+}
+
+func snapInt(m map[string]any, keys ...string) int {
+	return int(math.Round(snapFloat(m, keys...)))
+}
+
+type syncDeltaOutcome struct {
+	StreamName  string `json:"stream_name"`
+	AlterID     int64  `json:"alter_id"`
+	Action      string `json:"action"`
+	EntityID    string `json:"entity_id,omitempty"`
+	Quarantined bool   `json:"quarantined"`
+	ConflictID  string `json:"conflict_id,omitempty"`
+}
+
+func streamPolicyRule(policy map[string]string, stream string) string {
+	switch strings.ToUpper(stream) {
+	case "LEDGER_PARTY":
+		return policy["ledger_master"]
+	case "STOCK_ITEM":
+		return policy["stock_rate"]
+	case "VCH_SALES":
+		return policy["sales_invoice"]
+	case "VCH_RECEIPT":
+		return policy["receipt"]
+	case "VCH_SALES_ORDER":
+		return policy["sales_order"]
+	default:
+		return policy["sales_order"]
+	}
+}
+
+func applySyncDelta(ctx context.Context, tx pgx.Tx, companyID string, policy map[string]string, in syncPullDelta) (syncDeltaOutcome, error) {
+	res := syncDeltaOutcome{
+		StreamName: in.StreamName,
+		AlterID:    in.TallyAlterID,
+		Action:     "WATERMARK_ONLY",
+	}
+	resOut, err := applySyncDeltaInner(ctx, tx, companyID, policy, in, res)
+	if err != nil || resOut.Quarantined {
+		// Freeze stream watermark at previous AlterID when an item quarantines or errors
+		return resOut, err
+	}
+	if _, wmErr := tx.Exec(ctx, `
+		INSERT INTO sync_stream_watermarks (company_id, stream_name, last_alter_id, filter_hash, updated_at)
+		VALUES ($1, $2, $3, NULLIF($4,''), NOW())
+		ON CONFLICT (company_id, stream_name)
+		DO UPDATE SET last_alter_id = GREATEST(sync_stream_watermarks.last_alter_id, EXCLUDED.last_alter_id),
+		              filter_hash = COALESCE(EXCLUDED.filter_hash, sync_stream_watermarks.filter_hash),
+		              updated_at = NOW()
+	`, companyID, in.StreamName, in.TallyAlterID, in.FilterHash); wmErr != nil {
+		return resOut, wmErr
+	}
+	return resOut, nil
+}
+
+func applySyncDeltaInner(ctx context.Context, tx pgx.Tx, companyID string, policy map[string]string, in syncPullDelta, res syncDeltaOutcome) (syncDeltaOutcome, error) {
+
+	snap := in.TallySnapshot
+	if snap == nil {
+		snap = map[string]any{}
+	}
+	rule := streamPolicyRule(policy, in.StreamName)
+
+	switch strings.ToUpper(in.StreamName) {
+	case "LEDGER_PARTY":
+		name := snapStr(snap, "name", "party_name", "LEDGERNAME")
+		code := snapStr(snap, "party_code", "code", "PARENT", "guid")
+		if code == "" && name != "" {
+			code = "TL-" + strings.ToUpper(strings.ReplaceAll(name, " ", "-"))
+			if len(code) > 28 {
+				code = code[:28]
+			}
+		}
+		if name == "" || code == "" {
+			return res, nil
+		}
+		group := snapStr(snap, "ledger_group", "parent")
+		if group == "" {
+			group = "Sundry Debtors"
+		}
+		city := snapStr(snap, "city_name", "city")
+		if city == "" {
+			city = "Bengaluru"
+		}
+		area := snapStr(snap, "area_name", "area")
+		if area == "" {
+			area = "General"
+		}
+		phone := snapStr(snap, "phone", "mobile")
+		gstin := snapStr(snap, "gstin")
+		stateCode := snapStr(snap, "state_code")
+		if stateCode == "" {
+			stateCode = "29"
+		}
+		creditLimit := snapFloat(snap, "credit_limit")
+		openDue := snapFloat(snap, "open_due", "closing_balance")
+
+		var existingID, existingName string
+		var existingCredit float64
+		err := tx.QueryRow(ctx, `
+			SELECT id::text, name, credit_limit FROM parties WHERE company_id = $1 AND party_code = $2
+		`, companyID, code).Scan(&existingID, &existingName, &existingCredit)
+		if err == nil {
+			if rule == "APP_WINS" {
+				res.EntityID = existingID
+				res.Action = "SKIPPED_APP_WINS"
+				return res, nil
+			}
+			if rule == "QUARANTINE_COLLISION" && (existingName != name || (creditLimit > 0 && math.Abs(existingCredit-creditLimit) > 0.01)) {
+				res.Quarantined = true
+				res.ConflictID = uuid.NewString()
+				res.EntityID = existingID
+				res.Action = "QUARANTINED"
+				appSnap, _ := json.Marshal(map[string]any{"party_code": code, "name": existingName, "credit_limit": existingCredit})
+				tallySnap, _ := json.Marshal(snap)
+				txn := in.AppSyncTxnID
+				if txn == "" {
+					txn = "MASTER-PARTY-" + code
+				}
+				_, insErr := tx.Exec(ctx, `
+					INSERT INTO sync_conflicts (id, company_id, app_sync_txn_id, tally_remote_id, tally_alter_id, reason_summary, app_snapshot, tally_snapshot)
+					VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb)
+				`, res.ConflictID, companyID, txn, in.TallyRemoteID, in.TallyAlterID,
+					fmt.Sprintf("Party master collision for %s (%s vs %s)", code, existingName, name),
+					string(appSnap), string(tallySnap))
+				return res, insErr
+			}
+		}
+
+		// Respect credit_limit sub-policy when TALLY_WINS overwrites master fields
+		creditExpr := creditLimit
+		if err == nil && strings.EqualFold(policy["credit_limit"], "APP_WINS") && existingCredit > 0 {
+			creditExpr = existingCredit
+		}
+		var outID string
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO parties (id, company_id, party_code, name, ledger_group, city_name, area_name, phone, gstin, state_code, credit_limit, open_due)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),NULLIF($9,''),$10,$11,$12)
+			ON CONFLICT (company_id, party_code) DO UPDATE SET
+				name = EXCLUDED.name,
+				ledger_group = EXCLUDED.ledger_group,
+				city_name = COALESCE(NULLIF(EXCLUDED.city_name,''), parties.city_name),
+				area_name = COALESCE(NULLIF(EXCLUDED.area_name,''), parties.area_name),
+				phone = COALESCE(EXCLUDED.phone, parties.phone),
+				gstin = COALESCE(EXCLUDED.gstin, parties.gstin),
+				credit_limit = $11,
+				open_due = EXCLUDED.open_due
+			RETURNING id::text
+		`, uuid.NewString(), companyID, code, name, group, city, area, phone, gstin, stateCode, creditExpr, openDue).Scan(&outID); err != nil {
+			return res, err
+		}
+		res.EntityID = outID
+		res.Action = "UPSERTED_PARTY"
+		return res, nil
+
+	case "STOCK_ITEM":
+		sku := snapStr(snap, "sku", "code")
+		name := snapStr(snap, "name", "item_name")
+		if sku == "" && name != "" {
+			sku = strings.ToUpper(strings.ReplaceAll(name, " ", "-"))
+			if len(sku) > 32 {
+				sku = sku[:32]
+			}
+		}
+		if sku == "" || name == "" {
+			return res, nil
+		}
+		group := snapStr(snap, "stock_group", "parent")
+		if group == "" {
+			group = "General"
+		}
+		hsn := snapStr(snap, "hsn_code", "hsn")
+		gstRate := snapFloat(snap, "gst_rate")
+		boxQty := snapInt(snap, "box_qty")
+		if boxQty <= 0 {
+			boxQty = 1
+		}
+		rate := snapFloat(snap, "wholesale_rate", "rate")
+
+		var existingID string
+		var existingRate float64
+		err := tx.QueryRow(ctx, `
+			SELECT id::text, wholesale_rate FROM stock_items WHERE company_id = $1 AND sku = $2
+		`, companyID, sku).Scan(&existingID, &existingRate)
+		if err == nil {
+			if rule == "APP_WINS" {
+				res.EntityID = existingID
+				res.Action = "SKIPPED_APP_WINS"
+				return res, nil
+			}
+			if rule == "QUARANTINE_COLLISION" && rate > 0 && math.Abs(existingRate-rate) > 0.01 {
+				res.Quarantined = true
+				res.ConflictID = uuid.NewString()
+				res.EntityID = existingID
+				res.Action = "QUARANTINED"
+				appSnap, _ := json.Marshal(map[string]any{"sku": sku, "wholesale_rate": existingRate})
+				tallySnap, _ := json.Marshal(snap)
+				txn := in.AppSyncTxnID
+				if txn == "" {
+					txn = "MASTER-ITEM-" + sku
+				}
+				_, insErr := tx.Exec(ctx, `
+					INSERT INTO sync_conflicts (id, company_id, app_sync_txn_id, tally_remote_id, tally_alter_id, reason_summary, app_snapshot, tally_snapshot)
+					VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb)
+				`, res.ConflictID, companyID, txn, in.TallyRemoteID, in.TallyAlterID,
+					fmt.Sprintf("Stock rate collision for %s: App ₹%.2f vs Tally ₹%.2f", sku, existingRate, rate),
+					string(appSnap), string(tallySnap))
+				return res, insErr
+			}
+		}
+
+		var outID string
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO stock_items (id, company_id, sku, name, stock_group, hsn_code, gst_rate, box_qty, wholesale_rate)
+			VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),$7,$8,$9)
+			ON CONFLICT (company_id, sku) DO UPDATE SET
+				name = EXCLUDED.name,
+				stock_group = EXCLUDED.stock_group,
+				hsn_code = COALESCE(EXCLUDED.hsn_code, stock_items.hsn_code),
+				gst_rate = EXCLUDED.gst_rate,
+				box_qty = GREATEST(1, EXCLUDED.box_qty),
+				wholesale_rate = EXCLUDED.wholesale_rate
+			RETURNING id::text
+		`, uuid.NewString(), companyID, sku, name, group, hsn, gstRate, boxQty, rate).Scan(&outID); err != nil {
+			return res, err
+		}
+		res.EntityID = outID
+		res.Action = "UPSERTED_ITEM"
+		return res, nil
+
+	case "STOCK_BATCH":
+		sku := snapStr(snap, "sku")
+		batchCode := snapStr(snap, "batch_code")
+		godown := snapStr(snap, "godown_name", "godown")
+		if godown == "" {
+			godown = "Main Godown"
+		}
+		avail := snapInt(snap, "available_boxes", "boxes")
+		if sku == "" || batchCode == "" {
+			return res, nil
+		}
+		var itemID string
+		if err := tx.QueryRow(ctx, `SELECT id::text FROM stock_items WHERE company_id = $1 AND sku = $2`, companyID, sku).Scan(&itemID); err != nil {
+			res.Action = "SKIPPED_UNKNOWN_SKU"
+			return res, nil
+		}
+		var outID string
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO stock_batches (id, company_id, item_id, godown_name, batch_code, available_boxes, reserved_boxes)
+			VALUES ($1,$2,$3,$4,$5,$6,0)
+			ON CONFLICT (company_id, item_id, godown_name, batch_code) DO UPDATE SET
+				available_boxes = EXCLUDED.available_boxes
+			RETURNING id::text
+		`, uuid.NewString(), companyID, itemID, godown, batchCode, avail).Scan(&outID); err != nil {
+			return res, err
+		}
+		res.EntityID = outID
+		res.Action = "UPSERTED_BATCH"
+		return res, nil
+	}
+
+	// Voucher streams: VCH_SALES_ORDER, VCH_SALES, VCH_RECEIPT (and legacy AppSyncTxnID reconciliation)
+	if in.AppSyncTxnID != "" || in.TallyRemoteID != "" {
+		var vID, vNum string
+		var appNet float64
+		err := tx.QueryRow(ctx, `
+			SELECT id::text, voucher_number, net_amount
+			FROM vouchers
+			WHERE company_id = $1 AND (($2 <> '' AND app_sync_txn_id = $2) OR ($3 <> '' AND tally_remote_id = $3))
+			LIMIT 1
+		`, companyID, in.AppSyncTxnID, in.TallyRemoteID).Scan(&vID, &vNum, &appNet)
+		if err == nil && in.TallyNetAmt > 0 && math.Abs(appNet-in.TallyNetAmt) > 0.01 {
+			switch rule {
+			case "TALLY_WINS":
+				if _, upErr := tx.Exec(ctx, `
+					UPDATE vouchers
+					SET net_amount = $2, tally_remote_id = COALESCE(NULLIF($3,''), tally_remote_id),
+					    tally_alter_id = GREATEST(COALESCE(tally_alter_id, 0), $4),
+					    sync_status = 'SYNCED', updated_at = NOW()
+					WHERE id = $1
+				`, vID, in.TallyNetAmt, in.TallyRemoteID, in.TallyAlterID); upErr != nil {
+					return res, upErr
+				}
+				_ = db.LogAudit(ctx, tx, companyID, "", "TALLY_OVERWRITE_APP", "VOUCHER", vID, map[string]any{
+					"old_net_amount": appNet,
+					"new_net_amount": in.TallyNetAmt,
+					"stream":         in.StreamName,
+				})
+				res.EntityID = vID
+				res.Action = "UPDATED_TALLY_WINS"
+				return res, nil
+			case "APP_WINS":
+				if _, upErr := tx.Exec(ctx, `
+					UPDATE vouchers SET sync_status = 'QUEUED_OUTBOX', updated_at = NOW() WHERE id = $1
+				`, vID); upErr != nil {
+					return res, upErr
+				}
+				res.EntityID = vID
+				res.Action = "KEPT_APP_WINS"
+				return res, nil
+			default: // QUARANTINE_COLLISION
+				res.Quarantined = true
+				res.ConflictID = uuid.NewString()
+				res.EntityID = vID
+				res.Action = "QUARANTINED"
+				appSnap, _ := json.Marshal(map[string]any{"voucher_number": vNum, "net_amount": appNet})
+				tallySnap, _ := json.Marshal(snap)
+				txn := in.AppSyncTxnID
+				if txn == "" {
+					txn = vNum
+				}
+				if _, upErr := tx.Exec(ctx, `
+					UPDATE vouchers SET workflow_state = 'QUARANTINED', sync_status = 'CONFLICT', updated_at = NOW() WHERE id = $1
+				`, vID); upErr != nil {
+					return res, upErr
+				}
+				_, insErr := tx.Exec(ctx, `
+					INSERT INTO sync_conflicts (id, company_id, voucher_id, app_sync_txn_id, tally_remote_id, tally_alter_id, reason_summary, app_snapshot, tally_snapshot)
+					VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb)
+				`, res.ConflictID, companyID, vID, txn, in.TallyRemoteID, in.TallyAlterID,
+					fmt.Sprintf("Concurrent financial mismatch: App ₹%.2f vs Tally ₹%.2f", appNet, in.TallyNetAmt),
+					string(appSnap), string(tallySnap))
+				return res, insErr
+			}
+		}
+
+		if err != nil {
+			// Insert new Tally-direct voucher if voucher_number is present in snapshot
+			vNum = snapStr(snap, "voucher_number")
+			if vNum != "" {
+				vDate := snapStr(snap, "voucher_date")
+				if vDate == "" {
+					vDate = "CURRENT_DATE"
+				}
+				vType := snapStr(snap, "voucher_type")
+				if vType == "" {
+					switch strings.ToUpper(in.StreamName) {
+					case "VCH_SALES":
+						vType = "SALES"
+					case "VCH_RECEIPT":
+						vType = "RECEIPT"
+					default:
+						vType = "SALES_ORDER"
+					}
+				}
+				partyName := snapStr(snap, "party_name")
+				var partyID *string
+				if partyName != "" {
+					var pid string
+					if pErr := tx.QueryRow(ctx, `SELECT id::text FROM parties WHERE company_id = $1 AND LOWER(name) = LOWER($2) LIMIT 1`, companyID, partyName).Scan(&pid); pErr == nil {
+						partyID = &pid
+					}
+				}
+				txn := in.AppSyncTxnID
+				if txn == "" {
+					txn = "TALLY-" + in.TallyRemoteID
+					if in.TallyRemoteID == "" {
+						txn = "TALLY-" + uuid.NewString()
+					}
+				}
+				netAmt := in.TallyNetAmt
+				if netAmt == 0 {
+					netAmt = snapFloat(snap, "net_amount")
+				}
+				var outID string
+				q := `
+					INSERT INTO vouchers (
+						id, company_id, app_sync_txn_id, tally_remote_id, tally_alter_id,
+						voucher_type, voucher_number, voucher_date, party_id,
+						workflow_state, sync_status, origin_mode, net_amount
+					) VALUES ($1,$2,$3,NULLIF($4,''),$5,$6,$7,COALESCE(NULLIF($8,'')::date, CURRENT_DATE),$9,'COMMITTED','SYNCED','MANUAL',$10)
+					ON CONFLICT (company_id, app_sync_txn_id) DO UPDATE SET
+						tally_alter_id = GREATEST(COALESCE(vouchers.tally_alter_id, 0), EXCLUDED.tally_alter_id),
+						sync_status = 'SYNCED',
+						updated_at = NOW()
+					RETURNING id::text
+				`
+				dateParam := vDate
+				if dateParam == "CURRENT_DATE" {
+					dateParam = ""
+				}
+				if insErr := tx.QueryRow(ctx, q, uuid.NewString(), companyID, txn, in.TallyRemoteID, in.TallyAlterID,
+					vType, vNum, dateParam, partyID, netAmt).Scan(&outID); insErr != nil {
+					return res, insErr
+				}
+				res.EntityID = outID
+				res.Action = "UPSERTED_TALLY_VOUCHER"
+				return res, nil
+			}
+		}
+	}
+	return res, nil
+}
+
+// handleSyncPull ingests Tally delta records (masters + vouchers) from AGENT_LAN and applies conflict_priority_rules.
+func (s *Server) handleSyncPull(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		CompanyID     string          `json:"company_id"`
+		StreamName    string          `json:"stream_name"`
+		AppSyncTxnID  string          `json:"app_sync_txn_id"`
+		TallyRemoteID string          `json:"tally_remote_id"`
+		TallyAlterID  int64           `json:"tally_alter_id"`
+		FilterHash    string          `json:"filter_hash"`
+		TallyNetAmt   float64         `json:"tally_net_amount"`
+		TallySnapshot map[string]any  `json:"tally_snapshot"`
+		Items         []syncPullDelta `json:"items"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	companyID, ok := s.resolveAgentCompany(r, in.CompanyID)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "invalid agent token")
+		return
+	}
+	deltas := in.Items
+	if len(deltas) == 0 && in.StreamName != "" {
+		deltas = []syncPullDelta{{
+			CompanyID:     companyID,
+			StreamName:    in.StreamName,
+			AppSyncTxnID:  in.AppSyncTxnID,
+			TallyRemoteID: in.TallyRemoteID,
+			TallyAlterID:  in.TallyAlterID,
+			FilterHash:    in.FilterHash,
+			TallyNetAmt:   in.TallyNetAmt,
+			TallySnapshot: in.TallySnapshot,
+		}}
+	}
+	if len(deltas) == 0 {
+		writeError(w, http.StatusBadRequest, "stream_name or items required")
+		return
+	}
+
+	halt := loadSyncHaltState(r.Context(), s.Store.Pool, s.Store, companyID)
+	hasVoucherDelta := false
+	for _, d := range deltas {
+		if !strings.EqualFold(d.StreamName, "LEDGER_PARTY") &&
+			!strings.EqualFold(d.StreamName, "STOCK_ITEM") &&
+			!strings.EqualFold(d.StreamName, "STOCK_BATCH") {
+			hasVoucherDelta = true
+			break
+		}
+	}
+	if halt.Halted && hasVoucherDelta {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error":       "SYNC_HALTED",
+			"sync_halted": true,
+			"halt_code":   halt.Code,
+			"halt_reason": halt.Reason,
+			"halt_source": halt.Source,
+		})
+		return
+	}
+
+	var outcomes []syncDeltaOutcome
+	var haltCode, haltReason string
+	err := s.Store.WithTenantTx(r.Context(), companyID, func(tx pgx.Tx) error {
+		policy := loadConflictPolicy(r.Context(), tx, companyID)
+		for _, d := range deltas {
+			if d.StreamName == "" {
+				continue
+			}
+			out, err := applySyncDelta(r.Context(), tx, companyID, policy, d)
+			if err != nil {
+				haltCode = "PULL_EXCEPTION"
+				haltReason = err.Error()
+				return err
+			}
+			outcomes = append(outcomes, out)
+			if out.Quarantined {
+				haltCode = "FINANCIAL_COLLISION"
+				haltReason = fmt.Sprintf("Conflict quarantined on %s (AlterID %d) — sync halted until resolved in UI", d.StreamName, d.TallyAlterID)
+				break // Stop processing further voucher deltas on conflict
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		if haltCode == "" {
+			haltCode = "PULL_EXCEPTION"
+			haltReason = err.Error()
+		}
+		haltTenantSync(r.Context(), s.Store.Pool, companyID, haltCode, haltReason, "TALLY_TO_CLOUD")
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if haltCode != "" {
+		haltTenantSync(r.Context(), s.Store.Pool, companyID, haltCode, haltReason, "TALLY_TO_CLOUD")
+	}
+	if len(in.Items) == 0 && len(outcomes) == 1 {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"stream_name": outcomes[0].StreamName,
+			"alter_id":    outcomes[0].AlterID,
+			"action":      outcomes[0].Action,
+			"entity_id":   outcomes[0].EntityID,
+			"quarantined": outcomes[0].Quarantined,
+			"conflict_id": outcomes[0].ConflictID,
+			"sync_halted": haltCode != "",
+			"halt_reason": haltReason,
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"results":     outcomes,
+		"count":       len(outcomes),
+		"sync_halted": haltCode != "",
+		"halt_reason": haltReason,
+	})
+}
+
+func (s *Server) handleSyncHalt(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		CompanyID      string `json:"company_id"`
+		AppSyncTxnID   string `json:"app_sync_txn_id"`
+		ErrorCode      string `json:"error_code"`
+		ErrorDetail    string `json:"error_detail"`
+		SuggestedAlias string `json:"suggested_alias"`
+		Source         string `json:"source"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	companyID, ok := s.resolveAgentCompany(r, in.CompanyID)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "invalid agent token")
+		return
+	}
+	code := classifyTallyErrorCode(in.ErrorCode, in.ErrorDetail)
+	source := strings.TrimSpace(in.Source)
+	if source == "" {
+		source = "TALLY_TO_CLOUD"
+	}
+	txnID := strings.TrimSpace(in.AppSyncTxnID)
+	if txnID == "" {
+		txnID = "AGENT-" + uuid.NewString()[:8]
+	}
+	_ = s.Store.WithTenantTx(r.Context(), companyID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(), `
+			INSERT INTO sync_dlq (company_id, app_sync_txn_id, error_code, error_detail, suggested_alias, status)
+			VALUES ($1,$2,$3,$4,NULLIF($5,''),'FAILED_DLQ')
+		`, companyID, txnID, code, in.ErrorDetail, in.SuggestedAlias)
+		return err
+	})
+	haltTenantSync(r.Context(), s.Store.Pool, companyID, code, in.ErrorDetail, source)
+	writeJSON(w, http.StatusOK, map[string]any{"sync_halted": true, "halt_code": code, "halt_source": source})
+}
+
+func (s *Server) handleSyncResume(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if !canManageSync(claims) {
+		writeError(w, http.StatusForbidden, "sync permission required")
+		return
+	}
+	var openConflicts, failedDLQ int
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM sync_conflicts WHERE resolution_status = 'OPEN'`).Scan(&openConflicts); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM sync_dlq WHERE status = 'FAILED_DLQ'`).Scan(&failedDLQ); err != nil {
+			return err
+		}
+		if openConflicts > 0 || failedDLQ > 0 {
+			return nil
+		}
+		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "SYNC_RESUMED", "COMPANY", claims.CompanyID, map[string]any{
+			"resumed_by": claims.UserID,
+		})
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if openConflicts > 0 || failedDLQ > 0 {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error":                "UNRESOLVED_SYNC_ITEMS",
+			"message":              fmt.Sprintf("Resolve %d open conflict(s) and %d failed DLQ exception(s) before resuming sync.", openConflicts, failedDLQ),
+			"open_conflicts_count": openConflicts,
+			"failed_dlq_count":     failedDLQ,
+		})
+		return
+	}
+	_, err = s.Store.Pool.Exec(r.Context(), `
+		UPDATE companies
+		SET sync_halted = FALSE, sync_halt_code = NULL, sync_halt_reason = NULL, sync_halt_source = NULL, sync_halted_at = NULL
+		WHERE id = $1
+	`, claims.CompanyID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sync_halted": false, "status": "RESUMED"})
+}
+
+func (s *Server) handleListConflicts(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	type conflictDTO struct {
+		ID               string          `json:"id"`
+		AppSyncTxnID     string          `json:"app_sync_txn_id"`
+		TallyRemoteID    string          `json:"tally_remote_id"`
+		ReasonSummary    string          `json:"reason_summary"`
+		AppSnapshot      json.RawMessage `json:"app_snapshot"`
+		TallySnapshot    json.RawMessage `json:"tally_snapshot"`
+		ResolutionStatus string          `json:"resolution_status"`
+	}
+	var out []conflictDTO
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(r.Context(), `
+			SELECT id::text, app_sync_txn_id, COALESCE(tally_remote_id,''), reason_summary, app_snapshot, tally_snapshot, resolution_status
+			FROM sync_conflicts ORDER BY (resolution_status = 'OPEN') DESC, created_at DESC LIMIT 100
+		`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var c conflictDTO
+			if err := rows.Scan(&c.ID, &c.AppSyncTxnID, &c.TallyRemoteID, &c.ReasonSummary, &c.AppSnapshot, &c.TallySnapshot, &c.ResolutionStatus); err != nil {
+				return err
+			}
+			out = append(out, c)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+}
+
+func (s *Server) handleResolveConflict(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if !canManageSync(claims) {
+		writeError(w, http.StatusForbidden, "sync permission required")
+		return
+	}
+	conflictID := r.PathValue("id")
+	var in struct {
+		Resolution string `json:"resolution"` // KEPT_APP | KEPT_TALLY
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || (in.Resolution != "KEPT_APP" && in.Resolution != "KEPT_TALLY") {
+		writeError(w, http.StatusBadRequest, "resolution must be KEPT_APP or KEPT_TALLY")
+		return
+	}
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		var voucherID string
+		if err := tx.QueryRow(r.Context(), `
+			UPDATE sync_conflicts
+			SET resolution_status = $2, resolved_by = $3, resolved_at = NOW()
+			WHERE id = $1 AND resolution_status = 'OPEN'
+			RETURNING COALESCE(voucher_id::text, '')
+		`, conflictID, in.Resolution, claims.UserID).Scan(&voucherID); err != nil {
+			return fmt.Errorf("open conflict not found")
+		}
+		if voucherID != "" {
+			nextSync := "SYNCED"
+			if in.Resolution == "KEPT_APP" {
+				nextSync = "QUEUED_OUTBOX"
+			}
+			_, err := tx.Exec(r.Context(), `
+				UPDATE vouchers SET workflow_state = 'COMMITTED', sync_status = $2, updated_at = NOW() WHERE id = $1
+			`, voucherID, nextSync)
+			if err != nil {
+				return err
+			}
+		}
+		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "CONFLICT_RESOLVED", "SYNC_CONFLICT", conflictID, map[string]any{
+			"resolution": in.Resolution,
+		})
+	})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"conflict_id": conflictID, "resolution_status": in.Resolution})
+}
+
+func (s *Server) handleListDLQ(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	type dlqDTO struct {
+		ID             string `json:"id"`
+		AppSyncTxnID   string `json:"app_sync_txn_id"`
+		ErrorCode      string `json:"error_code"`
+		ErrorDetail    string `json:"error_detail"`
+		SuggestedAlias string `json:"suggested_alias"`
+		RetryCount     int    `json:"retry_count"`
+		Status         string `json:"status"`
+	}
+	var out []dlqDTO
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(r.Context(), `
+			SELECT id::text, app_sync_txn_id, error_code, error_detail, COALESCE(suggested_alias,''), retry_count, status
+			FROM sync_dlq ORDER BY (status = 'FAILED_DLQ') DESC, created_at DESC LIMIT 100
+		`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var d dlqDTO
+			if err := rows.Scan(&d.ID, &d.AppSyncTxnID, &d.ErrorCode, &d.ErrorDetail, &d.SuggestedAlias, &d.RetryCount, &d.Status); err != nil {
+				return err
+			}
+			out = append(out, d)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+}
+
+func (s *Server) handleRetryDLQ(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if !canManageSync(claims) {
+		writeError(w, http.StatusForbidden, "sync permission required")
+		return
+	}
+	dlqID := r.PathValue("id")
+	var nextStatus string
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		var voucherID string
+		if err := tx.QueryRow(r.Context(), `
+			SELECT COALESCE(voucher_id::text, '') FROM sync_dlq WHERE id = $1
+		`, dlqID).Scan(&voucherID); err != nil {
+			return fmt.Errorf("dlq entry not found")
+		}
+		nextStatus = "RESOLVED"
+		if voucherID != "" {
+			nextStatus = "RETRY_QUEUED"
+			_, _ = tx.Exec(r.Context(), `
+				UPDATE vouchers SET sync_status = 'QUEUED_OUTBOX', updated_at = NOW() WHERE id = $1
+			`, voucherID)
+		}
+		if _, err := tx.Exec(r.Context(), `
+			UPDATE sync_dlq SET status = $2, retry_count = retry_count + 1, updated_at = NOW() WHERE id = $1
+		`, dlqID, nextStatus); err != nil {
+			return err
+		}
+		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "DLQ_RETRY_QUEUED", "SYNC_DLQ", dlqID, map[string]any{"status": nextStatus})
+	})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"dlq_id": dlqID, "status": nextStatus})
+}
+
+func isValidTenantRole(role string) bool {
+	switch role {
+	case "FIELD_REP", "DELIVERY_EXEC", "SALES_MGR", "ACCOUNTANT", "WAREHOUSE", "ADMIN":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Server) handleAdminPolicies(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if r.Method == http.MethodPut {
+		if claims.Role != "ADMIN" {
+			writeError(w, http.StatusForbidden, "admin role required")
+			return
+		}
+		var in struct {
+			GeofenceRadiusM        int            `json:"geofence_radius_m"`
+			EnforceGeofenceBlock   bool           `json:"enforce_geofence_block"`
+			RequireShopClosedPhoto bool           `json:"require_shop_closed_photo"`
+			WALRetentionHours      int            `json:"wal_retention_hours"`
+			ConflictPreset         string         `json:"conflict_preset"`
+			ConflictPriorityRules  map[string]any `json:"conflict_priority_rules"`
+			LedgerMappings         map[string]any `json:"ledger_mappings"`
+			TallyCompanyGUID       *string        `json:"tally_company_guid"`
+			CompanyGSTIN           *string        `json:"company_gstin"`
+			CompanyAddress         *string        `json:"company_address"`
+			StateCode              *string        `json:"state_code"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid json")
+			return
+		}
+		if in.GeofenceRadiusM <= 0 {
+			in.GeofenceRadiusM = 150
+		}
+		if in.WALRetentionHours <= 0 {
+			in.WALRetentionHours = 72
+		}
+		rulesJSON, _ := json.Marshal(in.ConflictPriorityRules)
+		ledgerJSON, _ := json.Marshal(in.LedgerMappings)
+		err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+			_, err := tx.Exec(r.Context(), `
+				UPDATE company_policies
+				SET geofence_radius_m = $2,
+				    enforce_geofence_block = $3,
+				    require_shop_closed_photo = $4,
+				    wal_retention_hours = $5,
+				    conflict_preset = COALESCE(NULLIF($6,''), conflict_preset),
+				    conflict_priority_rules = COALESCE(NULLIF($7,'null')::jsonb, conflict_priority_rules),
+				    ledger_mappings = COALESCE(NULLIF($8,'null')::jsonb, ledger_mappings),
+				    updated_at = NOW()
+				WHERE company_id = $1
+			`, claims.CompanyID, in.GeofenceRadiusM, in.EnforceGeofenceBlock, in.RequireShopClosedPhoto, in.WALRetentionHours, in.ConflictPreset, string(rulesJSON), string(ledgerJSON))
+			if err != nil {
+				return err
+			}
+			if in.TallyCompanyGUID != nil || in.CompanyGSTIN != nil || in.CompanyAddress != nil || in.StateCode != nil {
+				if _, err := tx.Exec(r.Context(), `
+					UPDATE companies
+					SET tally_company_guid = COALESCE(NULLIF($2,''), tally_company_guid),
+					    company_gstin = COALESCE(NULLIF($3,''), company_gstin),
+					    company_address = COALESCE(NULLIF($4,''), company_address),
+					    state_code = COALESCE(NULLIF($5,''), state_code)
+					WHERE id = $1
+				`, claims.CompanyID, derefTrim(in.TallyCompanyGUID), derefTrim(in.CompanyGSTIN), derefTrim(in.CompanyAddress), derefTrim(in.StateCode)); err != nil {
+					return err
+				}
+			}
+			return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "POLICIES_UPDATED", "COMPANY_POLICY", claims.CompanyID, in)
+		})
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"status": "UPDATED"})
+		return
+	}
+
+	var radius, walHours int
+	var enforceGeo, reqPhoto bool
+	var preset, legalName, wsCode, tallyGUID, compGSTIN, compAddr, stateCode string
+	var rulesRaw, ledgerRaw json.RawMessage
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		_ = tx.QueryRow(r.Context(), `
+			SELECT legal_name, COALESCE(workspace_code, code), COALESCE(tally_company_guid, ''),
+			       COALESCE(company_gstin, ''), COALESCE(company_address, ''), COALESCE(state_code, '29')
+			FROM companies WHERE id = $1
+		`, claims.CompanyID).Scan(&legalName, &wsCode, &tallyGUID, &compGSTIN, &compAddr, &stateCode)
+		return tx.QueryRow(r.Context(), `
+			SELECT geofence_radius_m, enforce_geofence_block, require_shop_closed_photo,
+			       COALESCE(wal_retention_hours, 72), conflict_preset, conflict_priority_rules, ledger_mappings
+			FROM company_policies WHERE company_id = $1
+		`, claims.CompanyID).Scan(&radius, &enforceGeo, &reqPhoto, &walHours, &preset, &rulesRaw, &ledgerRaw)
+	})
+	if err != nil {
+		writeError(w, http.StatusNotFound, "policies not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"company_id":                claims.CompanyID,
+		"legal_name":                legalName,
+		"workspace_code":            wsCode,
+		"tally_company_guid":        tallyGUID,
+		"company_gstin":             compGSTIN,
+		"company_address":           compAddr,
+		"state_code":                stateCode,
+		"geofence_radius_m":         radius,
+		"enforce_geofence_block":    enforceGeo,
+		"require_shop_closed_photo": reqPhoto,
+		"wal_retention_hours":       walHours,
+		"conflict_preset":           preset,
+		"conflict_priority_rules":   rulesRaw,
+		"ledger_mappings":           ledgerRaw,
+	})
+}
+
+func derefTrim(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return strings.TrimSpace(*s)
+}
+
+func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if r.Method == http.MethodPost {
+		if claims.Role != "ADMIN" {
+			writeError(w, http.StatusForbidden, "admin role required")
+			return
+		}
+		var in struct {
+			FullName      string `json:"full_name"`
+			PhoneE164     string `json:"phone_e164"`
+			Email         string `json:"email"`
+			Role          string `json:"role"`
+			CanManageSync bool   `json:"can_manage_sync"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || strings.TrimSpace(in.FullName) == "" || strings.TrimSpace(in.PhoneE164) == "" {
+			writeError(w, http.StatusBadRequest, "full_name and phone_e164 required")
+			return
+		}
+		in.Role = strings.ToUpper(strings.TrimSpace(in.Role))
+		if in.Role == "" {
+			in.Role = "FIELD_REP"
+		}
+		if !isValidTenantRole(in.Role) {
+			writeError(w, http.StatusBadRequest, "invalid role")
+			return
+		}
+		userID := uuid.NewString()
+		err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+			var maxSeats, activeCount int
+			_ = tx.QueryRow(r.Context(), `SELECT count(*) FROM users WHERE status = 'ACTIVE'`).Scan(&activeCount)
+			if err := tx.QueryRow(r.Context(), `SELECT max_active_users FROM tenant_licenses ORDER BY created_at DESC LIMIT 1`).Scan(&maxSeats); err == nil {
+				if capErr := licensing.CheckSeatCapacity(licensing.Payload{MaxActiveUsers: maxSeats}, activeCount); capErr != nil {
+					return capErr
+				}
+			}
+			_, err := tx.Exec(r.Context(), `
+				INSERT INTO users (id, company_id, full_name, phone_e164, email, role, can_manage_sync, status)
+				VALUES ($1,$2,$3,$4,NULLIF($5,''),$6,$7,'ACTIVE')
+			`, userID, claims.CompanyID, strings.TrimSpace(in.FullName), strings.TrimSpace(in.PhoneE164), strings.TrimSpace(in.Email), in.Role, in.CanManageSync)
+			return err
+		})
+		if err != nil {
+			writeError(w, http.StatusForbidden, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"user_id": userID, "status": "ACTIVE"})
+		return
+	}
+
+	type userDTO struct {
+		ID            string `json:"id"`
+		FullName      string `json:"full_name"`
+		PhoneE164     string `json:"phone_e164"`
+		Email         string `json:"email"`
+		Role          string `json:"role"`
+		CanManageSync bool   `json:"can_manage_sync"`
+		Status        string `json:"status"`
+	}
+	out := make([]userDTO, 0)
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(r.Context(), `
+			SELECT id::text, full_name, phone_e164, COALESCE(email, ''), role, can_manage_sync, status FROM users ORDER BY full_name
+		`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var u userDTO
+			if err := rows.Scan(&u.ID, &u.FullName, &u.PhoneE164, &u.Email, &u.Role, &u.CanManageSync, &u.Status); err != nil {
+				return err
+			}
+			out = append(out, u)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+}
+
+func (s *Server) handleAdminPatchUser(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if claims.Role != "ADMIN" {
+		writeError(w, http.StatusForbidden, "admin role required")
+		return
+	}
+	targetID := r.PathValue("id")
+	var in struct {
+		FullName      *string `json:"full_name"`
+		PhoneE164     *string `json:"phone_e164"`
+		Email         *string `json:"email"`
+		Role          *string `json:"role"`
+		Status        *string `json:"status"` // ACTIVE | SUSPENDED | INACTIVE
+		CanManageSync *bool   `json:"can_manage_sync"`
+		ForceLogout   bool    `json:"force_logout"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if in.Role != nil {
+		rUpper := strings.ToUpper(strings.TrimSpace(*in.Role))
+		if !isValidTenantRole(rUpper) {
+			writeError(w, http.StatusBadRequest, "invalid role")
+			return
+		}
+		in.Role = &rUpper
+		if targetID == claims.UserID && rUpper != "ADMIN" {
+			writeError(w, http.StatusBadRequest, "cannot remove ADMIN role from your own active account")
+			return
+		}
+	}
+	if in.Status != nil {
+		stUpper := strings.ToUpper(strings.TrimSpace(*in.Status))
+		if stUpper != "ACTIVE" && stUpper != "SUSPENDED" && stUpper != "INACTIVE" {
+			writeError(w, http.StatusBadRequest, "status must be ACTIVE, SUSPENDED, or INACTIVE")
+			return
+		}
+		in.Status = &stUpper
+		if targetID == claims.UserID && stUpper != "ACTIVE" {
+			writeError(w, http.StatusBadRequest, "cannot disable your own active admin account")
+			return
+		}
+	}
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		var prevStatus string
+		if err := tx.QueryRow(r.Context(), `SELECT status FROM users WHERE id = $1`, targetID).Scan(&prevStatus); err != nil {
+			return fmt.Errorf("user not found")
+		}
+		if in.Status != nil && *in.Status == "ACTIVE" && prevStatus != "ACTIVE" {
+			var maxSeats, activeCount int
+			_ = tx.QueryRow(r.Context(), `SELECT count(*) FROM users WHERE status = 'ACTIVE'`).Scan(&activeCount)
+			if err := tx.QueryRow(r.Context(), `SELECT max_active_users FROM tenant_licenses ORDER BY created_at DESC LIMIT 1`).Scan(&maxSeats); err == nil {
+				if capErr := licensing.CheckSeatCapacity(licensing.Payload{MaxActiveUsers: maxSeats}, activeCount); capErr != nil {
+					return capErr
+				}
+			}
+		}
+		if _, err := tx.Exec(r.Context(), `
+			UPDATE users
+			SET full_name = COALESCE(NULLIF($2,''), full_name),
+			    phone_e164 = COALESCE(NULLIF($3,''), phone_e164),
+			    email = CASE WHEN $4::text IS NULL THEN email ELSE NULLIF($4,'') END,
+			    role = COALESCE(NULLIF($5,''), role),
+			    status = COALESCE(NULLIF($6,''), status),
+			    can_manage_sync = COALESCE($7, can_manage_sync)
+			WHERE id = $1
+		`, targetID, derefTrim(in.FullName), derefTrim(in.PhoneE164), in.Email, derefTrim(in.Role), derefTrim(in.Status), in.CanManageSync); err != nil {
+			return err
+		}
+		if (in.Status != nil && *in.Status != "ACTIVE") || in.ForceLogout {
+			_, _ = tx.Exec(r.Context(), `UPDATE user_sessions SET state = 'REVOKED', logged_out_at = NOW() WHERE user_id = $1 AND state = 'LOGGED_IN'`, targetID)
+			_, _ = tx.Exec(r.Context(), `UPDATE user_devices SET status = 'REVOKED' WHERE user_id = $1`, targetID)
+		}
+		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "USER_UPDATED", "USER", targetID, in)
+	})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"user_id": targetID, "updated": true})
+}
+
+func (s *Server) handleAdminFYSplit(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if claims.Role != "ADMIN" {
+		writeError(w, http.StatusForbidden, "admin role required")
+		return
+	}
+	var in struct {
+		FromFYLabel string `json:"from_fy_label"`
+		ToFYLabel   string `json:"to_fy_label"`
+		SplitDate   string `json:"split_effective_date"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.ToFYLabel == "" {
+		writeError(w, http.StatusBadRequest, "to_fy_label required")
+		return
+	}
+	if in.FromFYLabel == "" {
+		in.FromFYLabel = "FY 2026-27"
+	}
+	if in.SplitDate == "" {
+		in.SplitDate = "2027-04-01"
+	}
+	splitID := uuid.NewString()
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(), `
+			INSERT INTO company_fy_splits (id, company_id, from_fy_label, to_fy_label, split_effective_date, created_by)
+			VALUES ($1,$2,$3,$4,$5::date,$6)
+		`, splitID, claims.CompanyID, in.FromFYLabel, in.ToFYLabel, in.SplitDate, claims.UserID)
+		if err != nil {
+			return err
+		}
+		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "FY_SPLIT_RECORDED", "COMPANY_FY_SPLIT", splitID, in)
+	})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"split_id": splitID, "status": "COMPLETED"})
+}

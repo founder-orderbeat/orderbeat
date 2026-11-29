@@ -1,0 +1,249 @@
+"use client";
+
+import React, { useState } from "react";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import {
+  LayoutDashboard,
+  BookOpen,
+  MapPin,
+  RefreshCw,
+  Sparkles,
+  Users,
+  ShieldCheck,
+  LogOut,
+  Menu,
+  X,
+  Building2,
+  Crown,
+  Key,
+} from "lucide-react";
+import { useAuth } from "@/lib/auth-context";
+import { ApiError } from "@/lib/api";
+
+const PLATFORM_NAV_ITEMS = [
+  { href: "/super-admin", label: "Tenants & Onboarding", icon: Crown },
+  { href: "/super-admin#licensing", label: "Licensing, Quotas & Flags", icon: Key },
+];
+
+const OPS_NAV_ITEMS = [
+  { href: "/ops", label: "Overview", icon: LayoutDashboard, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"] },
+  { href: "/ops/directory", label: "Directory & Vouchers", icon: BookOpen, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"] },
+  { href: "/ops/routes", label: "Routes, Vans & Mind-Map", icon: MapPin, roles: ["ADMIN", "SALES_MGR", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"] },
+  { href: "/ops/sync", label: "Tally Sync & Conflicts", icon: RefreshCw, roles: ["ADMIN", "ACCOUNTANT"], requireSyncPerm: true },
+  { href: "/ops/ai", label: "AI Co-Pilot", icon: Sparkles, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP"] },
+  { href: "/ops/presence", label: "Presence & Audit", icon: Users, roles: ["ADMIN", "SALES_MGR"] },
+  { href: "/admin", label: "Admin & Licensing", icon: ShieldCheck, roles: ["ADMIN"] },
+];
+
+export function AppShell({
+  title,
+  subtitle,
+  actions,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  actions?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const { session, shiftActive, logout, startShift, endShift } = useAuth();
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
+  const [shiftBusy, setShiftBusy] = useState(false);
+
+  if (!session) {
+    return <>{children}</>;
+  }
+
+  const navItems =
+    session.role === "SUPER_ADMIN"
+      ? PLATFORM_NAV_ITEMS
+      : OPS_NAV_ITEMS.filter(
+          (item) =>
+            item.roles.includes(session.role) ||
+            (item.requireSyncPerm && session.can_manage_sync)
+        );
+
+  async function handleLogout(force = false) {
+    try {
+      await logout(0, force);
+      router.push("/");
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        setLogoutError("Unsynced items pending. Confirm Sign Out?");
+      } else {
+        setLogoutError(err instanceof Error ? err.message : "Sign out failed");
+      }
+    }
+  }
+
+  async function handleToggleShift() {
+    setShiftBusy(true);
+    try {
+      if (shiftActive) {
+        await endShift();
+      } else {
+        await startShift("Bengaluru", "Indiranagar East");
+      }
+    } catch {
+      // Shift state will refresh cleanly on next interaction
+    } finally {
+      setShiftBusy(false);
+    }
+  }
+
+  return (
+    <div className="flex min-h-screen bg-slate-50 text-slate-900">
+      {sidebarOpen && (
+        <div
+          className="no-print fixed inset-0 z-30 bg-slate-950/50 lg:hidden"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+
+      {/* Sticky Sidebar (100vh pinned on desktop) */}
+      <aside
+        className={`no-print fixed inset-y-0 left-0 z-40 flex h-screen w-64 shrink-0 flex-col overflow-y-auto bg-[#0f2744] text-white transition-transform lg:sticky lg:top-0 lg:translate-x-0 ${
+          sidebarOpen ? "translate-x-0" : "-translate-x-full"
+        }`}
+      >
+        <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
+          <Link
+            href={session.role === "SUPER_ADMIN" ? "/super-admin" : "/ops"}
+            className="flex items-center gap-2.5"
+          >
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-500 font-black text-white">
+              Q
+            </div>
+            <div>
+              <div className="text-sm font-bold leading-none">Quicksilver</div>
+              <div className="mt-0.5 text-[11px] text-teal-300">TallyFlow Agentic</div>
+            </div>
+          </Link>
+          <button
+            onClick={() => setSidebarOpen(false)}
+            aria-label="Close navigation menu"
+            className="rounded p-1 text-slate-300 hover:bg-white/10 lg:hidden"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="border-b border-white/10 px-4 py-3">
+          <div className="flex items-center gap-2 rounded-lg bg-white/5 px-3 py-2 text-xs">
+            <Building2 className="h-4 w-4 shrink-0 text-teal-300" />
+            <div className="min-w-0">
+              <div className="truncate font-semibold">{session.legal_name}</div>
+              <div className="font-mono text-[10px] text-slate-300">
+                {session.workspace_code} · {session.role}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <nav className="flex-1 space-y-1 px-3 py-4">
+          {navItems.map((item) => {
+            const baseHref = item.href.split("#")[0].split("?")[0];
+            const active =
+              baseHref === "/ops"
+                ? pathname === "/ops"
+                : item.href === "/super-admin"
+                ? pathname === "/super-admin"
+                : !item.href.includes("#") && pathname.startsWith(baseHref);
+            const Icon = item.icon;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                onClick={() => setSidebarOpen(false)}
+                className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-semibold transition ${
+                  active
+                    ? "bg-teal-600 text-white shadow-sm"
+                    : "text-slate-300 hover:bg-white/10 hover:text-white"
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                <span>{item.label}</span>
+              </Link>
+            );
+          })}
+        </nav>
+
+        <div className="border-t border-white/10 p-4 pb-6 text-xs">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span className="truncate font-semibold">{session.full_name}</span>
+            {session.role !== "SUPER_ADMIN" && (
+              <button
+                onClick={() => void handleToggleShift()}
+                disabled={shiftBusy}
+                className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                  shiftActive
+                    ? "bg-emerald-500/20 text-emerald-300"
+                    : "bg-slate-700 text-slate-300"
+                }`}
+              >
+                {shiftActive ? "SHIFT ACTIVE" : "START SHIFT"}
+              </button>
+            )}
+          </div>
+          {logoutError && (
+            <div className="mb-2 rounded bg-amber-500/20 p-2 text-[11px] text-amber-200">
+              {logoutError}
+            </div>
+          )}
+          <button
+            onClick={() => void handleLogout(Boolean(logoutError))}
+            className="flex w-full items-center justify-center gap-2 rounded-lg border border-white/15 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            {logoutError ? "Confirm Sign Out" : "Sign Out"}
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="no-print sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-6 py-3.5">
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Open navigation menu"
+              className="rounded-lg border border-slate-200 p-2 text-slate-600 lg:hidden"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+            <div>
+              <h1 className="text-lg font-bold text-[#0f2744]">{title}</h1>
+              {subtitle && <p className="text-xs text-slate-500">{subtitle}</p>}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {actions}
+            <div className="hidden items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs sm:flex">
+              <span className="max-w-[140px] truncate font-semibold text-[#0f2744]">
+                {session.full_name}
+              </span>
+              <span className="rounded bg-slate-200 px-1.5 py-0.5 font-mono text-[10px] text-slate-700">
+                {session.role}
+              </span>
+            </div>
+            <button
+              onClick={() => void handleLogout(Boolean(logoutError))}
+              title="Sign out of session"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>{logoutError ? "Confirm Sign Out" : "Sign Out"}</span>
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 p-6">{children}</main>
+      </div>
+    </div>
+  );
+}

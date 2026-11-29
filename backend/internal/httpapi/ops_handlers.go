@@ -1,0 +1,1037 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/quicksilver/backend-api/backend/internal/auth"
+	"github.com/quicksilver/backend-api/backend/internal/db"
+	"github.com/quicksilver/backend-api/backend/internal/rules"
+)
+
+func (s *Server) ensureWritableCompany(r *http.Request, tx pgx.Tx, companyID string) (string, error) {
+	var stateCode string
+	var isReadOnly bool
+	if err := tx.QueryRow(r.Context(), `
+		SELECT state_code, is_read_only FROM companies WHERE id = $1
+	`, companyID).Scan(&stateCode, &isReadOnly); err != nil {
+		return "", err
+	}
+	if isReadOnly {
+		return "", fmt.Errorf("company is in read-only mode (license expired or locked)")
+	}
+	return stateCode, nil
+}
+
+func (s *Server) handleCreateParty(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	var in struct {
+		PartyCode   string   `json:"party_code"`
+		Name        string   `json:"name"`
+		LedgerGroup string   `json:"ledger_group"`
+		CityName    string   `json:"city_name"`
+		AreaName    string   `json:"area_name"`
+		Phone       string   `json:"phone"`
+		GSTIN       string   `json:"gstin"`
+		StateCode   string   `json:"state_code"`
+		CreditLimit float64  `json:"credit_limit"`
+		GeoLat      *float64 `json:"geo_lat"`
+		GeoLng      *float64 `json:"geo_lng"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || strings.TrimSpace(in.Name) == "" {
+		writeError(w, http.StatusBadRequest, "name and valid json required")
+		return
+	}
+	if in.PartyCode == "" {
+		in.PartyCode = "PTY-" + strings.ToUpper(uuid.NewString()[:6])
+	}
+	if in.LedgerGroup == "" {
+		in.LedgerGroup = "Sundry Debtors"
+	}
+	if in.CityName == "" {
+		in.CityName = "Bengaluru"
+	}
+	if in.AreaName == "" {
+		in.AreaName = "Indiranagar East"
+	}
+	if in.StateCode == "" {
+		in.StateCode = "29"
+	}
+	id := uuid.NewString()
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		if _, err := s.ensureWritableCompany(r, tx, claims.CompanyID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(r.Context(), `
+			INSERT INTO parties (id, company_id, party_code, name, ledger_group, city_name, area_name, phone, gstin, state_code, credit_limit, geo_lat, geo_lng)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),NULLIF($9,''),$10,$11,$12,$13)
+		`, id, claims.CompanyID, in.PartyCode, in.Name, in.LedgerGroup, in.CityName, in.AreaName, in.Phone, in.GSTIN, in.StateCode, in.CreditLimit, in.GeoLat, in.GeoLng)
+		if err != nil {
+			return err
+		}
+		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "PARTY_CREATED", "PARTY", id, map[string]any{
+			"party_code": in.PartyCode,
+			"name":       in.Name,
+		})
+	})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "party_code": in.PartyCode, "name": in.Name})
+}
+
+func (s *Server) handleCreateItem(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	var in struct {
+		SKU           string  `json:"sku"`
+		Name          string  `json:"name"`
+		StockGroup    string  `json:"stock_group"`
+		HSNCode       string  `json:"hsn_code"`
+		GSTRate       float64 `json:"gst_rate"`
+		BoxQty        int     `json:"box_qty"`
+		WholesaleRate float64 `json:"wholesale_rate"`
+		OpeningBoxes  float64 `json:"opening_boxes"`
+		GodownName    string  `json:"godown_name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || strings.TrimSpace(in.Name) == "" {
+		writeError(w, http.StatusBadRequest, "name and valid json required")
+		return
+	}
+	if in.SKU == "" {
+		in.SKU = "SKU-" + strings.ToUpper(uuid.NewString()[:6])
+	}
+	if in.StockGroup == "" {
+		in.StockGroup = "General"
+	}
+	if in.GSTRate <= 0 {
+		in.GSTRate = 18
+	}
+	if in.BoxQty <= 0 {
+		in.BoxQty = 12
+	}
+	if in.GodownName == "" {
+		in.GodownName = "Main Godown BLR"
+	}
+	id := uuid.NewString()
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		if _, err := s.ensureWritableCompany(r, tx, claims.CompanyID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(r.Context(), `
+			INSERT INTO stock_items (id, company_id, sku, name, stock_group, hsn_code, gst_rate, box_qty, wholesale_rate)
+			VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),$7,$8,$9)
+		`, id, claims.CompanyID, in.SKU, in.Name, in.StockGroup, in.HSNCode, in.GSTRate, in.BoxQty, in.WholesaleRate)
+		if err != nil {
+			return err
+		}
+		if in.OpeningBoxes > 0 {
+			_, err = tx.Exec(r.Context(), `
+				INSERT INTO stock_batches (company_id, item_id, godown_name, batch_code, available_boxes)
+				VALUES ($1,$2,$3,$4,$5)
+			`, claims.CompanyID, id, in.GodownName, "BCH-OPEN-"+strings.ToUpper(uuid.NewString()[:4]), in.OpeningBoxes)
+			if err != nil {
+				return err
+			}
+		}
+		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "ITEM_CREATED", "STOCK_ITEM", id, map[string]any{"sku": in.SKU})
+	})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "sku": in.SKU, "name": in.Name})
+}
+
+func (s *Server) handleListBatches(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	type batchDTO struct {
+		ID             string  `json:"id"`
+		ItemID         string  `json:"item_id"`
+		SKU            string  `json:"sku"`
+		ItemName       string  `json:"item_name"`
+		GodownName     string  `json:"godown_name"`
+		BatchCode      string  `json:"batch_code"`
+		ExpiryDate     string  `json:"expiry_date"`
+		AvailableBoxes float64 `json:"available_boxes"`
+		ReservedBoxes  float64 `json:"reserved_boxes"`
+	}
+	var out []batchDTO
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(r.Context(), `
+			SELECT sb.id::text, sb.item_id::text, si.sku, si.name, sb.godown_name, sb.batch_code,
+			       COALESCE(sb.expiry_date::text, ''), sb.available_boxes, sb.reserved_boxes
+			FROM stock_batches sb
+			JOIN stock_items si ON si.id = sb.item_id
+			ORDER BY sb.expiry_date ASC NULLS LAST
+		`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var b batchDTO
+			if err := rows.Scan(&b.ID, &b.ItemID, &b.SKU, &b.ItemName, &b.GodownName, &b.BatchCode, &b.ExpiryDate, &b.AvailableBoxes, &b.ReservedBoxes); err != nil {
+				return err
+			}
+			out = append(out, b)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+}
+
+func (s *Server) handleListAliases(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	type aliasDTO struct {
+		ID              string  `json:"id"`
+		EntityType      string  `json:"entity_type"`
+		CanonicalCode   string  `json:"canonical_code"`
+		AliasName       string  `json:"alias_name"`
+		SourceSystem    string  `json:"source_system"`
+		ConfidenceScore float64 `json:"confidence_score"`
+	}
+	var out []aliasDTO
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(r.Context(), `
+			SELECT id::text, entity_type, canonical_code, alias_name, source_system, confidence_score
+			FROM master_aliases ORDER BY entity_type, alias_name
+		`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var a aliasDTO
+			if err := rows.Scan(&a.ID, &a.EntityType, &a.CanonicalCode, &a.AliasName, &a.SourceSystem, &a.ConfidenceScore); err != nil {
+				return err
+			}
+			out = append(out, a)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+}
+
+func (s *Server) handleCreateAlias(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	var in struct {
+		EntityType      string  `json:"entity_type"`
+		CanonicalCode   string  `json:"canonical_code"`
+		AliasName       string  `json:"alias_name"`
+		SourceSystem    string  `json:"source_system"`
+		ConfidenceScore float64 `json:"confidence_score"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.CanonicalCode == "" || in.AliasName == "" {
+		writeError(w, http.StatusBadRequest, "entity_type, canonical_code, and alias_name required")
+		return
+	}
+	if in.SourceSystem == "" {
+		in.SourceSystem = "SYNC_DOCTOR"
+	}
+	if in.ConfidenceScore <= 0 {
+		in.ConfidenceScore = 1.0
+	}
+	id := uuid.NewString()
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(), `
+			INSERT INTO master_aliases (id, company_id, entity_type, canonical_code, alias_name, source_system, confidence_score)
+			VALUES ($1,$2,$3,$4,$5,$6,$7)
+			ON CONFLICT (company_id, entity_type, alias_name)
+			DO UPDATE SET canonical_code = EXCLUDED.canonical_code, confidence_score = EXCLUDED.confidence_score
+		`, id, claims.CompanyID, in.EntityType, in.CanonicalCode, in.AliasName, in.SourceSystem, in.ConfidenceScore)
+		return err
+	})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "canonical_code": in.CanonicalCode, "alias_name": in.AliasName})
+}
+
+func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	var in struct {
+		AppSyncTxnID string   `json:"app_sync_txn_id"`
+		PartyID      string   `json:"party_id"`
+		VoucherDate  string   `json:"voucher_date"`
+		OriginMode   string   `json:"origin_mode"`
+		SourcePrompt string   `json:"source_prompt"`
+		RepLat       *float64 `json:"rep_lat"`
+		RepLng       *float64 `json:"rep_lng"`
+		Lines        []struct {
+			SKU      string `json:"sku"`
+			Boxes    int    `json:"boxes"`
+			LoosePcs int    `json:"loose_pcs"`
+		} `json:"lines"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if in.AppSyncTxnID == "" {
+		in.AppSyncTxnID = strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	}
+	if in.AppSyncTxnID == "" {
+		in.AppSyncTxnID = "txn-" + uuid.NewString()
+	}
+	if in.PartyID == "" || len(in.Lines) == 0 {
+		writeError(w, http.StatusBadRequest, "party_id and at least one line are required")
+		return
+	}
+	if in.VoucherDate == "" {
+		in.VoucherDate = time.Now().UTC().Format("2006-01-02")
+	}
+	if in.OriginMode == "" {
+		in.OriginMode = "MANUAL"
+	}
+
+	var resp map[string]any
+	var httpStatus = http.StatusCreated
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		// Idempotent replay check
+		var existingID, existingNum, existingState, existingSync string
+		var existingNet float64
+		if err := tx.QueryRow(r.Context(), `
+			SELECT id::text, voucher_number, workflow_state, sync_status, net_amount
+			FROM vouchers WHERE company_id = $1 AND app_sync_txn_id = $2
+		`, claims.CompanyID, in.AppSyncTxnID).Scan(&existingID, &existingNum, &existingState, &existingSync, &existingNet); err == nil {
+			httpStatus = http.StatusOK
+			resp = map[string]any{
+				"voucher_id":        existingID,
+				"app_sync_txn_id":   in.AppSyncTxnID,
+				"voucher_number":    existingNum,
+				"workflow_state":    existingState,
+				"sync_status":       existingSync,
+				"net_amount":        existingNet,
+				"idempotent_replay": true,
+			}
+			return nil
+		}
+
+		companyStateCode, err := s.ensureWritableCompany(r, tx, claims.CompanyID)
+		if err != nil {
+			httpStatus = http.StatusForbidden
+			return err
+		}
+
+		var policyRadius int = 150
+		var enforceGeo bool = true
+		_ = tx.QueryRow(r.Context(), `
+			SELECT geofence_radius_m, enforce_geofence_block FROM company_policies WHERE company_id = $1
+		`, claims.CompanyID).Scan(&policyRadius, &enforceGeo)
+
+		var partyStateCode string
+		var creditLimit, openDue float64
+		var shopLat, shopLng *float64
+		var partyRadius int
+		if err := tx.QueryRow(r.Context(), `
+			SELECT state_code, credit_limit, open_due, geo_lat, geo_lng, geo_radius_m
+			FROM parties WHERE id = $1
+		`, in.PartyID).Scan(&partyStateCode, &creditLimit, &openDue, &shopLat, &shopLng, &partyRadius); err != nil {
+			httpStatus = http.StatusBadRequest
+			return fmt.Errorf("party not found")
+		}
+		if partyRadius > 0 {
+			policyRadius = partyRadius
+		}
+
+		reasonCodes := []string{rules.ReasonDeterministicGST}
+		if in.RepLat != nil && in.RepLng != nil && shopLat != nil && shopLng != nil {
+			geo := rules.CheckGeofence(*in.RepLat, *in.RepLng, *shopLat, *shopLng, policyRadius)
+			reasonCodes = append(reasonCodes, geo.Reason)
+			if !geo.Allowed && enforceGeo {
+				_, _ = tx.Exec(r.Context(), `
+					INSERT INTO visit_logs (company_id, user_id, party_id, geo_lat, geo_lng, distance_m, geofence_passed, outcome, notes)
+					VALUES ($1,$2,$3,$4,$5,$6,FALSE,'GEOFENCE_BLOCKED','Order blocked outside perimeter')
+				`, claims.CompanyID, claims.UserID, in.PartyID, *in.RepLat, *in.RepLng, geo.DistanceM)
+				httpStatus = http.StatusUnprocessableEntity
+				return fmt.Errorf("outside shop perimeter (%dm > %dm): %s", geo.DistanceM, policyRadius, geo.Reason)
+			}
+		}
+
+		voucherID := uuid.NewString()
+		voucherNum := "SO/26-27/" + strings.ToUpper(voucherID[:6])
+
+		var totalGross, totalTax, totalNet float64
+		type preparedLine struct {
+			ItemID    string
+			BatchID   *string
+			Boxes     int
+			LoosePcs  int
+			FreeBoxes int
+			UnitRate  float64
+			GSTRate   float64
+			GST       rules.GSTBreakdown
+			Hint      string
+		}
+		var prepLines []preparedLine
+
+		for _, ln := range in.Lines {
+			var itemID string
+			var rate, gstRate float64
+			var boxQty int
+			if err := tx.QueryRow(r.Context(), `
+				SELECT id::text, wholesale_rate, gst_rate, box_qty FROM stock_items WHERE sku = $1
+			`, ln.SKU).Scan(&itemID, &rate, &gstRate, &boxQty); err != nil {
+				httpStatus = http.StatusBadRequest
+				return fmt.Errorf("unknown sku %s", ln.SKU)
+			}
+			if boxQty <= 0 {
+				boxQty = 12
+			}
+			equivBoxes := float64(ln.Boxes) + float64(ln.LoosePcs)/float64(boxQty)
+			taxable := equivBoxes * rate
+			gst := rules.ComputeGST(companyStateCode, partyStateCode, taxable, gstRate)
+
+			// Schemes
+			var slabs []rules.SchemeSlab
+			sRows, err := tx.Query(r.Context(), `
+				SELECT scheme_code, min_boxes, free_boxes, discount_pct
+				FROM scheme_slabs WHERE item_id = $1 AND is_active = TRUE
+			`, itemID)
+			if err == nil {
+				for sRows.Next() {
+					var sc rules.SchemeSlab
+					if scanErr := sRows.Scan(&sc.Code, &sc.MinBoxes, &sc.FreeBoxes, &sc.DiscountPct); scanErr == nil {
+						slabs = append(slabs, sc)
+					}
+				}
+				sRows.Close()
+			}
+			sch := rules.EvaluateScheme(ln.Boxes, slabs)
+			reasonCodes = append(reasonCodes, sch.ReasonCodes...)
+
+			// FEFO batch reservation
+			var batches []rules.BatchStock
+			bRows, err := tx.Query(r.Context(), `
+				SELECT id::text, batch_code, available_boxes, reserved_boxes
+				FROM stock_batches WHERE item_id = $1
+				ORDER BY expiry_date ASC NULLS LAST
+			`, itemID)
+			if err == nil {
+				for bRows.Next() {
+					var bs rules.BatchStock
+					if scanErr := bRows.Scan(&bs.BatchID, &bs.BatchCode, &bs.AvailableBoxes, &bs.ReservedBoxes); scanErr == nil {
+						batches = append(batches, bs)
+					}
+				}
+				bRows.Close()
+			}
+			var firstBatchID *string
+			if len(batches) > 0 {
+				allocs, ok := rules.AllocateFEFO(equivBoxes, batches)
+				if ok && len(allocs) > 0 {
+					firstBatchID = &allocs[0].BatchID
+					for _, al := range allocs {
+						_, _ = tx.Exec(r.Context(), `
+							UPDATE stock_batches SET reserved_boxes = reserved_boxes + $2 WHERE id = $1
+						`, al.BatchID, al.Boxes)
+					}
+					reasonCodes = append(reasonCodes, rules.ReasonFEFOAllocated)
+				} else {
+					reasonCodes = append(reasonCodes, rules.ReasonInsufficientStock)
+				}
+			}
+
+			totalGross += gst.TaxableAmount
+			totalTax += gst.TotalTax
+			totalNet += gst.GrossTotal
+			prepLines = append(prepLines, preparedLine{
+				ItemID:    itemID,
+				BatchID:   firstBatchID,
+				Boxes:     ln.Boxes,
+				LoosePcs:  ln.LoosePcs,
+				FreeBoxes: sch.FreeBoxes,
+				UnitRate:  rate,
+				GSTRate:   gstRate,
+				GST:       gst,
+				Hint:      sch.Hint,
+			})
+		}
+
+		needApproval, creditReason := rules.EvaluateCreditGate(creditLimit, openDue, totalNet)
+		reasonCodes = append(reasonCodes, creditReason)
+		workflowState := "COMMITTED"
+		syncStatus := "QUEUED_OUTBOX"
+		if needApproval {
+			workflowState = "PENDING_APPROVAL"
+			syncStatus = "LOCAL_ONLY"
+		}
+
+		rcJSON, _ := json.Marshal(reasonCodes)
+		_, err = tx.Exec(r.Context(), `
+			INSERT INTO vouchers (
+				id, company_id, app_sync_txn_id, voucher_type, voucher_number, voucher_date, party_id,
+				workflow_state, sync_status, origin_mode, rule_reason_codes,
+				gross_amount, tax_amount, net_amount, created_by, source_prompt
+			) VALUES ($1,$2,$3,'SALES_ORDER',$4,$5::date,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14,NULLIF($15,''))
+		`, voucherID, claims.CompanyID, in.AppSyncTxnID, voucherNum, in.VoucherDate, in.PartyID,
+			workflowState, syncStatus, in.OriginMode, string(rcJSON),
+			totalGross, totalTax, totalNet, claims.UserID, in.SourcePrompt)
+		if err != nil {
+			return err
+		}
+
+		for i, pl := range prepLines {
+			_, err = tx.Exec(r.Context(), `
+				INSERT INTO voucher_lines (
+					company_id, voucher_id, line_no, item_id, batch_id, boxes, loose_pcs, free_boxes,
+					unit_rate, gst_rate, cgst_amount, sgst_amount, igst_amount, scheme_hint, line_total
+				) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+			`, claims.CompanyID, voucherID, i+1, pl.ItemID, pl.BatchID, pl.Boxes, pl.LoosePcs, pl.FreeBoxes,
+				pl.UnitRate, pl.GSTRate, pl.GST.CGST, pl.GST.SGST, pl.GST.IGST, pl.Hint, pl.GST.GrossTotal)
+			if err != nil {
+				return err
+			}
+		}
+
+		_, _ = tx.Exec(r.Context(), `
+			UPDATE parties SET last_order_at = NOW(), days_since_order = 0 WHERE id = $1
+		`, in.PartyID)
+
+		if err := db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "ORDER_CREATED", "VOUCHER", voucherID, map[string]any{
+			"voucher_number": voucherNum,
+			"workflow_state": workflowState,
+			"net_amount":     totalNet,
+			"reason_codes":   reasonCodes,
+		}); err != nil {
+			return err
+		}
+
+		resp = map[string]any{
+			"voucher_id":        voucherID,
+			"app_sync_txn_id":   in.AppSyncTxnID,
+			"voucher_number":    voucherNum,
+			"workflow_state":    workflowState,
+			"sync_status":       syncStatus,
+			"gross_amount":      totalGross,
+			"tax_amount":        totalTax,
+			"net_amount":        totalNet,
+			"reason_codes":      reasonCodes,
+			"idempotent_replay": false,
+		}
+		return nil
+	})
+	if err != nil {
+		if httpStatus < 400 {
+			httpStatus = http.StatusInternalServerError
+		}
+		writeError(w, httpStatus, err.Error())
+		return
+	}
+	writeJSON(w, httpStatus, resp)
+}
+
+func (s *Server) handleApproveVoucher(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if claims.Role != "SALES_MGR" && claims.Role != "ADMIN" && claims.Role != "ACCOUNTANT" {
+		writeError(w, http.StatusForbidden, "manager, accountant, or admin role required")
+		return
+	}
+	voucherID := r.PathValue("id")
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(r.Context(), `
+			UPDATE vouchers
+			SET workflow_state = 'COMMITTED', sync_status = 'QUEUED_OUTBOX',
+			    approved_by = $2, approved_at = NOW(), updated_at = NOW()
+			WHERE id = $1 AND workflow_state IN ('DRAFT', 'PENDING_APPROVAL')
+		`, voucherID, claims.UserID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return fmt.Errorf("voucher not found or not awaiting approval")
+		}
+		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "VOUCHER_APPROVED", "VOUCHER", voucherID, map[string]any{"status": "COMMITTED"})
+	})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"voucher_id": voucherID, "workflow_state": "COMMITTED", "sync_status": "QUEUED_OUTBOX"})
+}
+
+func (s *Server) handleHoldVoucher(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if claims.Role != "SALES_MGR" && claims.Role != "ADMIN" && claims.Role != "ACCOUNTANT" {
+		writeError(w, http.StatusForbidden, "manager, accountant, or admin role required")
+		return
+	}
+	voucherID := r.PathValue("id")
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(), `
+			UPDATE vouchers SET workflow_state = 'QUARANTINED', updated_at = NOW() WHERE id = $1
+		`, voucherID)
+		if err != nil {
+			return err
+		}
+		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "VOUCHER_HELD", "VOUCHER", voucherID, map[string]any{"status": "QUARANTINED"})
+	})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"voucher_id": voucherID, "workflow_state": "QUARANTINED"})
+}
+
+func (s *Server) handleCreateReceipt(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	var in struct {
+		AppSyncTxnID string  `json:"app_sync_txn_id"`
+		PartyID      string  `json:"party_id"`
+		Amount       float64 `json:"amount"`
+		PaymentMode  string  `json:"payment_mode"`
+		AgstRef      string  `json:"agst_ref_number"`
+		InvoiceID    string  `json:"invoice_voucher_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.PartyID == "" || in.Amount <= 0 {
+		writeError(w, http.StatusBadRequest, "party_id and positive amount required")
+		return
+	}
+	if in.AppSyncTxnID == "" {
+		in.AppSyncTxnID = "rcpt-" + uuid.NewString()
+	}
+	if in.PaymentMode == "" {
+		in.PaymentMode = "UPI"
+	}
+	if in.AgstRef == "" {
+		in.AgstRef = "ON_ACCOUNT"
+	}
+	voucherID := uuid.NewString()
+	voucherNum := "RCT/26-27/" + strings.ToUpper(voucherID[:6])
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		if _, err := s.ensureWritableCompany(r, tx, claims.CompanyID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(r.Context(), `
+			INSERT INTO vouchers (id, company_id, app_sync_txn_id, voucher_type, voucher_number, voucher_date, party_id, workflow_state, sync_status, origin_mode, net_amount, created_by)
+			VALUES ($1,$2,$3,'RECEIPT',$4,CURRENT_DATE,$5,'COMMITTED','QUEUED_OUTBOX','MANUAL',$6,$7)
+		`, voucherID, claims.CompanyID, in.AppSyncTxnID, voucherNum, in.PartyID, in.Amount, claims.UserID)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(r.Context(), `
+			INSERT INTO receipt_allocations (company_id, receipt_voucher_id, invoice_voucher_id, agst_ref_number, allocated_amount, payment_mode)
+			VALUES ($1,$2,NULLIF($3,'')::uuid,$4,$5,$6)
+		`, claims.CompanyID, voucherID, in.InvoiceID, in.AgstRef, in.Amount, in.PaymentMode)
+		if err != nil {
+			return err
+		}
+		_, _ = tx.Exec(r.Context(), `
+			UPDATE parties SET open_due = GREATEST(0, open_due - $2) WHERE id = $1
+		`, in.PartyID, in.Amount)
+		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "RECEIPT_POSTED", "VOUCHER", voucherID, map[string]any{
+			"agst_ref": in.AgstRef,
+			"amount":   in.Amount,
+		})
+	})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"voucher_id": voucherID, "voucher_number": voucherNum, "sync_status": "QUEUED_OUTBOX"})
+}
+
+func (s *Server) handleLogVisit(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	var in struct {
+		PartyID        string  `json:"party_id"`
+		GeoLat         float64 `json:"geo_lat"`
+		GeoLng         float64 `json:"geo_lng"`
+		Outcome        string  `json:"outcome"`
+		PhotoObjectKey string  `json:"photo_object_key"`
+		Notes          string  `json:"notes"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.PartyID == "" || in.Outcome == "" {
+		writeError(w, http.StatusBadRequest, "party_id and outcome required")
+		return
+	}
+	var visitID string
+	var distM int
+	var passed bool
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		var reqPhoto bool = true
+		var radius int = 150
+		_ = tx.QueryRow(r.Context(), `
+			SELECT geofence_radius_m, require_shop_closed_photo FROM company_policies WHERE company_id = $1
+		`, claims.CompanyID).Scan(&radius, &reqPhoto)
+
+		if in.Outcome == "SHOP_CLOSED" && reqPhoto && strings.TrimSpace(in.PhotoObjectKey) == "" {
+			return fmt.Errorf("%s: Shop Closed requires location photo proof", rules.ReasonShopClosedPhotoReq)
+		}
+
+		var sLat, sLng *float64
+		var pRadius int
+		if err := tx.QueryRow(r.Context(), `SELECT geo_lat, geo_lng, geo_radius_m FROM parties WHERE id = $1`, in.PartyID).Scan(&sLat, &sLng, &pRadius); err != nil {
+			return fmt.Errorf("party not found")
+		}
+		if pRadius > 0 {
+			radius = pRadius
+		}
+		passed = true
+		if sLat != nil && sLng != nil {
+			geo := rules.CheckGeofence(in.GeoLat, in.GeoLng, *sLat, *sLng, radius)
+			distM = geo.DistanceM
+			passed = geo.Allowed
+		}
+		visitID = uuid.NewString()
+		_, err := tx.Exec(r.Context(), `
+			INSERT INTO visit_logs (id, company_id, user_id, party_id, geo_lat, geo_lng, distance_m, geofence_passed, outcome, photo_object_key, notes)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,''),NULLIF($11,''))
+		`, visitID, claims.CompanyID, claims.UserID, in.PartyID, in.GeoLat, in.GeoLng, distM, passed, in.Outcome, in.PhotoObjectKey, in.Notes)
+		return err
+	})
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"visit_id": visitID, "distance_m": distM, "geofence_passed": passed})
+}
+
+func (s *Server) handleDeliveryPOD(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	var in struct {
+		AppSyncTxnID    string  `json:"app_sync_txn_id"`
+		VoucherID       string  `json:"voucher_id"`
+		CratesDelivered int     `json:"crates_delivered"`
+		CratesReturned  int     `json:"crates_returned"`
+		CollectionMode  string  `json:"collection_mode"`
+		CollectedAmount float64 `json:"collected_amount"`
+		PodPhotoKey     string  `json:"pod_photo_key"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.VoucherID == "" {
+		writeError(w, http.StatusBadRequest, "voucher_id required")
+		return
+	}
+	if in.AppSyncTxnID == "" {
+		in.AppSyncTxnID = "pod-" + uuid.NewString()
+	}
+	if in.CollectionMode == "" {
+		in.CollectionMode = "CASH"
+	}
+	id := uuid.NewString()
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(), `
+			INSERT INTO delivery_pods (id, company_id, voucher_id, delivery_user_id, crates_delivered, crates_returned, collection_mode, collected_amount, pod_photo_key, app_sync_txn_id)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9,''),$10)
+			ON CONFLICT (company_id, app_sync_txn_id) DO NOTHING
+		`, id, claims.CompanyID, in.VoucherID, claims.UserID, in.CratesDelivered, in.CratesReturned, in.CollectionMode, in.CollectedAmount, in.PodPhotoKey, in.AppSyncTxnID)
+		return err
+	})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"pod_id": id, "app_sync_txn_id": in.AppSyncTxnID})
+}
+
+func (s *Server) handleVanEOD(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	var in struct {
+		AppSyncTxnID      string  `json:"app_sync_txn_id"`
+		VanID             string  `json:"van_id"`
+		UnsoldReturnBoxes float64 `json:"unsold_return_boxes"`
+		CashCollected     float64 `json:"cash_collected"`
+		UPISettled        float64 `json:"upi_settled"`
+		VarianceRemarks   string  `json:"variance_remarks"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.VanID == "" {
+		writeError(w, http.StatusBadRequest, "van_id required")
+		return
+	}
+	if in.AppSyncTxnID == "" {
+		in.AppSyncTxnID = "eod-" + uuid.NewString()
+	}
+	id := uuid.NewString()
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(), `
+			INSERT INTO van_eod_settlements (id, company_id, van_id, delivery_user_id, settlement_date, unsold_return_boxes, cash_collected, upi_settled, variance_remarks, app_sync_txn_id)
+			VALUES ($1,$2,$3,$4,CURRENT_DATE,$5,$6,$7,NULLIF($8,''),$9)
+			ON CONFLICT (company_id, app_sync_txn_id) DO NOTHING
+		`, id, claims.CompanyID, in.VanID, claims.UserID, in.UnsoldReturnBoxes, in.CashCollected, in.UPISettled, in.VarianceRemarks, in.AppSyncTxnID)
+		return err
+	})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"settlement_id": id, "status": "SETTLED"})
+}
+
+func (s *Server) handleListExpenses(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	type expDTO struct {
+		ID            string  `json:"id"`
+		UserID        string  `json:"user_id"`
+		Category      string  `json:"category"`
+		Amount        float64 `json:"amount"`
+		Notes         string  `json:"notes"`
+		ApprovalState string  `json:"approval_state"`
+	}
+	var out []expDTO
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(r.Context(), `
+			SELECT id::text, user_id::text, category, amount, COALESCE(notes,''), approval_state
+			FROM field_expenses ORDER BY created_at DESC LIMIT 50
+		`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var e expDTO
+			if err := rows.Scan(&e.ID, &e.UserID, &e.Category, &e.Amount, &e.Notes, &e.ApprovalState); err != nil {
+				return err
+			}
+			out = append(out, e)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+}
+
+func (s *Server) handleCreateExpense(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	var in struct {
+		AppSyncTxnID string  `json:"app_sync_txn_id"`
+		Category     string  `json:"category"`
+		Amount       float64 `json:"amount"`
+		DistanceKM   float64 `json:"distance_km"`
+		Notes        string  `json:"notes"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Amount <= 0 {
+		writeError(w, http.StatusBadRequest, "positive amount required")
+		return
+	}
+	if in.AppSyncTxnID == "" {
+		in.AppSyncTxnID = "exp-" + uuid.NewString()
+	}
+	if in.Category == "" {
+		in.Category = "PETROL"
+	}
+	id := uuid.NewString()
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(), `
+			INSERT INTO field_expenses (id, company_id, user_id, category, amount, distance_km, notes, app_sync_txn_id)
+			VALUES ($1,$2,$3,$4,$5,$6,NULLIF($7,''),$8)
+			ON CONFLICT (company_id, app_sync_txn_id) DO NOTHING
+		`, id, claims.CompanyID, claims.UserID, in.Category, in.Amount, in.DistanceKM, in.Notes, in.AppSyncTxnID)
+		return err
+	})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"expense_id": id, "approval_state": "PENDING_APPROVAL"})
+}
+
+func (s *Server) handleReviewExpense(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if claims.Role != "SALES_MGR" && claims.Role != "ADMIN" && claims.Role != "ACCOUNTANT" {
+		writeError(w, http.StatusForbidden, "manager or admin role required")
+		return
+	}
+	expID := r.PathValue("id")
+	var in struct {
+		Action string `json:"action"` // APPROVED | HOLD | REJECTED
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if in.Action != "APPROVED" && in.Action != "HOLD" && in.Action != "REJECTED" {
+		writeError(w, http.StatusBadRequest, "action must be APPROVED, HOLD, or REJECTED")
+		return
+	}
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(), `
+			UPDATE field_expenses SET approval_state = $2, reviewed_by = $3, reviewed_at = NOW() WHERE id = $1
+		`, expID, in.Action, claims.UserID)
+		return err
+	})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"expense_id": expID, "approval_state": in.Action})
+}
+
+func (s *Server) handlePresence(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	type presenceRow struct {
+		UserID      string `json:"user_id"`
+		FullName    string `json:"full_name"`
+		Role        string `json:"role"`
+		SessionState string `json:"session_state"`
+		ShiftStatus string `json:"shift_status"`
+		CityArea    string `json:"city_area"`
+	}
+	var out []presenceRow
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(r.Context(), `
+			SELECT u.id::text, u.full_name, u.role,
+			       COALESCE((SELECT state FROM user_sessions us WHERE us.user_id = u.id ORDER BY logged_in_at DESC LIMIT 1), 'LOGGED_OUT'),
+			       COALESCE((SELECT status FROM field_shifts fs WHERE fs.user_id = u.id ORDER BY started_at DESC LIMIT 1), 'SHIFT_ENDED'),
+			       COALESCE((SELECT city_name || ' · ' || area_name FROM field_shifts fs WHERE fs.user_id = u.id ORDER BY started_at DESC LIMIT 1), '')
+			FROM users u WHERE u.status = 'ACTIVE' ORDER BY u.full_name
+		`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var p presenceRow
+			if err := rows.Scan(&p.UserID, &p.FullName, &p.Role, &p.SessionState, &p.ShiftStatus, &p.CityArea); err != nil {
+				return err
+			}
+			out = append(out, p)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+}
+
+func (s *Server) handleOptimizeRoute(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	var in struct {
+		CityName  string `json:"city_name"`
+		Objective string `json:"objective"` // RECENCY | HIGH_DUE
+	}
+	_ = json.NewDecoder(r.Body).Decode(&in)
+
+	type stop struct {
+		PartyID        string  `json:"party_id"`
+		Name           string  `json:"name"`
+		AreaName       string  `json:"area_name"`
+		DaysSinceOrder int     `json:"days_since_order"`
+		OpenDue        float64 `json:"open_due"`
+		PriorityScore  float64 `json:"priority_score"`
+	}
+	var stops []stop
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(r.Context(), `
+			SELECT id::text, name, area_name, days_since_order, open_due
+			FROM parties WHERE ($1 = '' OR city_name = $1) AND is_active = TRUE
+		`, in.CityName)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var st stop
+			if err := rows.Scan(&st.PartyID, &st.Name, &st.AreaName, &st.DaysSinceOrder, &st.OpenDue); err != nil {
+				return err
+			}
+			if in.Objective == "HIGH_DUE" {
+				st.PriorityScore = st.OpenDue / 1000.0
+			} else {
+				st.PriorityScore = float64(st.DaysSinceOrder)*10.0 + st.OpenDue/5000.0
+			}
+			stops = append(stops, st)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	sort.Slice(stops, func(i, j int) bool { return stops[i].PriorityScore > stops[j].PriorityScore })
+	writeJSON(w, http.StatusOK, map[string]any{"stops": stops, "objective": in.Objective})
+}
+
+func (s *Server) handleAnalyticsSummary(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	var orderTotal, receiptTotal, openDueTotal float64
+	var openConflicts, dlqCount, committedCount, draftCount int
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		_ = tx.QueryRow(r.Context(), `SELECT COALESCE(SUM(net_amount), 0) FROM vouchers WHERE voucher_type = 'SALES_ORDER' AND workflow_state = 'COMMITTED'`).Scan(&orderTotal)
+		_ = tx.QueryRow(r.Context(), `SELECT COALESCE(SUM(net_amount), 0) FROM vouchers WHERE voucher_type = 'RECEIPT' AND workflow_state = 'COMMITTED'`).Scan(&receiptTotal)
+		_ = tx.QueryRow(r.Context(), `SELECT COALESCE(SUM(open_due), 0) FROM parties`).Scan(&openDueTotal)
+		_ = tx.QueryRow(r.Context(), `SELECT count(*) FROM sync_conflicts WHERE resolution_status = 'OPEN'`).Scan(&openConflicts)
+		_ = tx.QueryRow(r.Context(), `SELECT count(*) FROM sync_dlq WHERE status = 'FAILED_DLQ'`).Scan(&dlqCount)
+		_ = tx.QueryRow(r.Context(), `SELECT count(*) FROM vouchers WHERE workflow_state = 'COMMITTED'`).Scan(&committedCount)
+		_ = tx.QueryRow(r.Context(), `SELECT count(*) FROM vouchers WHERE workflow_state IN ('DRAFT','PENDING_APPROVAL')`).Scan(&draftCount)
+		return nil
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"committed_order_total": orderTotal,
+		"receipt_total":         receiptTotal,
+		"open_due_total":        openDueTotal,
+		"open_conflicts":        openConflicts,
+		"dlq_count":             dlqCount,
+		"committed_vouchers":    committedCount,
+		"draft_or_pending":      draftCount,
+	})
+}
+
+func (s *Server) handleAnalyticsPins(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if r.Method == http.MethodPost {
+		var in struct {
+			Title       string         `json:"title"`
+			ChartType   string         `json:"chart_type"`
+			QuerySpec   map[string]any `json:"query_spec"`
+			SummaryText string         `json:"summary_text"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Title == "" {
+			writeError(w, http.StatusBadRequest, "title required")
+			return
+		}
+		if in.ChartType == "" {
+			in.ChartType = "BAR"
+		}
+		qs, _ := json.Marshal(in.QuerySpec)
+		id := uuid.NewString()
+		err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+			_, err := tx.Exec(r.Context(), `
+				INSERT INTO pinned_analytics_cards (id, company_id, user_id, title, chart_type, query_spec, summary_text)
+				VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7)
+			`, id, claims.CompanyID, claims.UserID, in.Title, in.ChartType, string(qs), in.SummaryText)
+			return err
+		})
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"id": id, "title": in.Title})
+		return
+	}
+
+	type pinDTO struct {
+		ID          string `json:"id"`
+		Title       string `json:"title"`
+		ChartType   string `json:"chart_type"`
+		SummaryText string `json:"summary_text"`
+	}
+	var out []pinDTO
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(r.Context(), `
+			SELECT id::text, title, chart_type, COALESCE(summary_text,'') FROM pinned_analytics_cards ORDER BY sort_order, created_at DESC
+		`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var p pinDTO
+			if err := rows.Scan(&p.ID, &p.Title, &p.ChartType, &p.SummaryText); err != nil {
+				return err
+			}
+			out = append(out, p)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+}

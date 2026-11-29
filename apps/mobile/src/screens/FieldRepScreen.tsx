@@ -1,0 +1,650 @@
+import React, { useEffect, useState } from "react";
+import {
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  ScrollView,
+  StyleSheet,
+  Alert,
+  RefreshControl,
+} from "react-native";
+import * as Location from "expo-location";
+import * as ImagePicker from "expo-image-picker";
+import { fmtINR, mobileFetch, MobileSession, uploadPhotoBinary } from "../lib/api";
+import { checkPerimeter } from "../lib/geofence";
+import { BootstrapBundle, CachedItem, CachedParty, CachedSlab, SQLiteMasterCache } from "../lib/masterCache";
+import { computeOrderPreview } from "../lib/pricing";
+import { WalEntry, WalQueue } from "../lib/wal";
+
+const IS_DEV = typeof __DEV__ !== "undefined" ? __DEV__ : process.env.NODE_ENV !== "production";
+
+interface CartLine {
+  sku: string;
+  name: string;
+  rate: number;
+  gstRate: number;
+  boxes: number;
+}
+
+const ZERO_REASONS: { key: "" | "SHOP_CLOSED" | "STOCK_AVAILABLE" | "OVERDUE_BLOCK"; label: string }[] = [
+  { key: "", label: "Take Order" },
+  { key: "SHOP_CLOSED", label: "Shop Closed (Photo)" },
+  { key: "STOCK_AVAILABLE", label: "Stock Available" },
+  { key: "OVERDUE_BLOCK", label: "Overdue Block" },
+];
+
+export function FieldRepScreen({
+  session,
+  wal,
+  masterCache,
+  networkOffline,
+  onLogout,
+}: {
+  session: MobileSession;
+  wal: WalQueue;
+  masterCache: SQLiteMasterCache;
+  networkOffline: boolean;
+  onLogout: (pendingWal: number, force: boolean) => Promise<void>;
+}) {
+  const [tab, setTab] = useState<"beat" | "order" | "expense" | "wal">("beat");
+  const [devOfflineOverride, setDevOfflineOverride] = useState(false);
+  const [showDevTools, setShowDevTools] = useState(false);
+  const offline = networkOffline || devOfflineOverride;
+
+  const [companyStateCode, setCompanyStateCode] = useState("29");
+  const [defaultRadiusM, setDefaultRadiusM] = useState(150);
+  const [parties, setParties] = useState<CachedParty[]>([]);
+  const [items, setItems] = useState<CachedItem[]>([]);
+  const [slabs, setSlabs] = useState<CachedSlab[]>([]);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const [selectedPartyId, setSelectedPartyId] = useState("");
+  const [repCoords, setRepCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [photoUri, setPhotoUri] = useState("");
+  const [zeroReason, setZeroReason] = useState<"" | "SHOP_CLOSED" | "STOCK_AVAILABLE" | "OVERDUE_BLOCK">("");
+
+  const [showKyc, setShowKyc] = useState(false);
+  const [kycName, setKycName] = useState("");
+  const [kycGstin, setKycGstin] = useState("");
+
+  const [showReceipt, setShowReceipt] = useState(false);
+  const [rcpAmount, setRcpAmount] = useState("10000");
+  const [rcpAgst, setRcpAgst] = useState("ON_ACCOUNT");
+
+  const [itemSearch, setItemSearch] = useState("");
+  const [aiPrompt, setAiPrompt] = useState("");
+  const [cart, setCart] = useState<CartLine[]>([]);
+
+  const [expAmt, setExpAmt] = useState("");
+  const [expNote, setExpNote] = useState("Petrol");
+  const [walRows, setWalRows] = useState<WalEntry[]>([]);
+  const [statusMsg, setStatusMsg] = useState("");
+
+  const activeParty = parties.find((p) => p.id === selectedPartyId);
+  const shopLat = activeParty?.geo_lat ?? 12.978369;
+  const shopLng = activeParty?.geo_lng ?? 77.640836;
+  const shopRadius = activeParty?.geo_radius_m || defaultRadiusM;
+  const effectiveCoords = repCoords ?? { lat: shopLat, lng: shopLng };
+  const geo = checkPerimeter(effectiveCoords.lat, effectiveCoords.lng, shopLat, shopLng, shopRadius);
+
+  async function refreshWal() {
+    setWalRows(await wal.list());
+  }
+
+  function applyBundle(b: BootstrapBundle) {
+    setCompanyStateCode(b.company_state_code || "29");
+    setDefaultRadiusM(b.geofence_radius_m || 150);
+    setParties(b.parties || []);
+    setItems(b.items || []);
+    setSlabs(b.scheme_slabs || []);
+    if (b.parties?.[0] && !selectedPartyId) {
+      setSelectedPartyId(b.parties[0].id);
+    }
+  }
+
+  async function syncMasters() {
+    setRefreshing(true);
+    try {
+      const cached = await masterCache.load(session.companyId);
+      if (cached) applyBundle(cached);
+    } catch {
+      // ignore sqlite warm-up error
+    }
+    if (!offline) {
+      try {
+        const fresh = await mobileFetch<BootstrapBundle>(
+          session.serverUrl,
+          "/v1/sync/bootstrap",
+          {},
+          session.accessToken
+        );
+        applyBundle(fresh);
+        await masterCache.save(session.companyId, fresh);
+      } catch {
+        // retain cached SQLite masters when offline
+      }
+    }
+    setRefreshing(false);
+  }
+
+  useEffect(() => {
+    void refreshWal();
+    void syncMasters();
+  }, [session]);
+
+  async function readDeviceGPS() {
+    const perm = await Location.requestForegroundPermissionsAsync();
+    if (perm.status !== "granted") {
+      setStatusMsg("Location permission is required to verify outlet perimeter.");
+      return;
+    }
+    const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+    setRepCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+  }
+
+  async function captureShopClosedPhoto() {
+    const perm = await ImagePicker.requestCameraPermissionsAsync();
+    if (perm.status !== "granted") {
+      setStatusMsg("Camera permission is required for Shop Closed photo proof.");
+      return;
+    }
+    const res = await ImagePicker.launchCameraAsync({ quality: 0.6 });
+    if (!res.canceled && res.assets[0]) {
+      setPhotoUri(res.assets[0].uri);
+      setStatusMsg("Shop Closed photo captured.");
+    }
+  }
+
+  function addCartBoxes(sku: string, name: string, rate: number, gstRate: number, delta: number) {
+    setCart((prev) => {
+      const idx = prev.findIndex((c) => c.sku === sku);
+      if (idx === -1) {
+        return delta > 0 ? [...prev, { sku, name, rate, gstRate, boxes: delta }] : prev;
+      }
+      const nextBoxes = prev[idx].boxes + delta;
+      if (nextBoxes <= 0) return prev.filter((c) => c.sku !== sku);
+      return prev.map((c) => (c.sku === sku ? { ...c, boxes: nextBoxes } : c));
+    });
+  }
+
+  async function submitZeroOrderVisit() {
+    if (!selectedPartyId) return;
+    if (zeroReason === "SHOP_CLOSED" && !photoUri) {
+      setStatusMsg("Shop Closed requires a location photo proof.");
+      return;
+    }
+    let photoKey = photoUri;
+    if (photoUri && !offline && photoUri.startsWith("file:")) {
+      try {
+        photoKey = await uploadPhotoBinary(session.serverUrl, session.accessToken, photoUri);
+      } catch {
+        // fallback to local URI if upload fails
+      }
+    }
+    const payload = {
+      party_id: selectedPartyId,
+      geo_lat: effectiveCoords.lat,
+      geo_lng: effectiveCoords.lng,
+      outcome: zeroReason || "STOCK_AVAILABLE",
+      photo_object_key: photoKey,
+    };
+    if (offline) {
+      await wal.enqueue({ opType: "VISIT", endpoint: "/v1/visits", summary: `Zero-order (${payload.outcome})`, payload });
+      await refreshWal();
+      setStatusMsg("Saved offline to 72h WAL.");
+      return;
+    }
+    try {
+      await mobileFetch(session.serverUrl, "/v1/visits", { method: "POST", body: JSON.stringify(payload) }, session.accessToken);
+      setPhotoUri("");
+      setStatusMsg(`Logged visit (${payload.outcome}).`);
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : "Visit log failed");
+    }
+  }
+
+  async function submitReceipt() {
+    if (!selectedPartyId || Number(rcpAmount) <= 0) return;
+    const payload = {
+      party_id: selectedPartyId,
+      amount: Number(rcpAmount),
+      payment_mode: "UPI",
+      agst_ref_number: rcpAgst || "ON_ACCOUNT",
+    };
+    if (offline) {
+      await wal.enqueue({ opType: "ORDER", endpoint: "/v1/receipts", summary: `Receipt ${fmtINR(payload.amount)}`, payload });
+      await refreshWal();
+      setShowReceipt(false);
+      setStatusMsg("Receipt queued to 72h WAL.");
+      return;
+    }
+    try {
+      const res = await mobileFetch<{ voucher_number: string }>(session.serverUrl, "/v1/receipts", { method: "POST", body: JSON.stringify(payload) }, session.accessToken);
+      setShowReceipt(false);
+      setStatusMsg(`Posted receipt ${res.voucher_number}.`);
+      void syncMasters();
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : "Receipt failed");
+    }
+  }
+
+  async function confirmOrder() {
+    if (!selectedPartyId) {
+      setStatusMsg("Select a customer stop first.");
+      return;
+    }
+    if (!geo.allowed) {
+      setStatusMsg(`Outside ${shopRadius}m perimeter (${geo.distanceM}m). Move closer to outlet.`);
+      return;
+    }
+    if (cart.length === 0) {
+      setStatusMsg("Add at least one SKU to the order.");
+      return;
+    }
+    const payload = {
+      party_id: selectedPartyId,
+      rep_lat: effectiveCoords.lat,
+      rep_lng: effectiveCoords.lng,
+      origin_mode: "MANUAL",
+      lines: cart.map((c) => ({ sku: c.sku, boxes: c.boxes })),
+    };
+    if (offline) {
+      await wal.enqueue({
+        opType: "ORDER",
+        endpoint: "/v1/orders",
+        summary: `Order (${cart.map((c) => `${c.sku}x${c.boxes}`).join(", ")})`,
+        payload,
+      });
+      await refreshWal();
+      setCart([]);
+      setStatusMsg("Offline: Order queued to 72h SQLite WAL.");
+      return;
+    }
+    try {
+      const res = await mobileFetch<{ voucher_number: string; workflow_state: string }>(
+        session.serverUrl,
+        "/v1/orders",
+        { method: "POST", body: JSON.stringify(payload) },
+        session.accessToken
+      );
+      setCart([]);
+      setStatusMsg(`Order ${res.voucher_number} (${res.workflow_state})`);
+      void syncMasters();
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : "Order failed");
+    }
+  }
+
+  async function handleLogoutTap() {
+    const pending = await wal.pendingCount();
+    if (pending > 0) {
+      Alert.alert(
+        "Unsynced WAL Items",
+        `${pending} item(s) waiting in local WAL. Sync before signing out or force logout (local queue preserved).`,
+        [
+          { text: "Cancel", style: "cancel" },
+          { text: "Force Sign Out", style: "destructive", onPress: () => void onLogout(pending, true) },
+        ]
+      );
+      return;
+    }
+    await onLogout(0, true);
+  }
+
+  const pendingCount = walRows.filter((w) => w.status === "WAL_QUEUED").length;
+  const filteredItems = items.filter(
+    (it) =>
+      !itemSearch.trim() ||
+      it.name.toLowerCase().includes(itemSearch.toLowerCase()) ||
+      it.sku.toLowerCase().includes(itemSearch.toLowerCase())
+  );
+  const preview = computeOrderPreview({
+    lines: cart.map((c) => ({ sku: c.sku, name: c.name, boxes: c.boxes, unitRate: c.rate, gstRate: c.gstRate })),
+    slabs,
+    companyStateCode,
+    partyStateCode: activeParty?.state_code || companyStateCode,
+    creditLimit: activeParty?.credit_limit || 0,
+    openDue: activeParty?.open_due || 0,
+  });
+
+  return (
+    <View style={styles.wrap}>
+      <View style={styles.header}>
+        <View>
+          <Text style={styles.hTitle}>{session.fullName}</Text>
+          <Text style={styles.hSub}>
+            {session.workspaceCode} · {offline ? "Offline (72h WAL)" : "Online"} · WAL: {pendingCount}
+          </Text>
+        </View>
+        <TouchableOpacity style={styles.smallBtn} onPress={() => void handleLogoutTap()}>
+          <Text style={styles.smallBtnText}>Sign Out</Text>
+        </TouchableOpacity>
+      </View>
+
+      {offline && (
+        <View style={styles.offlineBar}>
+          <Text style={styles.offlineTxt}>Offline mode active — orders &amp; visits queue safely in SQLite WAL (72h)</Text>
+        </View>
+      )}
+
+      <View style={styles.navRow}>
+        {(["beat", "order", "expense", "wal"] as const).map((k) => (
+          <TouchableOpacity
+            key={k}
+            onPress={() => {
+              if (k === "order" && !geo.allowed) {
+                setStatusMsg(`Outside outlet perimeter (${geo.distanceM}m > ${shopRadius}m).`);
+                return;
+              }
+              setTab(k);
+            }}
+            style={[styles.navBtn, tab === k && styles.navBtnActive]}
+          >
+            <Text style={[styles.navTxt, tab === k && styles.navTxtActive]}>{k.toUpperCase()}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+
+      {!!statusMsg && <Text style={styles.banner}>{statusMsg}</Text>}
+
+      <ScrollView
+        contentContainerStyle={styles.body}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void syncMasters()} />}
+      >
+        {tab === "beat" && (
+          <View style={styles.card}>
+            <View style={styles.rowGap}>
+              <Text style={styles.cardTitle}>
+                Outlet Beat ({parties.length}) · {geo.allowed ? `Inside ${shopRadius}m` : `Outside (${geo.distanceM}m)`}
+              </Text>
+              <View style={{ flexDirection: "row", gap: 6 }}>
+                <TouchableOpacity style={styles.outlineBtn} onPress={() => void readDeviceGPS()}>
+                  <Text style={styles.btnLbl}>GPS Check</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.outlineBtn} onPress={() => setShowKyc((v) => !v)}>
+                  <Text style={styles.btnLbl}>+ KYC</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            {showKyc && (
+              <View style={styles.subBox}>
+                <TextInput style={styles.input} value={kycName} onChangeText={setKycName} placeholder="Shop Name *" />
+                <TextInput style={styles.input} value={kycGstin} onChangeText={setKycGstin} placeholder="GSTIN" />
+                <TouchableOpacity
+                  style={styles.primaryBtn}
+                  onPress={async () => {
+                    if (!kycName.trim()) return;
+                    const payload = { name: kycName.trim(), gstin: kycGstin.trim(), city_name: "Bengaluru", area_name: "Indiranagar East", credit_limit: 50000 };
+                    if (offline) {
+                      await wal.enqueue({ opType: "PARTY_KYC", endpoint: "/v1/parties", summary: `KYC: ${payload.name}`, payload });
+                      await refreshWal();
+                    } else {
+                      await mobileFetch(session.serverUrl, "/v1/parties", { method: "POST", body: JSON.stringify(payload) }, session.accessToken);
+                      await syncMasters();
+                    }
+                    setKycName("");
+                    setShowKyc(false);
+                  }}
+                >
+                  <Text style={styles.primaryTxt}>Save Customer</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+            {parties.map((p) => (
+              <TouchableOpacity
+                key={p.id}
+                style={[styles.partyRow, selectedPartyId === p.id && styles.partyRowActive]}
+                onPress={() => setSelectedPartyId(p.id)}
+              >
+                <View>
+                  <Text style={{ fontWeight: "700", color: "#0f2744" }}>{p.name}</Text>
+                  <Text style={{ fontSize: 11, color: "#64748b" }}>{p.area_name}</Text>
+                </View>
+                <Text style={{ fontWeight: "700", color: "#b45309" }}>Due {fmtINR(p.open_due)}</Text>
+              </TouchableOpacity>
+            ))}
+
+            <View style={styles.rowGap}>
+              {ZERO_REASONS.map((zr) => (
+                <TouchableOpacity
+                  key={zr.label}
+                  style={[styles.outlineBtn, zeroReason === zr.key && styles.partyRowActive]}
+                  onPress={() => setZeroReason(zr.key)}
+                >
+                  <Text style={{ fontSize: 11, fontWeight: "600" }}>{zr.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            {zeroReason === "SHOP_CLOSED" && (
+              <TouchableOpacity style={styles.outlineBtn} onPress={() => void captureShopClosedPhoto()}>
+                <Text style={styles.btnLbl}>Capture Shopfront Photo ({photoUri ? "Ready" : "Required"})</Text>
+              </TouchableOpacity>
+            )}
+
+            <View style={styles.rowGap}>
+              {zeroReason ? (
+                <TouchableOpacity style={styles.primaryBtn} onPress={() => void submitZeroOrderVisit()}>
+                  <Text style={styles.primaryTxt}>Log Visit</Text>
+                </TouchableOpacity>
+              ) : (
+                <TouchableOpacity
+                  style={styles.primaryBtn}
+                  onPress={() => {
+                    if (!geo.allowed) {
+                      setStatusMsg(`Outside ${shopRadius}m perimeter (${geo.distanceM}m).`);
+                      return;
+                    }
+                    setTab("order");
+                  }}
+                >
+                  <Text style={styles.primaryTxt}>Create Sales Order</Text>
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity style={styles.outlineBtn} onPress={() => setShowReceipt((v) => !v)}>
+                <Text style={styles.btnLbl}>Collect Payment</Text>
+              </TouchableOpacity>
+            </View>
+
+            {showReceipt && (
+              <View style={styles.subBox}>
+                <TextInput style={styles.input} value={rcpAmount} onChangeText={setRcpAmount} keyboardType="numeric" placeholder="UPI Amount (₹)" />
+                <TextInput style={styles.input} value={rcpAgst} onChangeText={setRcpAgst} placeholder="Agst Ref Invoice #" />
+                <TouchableOpacity style={styles.primaryBtn} onPress={() => void submitReceipt()}>
+                  <Text style={styles.primaryTxt}>Post UPI Receipt</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
+        )}
+
+        {tab === "order" && (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Catalog &amp; AI Draft ({activeParty?.name || "Select Shop"})</Text>
+            <View style={{ flexDirection: "row", gap: 6 }}>
+              <TextInput
+                style={[styles.input, { flex: 1 }]}
+                value={aiPrompt}
+                onChangeText={setAiPrompt}
+                placeholder="Voice/text draft e.g. 10 box premium tea"
+              />
+              <TouchableOpacity
+                style={styles.outlineBtn}
+                onPress={async () => {
+                  if (!aiPrompt.trim()) return;
+                  try {
+                    const res = await mobileFetch<{
+                      lines: { sku: string; item_name: string; boxes: number; unit_rate: number; gst_rate: number }[];
+                    }>(session.serverUrl, "/v1/ai/drafts/sales-order", { method: "POST", body: JSON.stringify({ prompt_text: aiPrompt, persist_draft: false }) }, session.accessToken);
+                    if (res.lines?.[0]) {
+                      const l = res.lines[0];
+                      addCartBoxes(l.sku, l.item_name, l.unit_rate, l.gst_rate, l.boxes);
+                      setAiPrompt("");
+                    }
+                  } catch (err) {
+                    setStatusMsg(err instanceof Error ? err.message : "AI draft failed");
+                  }
+                }}
+              >
+                <Text style={styles.btnLbl}>AI Draft</Text>
+              </TouchableOpacity>
+            </View>
+
+            <TextInput style={styles.input} value={itemSearch} onChangeText={setItemSearch} placeholder="Search SKU or Item..." />
+            {filteredItems.map((it) => (
+              <View key={it.id} style={styles.partyRow}>
+                <View>
+                  <Text style={{ fontWeight: "700" }}>{it.name}</Text>
+                  <Text style={{ fontSize: 11, color: "#64748b" }}>{it.sku} · {fmtINR(it.wholesale_rate)}/Bx · {it.gst_rate}% GST</Text>
+                </View>
+                <TouchableOpacity style={styles.outlineBtn} onPress={() => addCartBoxes(it.sku, it.name, it.wholesale_rate, it.gst_rate, 2)}>
+                  <Text style={styles.btnLbl}>+2 Bx</Text>
+                </TouchableOpacity>
+              </View>
+            ))}
+
+            <View style={styles.subBox}>
+              <Text style={styles.cardTitle}>Order Checkout ({cart.length} items)</Text>
+              {cart.map((c) => (
+                <View key={c.sku} style={styles.partyRow}>
+                  <Text style={{ fontWeight: "700", flex: 1 }}>{c.name} ({c.boxes} Bx)</Text>
+                  <View style={{ flexDirection: "row", gap: 6 }}>
+                    <TouchableOpacity style={styles.outlineBtn} onPress={() => addCartBoxes(c.sku, c.name, c.rate, c.gstRate, -1)}><Text>-1</Text></TouchableOpacity>
+                    <TouchableOpacity style={styles.outlineBtn} onPress={() => addCartBoxes(c.sku, c.name, c.rate, c.gstRate, 2)}><Text>+2</Text></TouchableOpacity>
+                  </View>
+                </View>
+              ))}
+              {preview.schemeHints.map((h) => (
+                <Text key={h} style={{ fontSize: 11, color: "#0d6e6e", fontWeight: "700" }}>{h}</Text>
+              ))}
+              {preview.creditWarning && (
+                <Text style={{ fontSize: 11, color: "#b45309", fontWeight: "700" }}>
+                  Credit limit exceeded — order will route to Manager Approval.
+                </Text>
+              )}
+              <Text style={{ fontSize: 12 }}>
+                Subtotal {fmtINR(preview.subtotal)} · GST {fmtINR(preview.totalTax)} · Free {preview.freeBoxesTotal} Bx
+              </Text>
+              <Text style={{ fontSize: 15, fontWeight: "800", color: "#0f2744" }}>
+                Total: {fmtINR(preview.grandTotal)}
+              </Text>
+              <TouchableOpacity style={styles.primaryBtn} onPress={() => void confirmOrder()}>
+                <Text style={styles.primaryTxt}>Confirm Order</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+
+        {tab === "expense" && (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Field Expense Claim</Text>
+            <TextInput style={styles.input} value={expAmt} onChangeText={setExpAmt} keyboardType="numeric" placeholder="Amount (₹)" />
+            <TextInput style={styles.input} value={expNote} onChangeText={setExpNote} placeholder="Notes" />
+            <TouchableOpacity
+              style={styles.primaryBtn}
+              onPress={async () => {
+                if (Number(expAmt) <= 0) return;
+                const payload = { category: "PETROL", amount: Number(expAmt), notes: expNote };
+                if (offline) {
+                  await wal.enqueue({ opType: "EXPENSE", endpoint: "/v1/expenses", summary: `Expense ₹${expAmt}`, payload });
+                  await refreshWal();
+                  setExpAmt("");
+                  setStatusMsg("Queued expense to WAL.");
+                  return;
+                }
+                try {
+                  await mobileFetch(session.serverUrl, "/v1/expenses", { method: "POST", body: JSON.stringify(payload) }, session.accessToken);
+                  setExpAmt("");
+                  setStatusMsg("Expense claim submitted.");
+                } catch (err) {
+                  setStatusMsg(err instanceof Error ? err.message : "Expense failed");
+                }
+              }}
+            >
+              <Text style={styles.primaryTxt}>Submit Claim</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {tab === "wal" && (
+          <View style={styles.card}>
+            <View style={styles.rowGap}>
+              <Text style={styles.cardTitle}>Offline WAL Outbox ({walRows.length})</Text>
+              <TouchableOpacity
+                style={styles.primaryBtn}
+                onPress={async () => {
+                  const res = await wal.flush(session.serverUrl, session.accessToken);
+                  await refreshWal();
+                  setStatusMsg(`Synced ${res.synced}, failed ${res.failed}, remaining ${res.remaining}.`);
+                }}
+              >
+                <Text style={styles.primaryTxt}>Sync Now</Text>
+              </TouchableOpacity>
+            </View>
+            {walRows.map((w) => (
+              <View key={w.appSyncTxnId} style={styles.partyRow}>
+                <Text style={{ fontSize: 12 }}>{w.summary}</Text>
+                <Text style={{ fontWeight: "700", fontSize: 11 }}>{w.status}</Text>
+              </View>
+            ))}
+          </View>
+        )}
+
+        {IS_DEV && (
+          <View style={{ marginTop: 10 }}>
+            <TouchableOpacity onPress={() => setShowDevTools((v) => !v)}>
+              <Text style={{ textAlign: "center", fontSize: 11, color: "#64748b" }}>
+                {showDevTools ? "Hide Dev Diagnostics" : "Dev Diagnostics"}
+              </Text>
+            </TouchableOpacity>
+            {showDevTools && (
+              <View style={[styles.subBox, { marginTop: 6, flexDirection: "row", flexWrap: "wrap", gap: 6 }]}>
+                <TouchableOpacity style={styles.outlineBtn} onPress={() => setDevOfflineOverride((v) => !v)}>
+                  <Text style={styles.btnLbl}>{devOfflineOverride ? "Restore Signal" : "Force Offline"}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.outlineBtn} onPress={() => setRepCoords({ lat: shopLat + 0.0036, lng: shopLng })}>
+                  <Text style={styles.btnLbl}>Mock 400m Out</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.outlineBtn} onPress={() => setRepCoords({ lat: shopLat, lng: shopLng })}>
+                  <Text style={styles.btnLbl}>Mock Inside Shop</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
+        )}
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  wrap: { flex: 1, backgroundColor: "#f8fafc" },
+  header: { backgroundColor: "#0f2744", padding: 14, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  hTitle: { color: "#ffffff", fontWeight: "800", fontSize: 15 },
+  hSub: { color: "#99f6e4", fontSize: 11 },
+  smallBtn: { backgroundColor: "#1e3a5f", paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 },
+  smallBtnText: { color: "#ffffff", fontSize: 11, fontWeight: "700" },
+  offlineBar: { backgroundColor: "#b45309", paddingHorizontal: 12, paddingVertical: 6 },
+  offlineTxt: { color: "#ffffff", fontSize: 11, fontWeight: "700", textAlign: "center" },
+  navRow: { flexDirection: "row", padding: 8, gap: 6, backgroundColor: "#e2e8f0" },
+  navBtn: { flex: 1, paddingVertical: 8, borderRadius: 8, alignItems: "center" },
+  navBtnActive: { backgroundColor: "#0f2744" },
+  navTxt: { fontSize: 11, fontWeight: "700", color: "#475569" },
+  navTxtActive: { color: "#ffffff" },
+  banner: { backgroundColor: "#fef3c7", color: "#78350f", padding: 10, fontSize: 12, fontWeight: "700" },
+  body: { padding: 14, gap: 12 },
+  card: { backgroundColor: "#ffffff", borderRadius: 14, padding: 14, gap: 10, borderWidth: 1, borderColor: "#e2e8f0" },
+  subBox: { backgroundColor: "#f8fafc", padding: 10, borderRadius: 10, gap: 8, borderWidth: 1, borderColor: "#cbd5e1" },
+  cardTitle: { fontSize: 14, fontWeight: "800", color: "#0f2744" },
+  rowGap: { flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center", justifyContent: "space-between" },
+  outlineBtn: { borderWidth: 1, borderColor: "#cbd5e1", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, backgroundColor: "#ffffff" },
+  btnLbl: { fontSize: 11, fontWeight: "700", color: "#0f2744" },
+  primaryBtn: { backgroundColor: "#0d6e6e", borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, alignItems: "center" },
+  primaryTxt: { color: "#ffffff", fontWeight: "700", fontSize: 12 },
+  partyRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", padding: 10, borderRadius: 8, backgroundColor: "#f8fafc", borderWidth: 1, borderColor: "#e2e8f0" },
+  partyRowActive: { borderColor: "#0d6e6e", backgroundColor: "#f0fdfa" },
+  input: { borderWidth: 1, borderColor: "#cbd5e1", borderRadius: 8, padding: 9, backgroundColor: "#ffffff" },
+});

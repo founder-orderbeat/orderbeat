@@ -1,0 +1,25 @@
+{
+  "expo": {
+    "name": "Quicksilver TallyFlow",
+    "slug": "quicksilver-tallyflow",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Verify 150m outlet perimeter before taking field sales orders."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Capture Shop Closed photo proof and Delivery POD photos."
+        }
+      ],
+      "expo-asset",
+      "expo-sqlite"
+    ]
+  }
+}

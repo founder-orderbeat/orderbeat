@@ -1,0 +1,1594 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TallyFlow Agentic v13.19 — Web Ops (Unified Suite: Presence, Directory, Reps/Vans, Mind-Map, Multi-Route Analytics, Sync Center &amp; AI Charts)</title>
+  <style>
+    :root {
+      --bg: #f1f5f9;
+      --surface: #ffffff;
+      --surface-alt: #f8fafc;
+      --navy: #0f2744;
+      --navy-2: #16375e;
+      --teal: #0d6e6e;
+      --teal-dark: #095252;
+      --teal-soft: #e6f4f4;
+      --amber: #b45309;
+      --amber-soft: #fef3c7;
+      --emerald: #047857;
+      --emerald-soft: #d1fae5;
+      --rose: #be123c;
+      --rose-soft: #ffe4e6;
+      --indigo: #3730a3;
+      --indigo-soft: #e0e7ff;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --radius: 14px;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 6px 18px rgba(15, 23, 42, 0.04);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .hidden { display: none !important; }
+    .topbar {
+      background: var(--navy);
+      color: #ffffff;
+      padding: 10px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.2);
+    }
+    .brand-group { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .brand-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 13px;
+    }
+    .brand-pill {
+      background: var(--teal);
+      color: #ffffff;
+      font-size: 10px;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: 999px;
+      text-transform: uppercase;
+    }
+    .switcher-box {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(255, 255, 255, 0.08);
+      padding: 4px 10px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      font-size: 12px;
+    }
+    .switcher-box select {
+      background: var(--navy-2);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      border-radius: 7px;
+      padding: 4px 8px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .nav-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+    .nav-btn {
+      background: rgba(255, 255, 255, 0.07);
+      color: #cbd5e1;
+      border: 1px solid transparent;
+      padding: 7px 11px;
+      border-radius: 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .nav-btn:hover { background: rgba(255, 255, 255, 0.15); color: #ffffff; }
+    .nav-btn.active { background: var(--teal); color: #ffffff; border-color: #2dd4bf; }
+    .container {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .readonly-banner {
+      background: var(--amber-soft);
+      color: #78350f;
+      border: 1px solid #f59e0b;
+      padding: 10px 14px;
+      border-radius: 12px;
+      font-size: 12px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 16px;
+    }
+    .card-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .card-title { font-size: 16px; font-weight: 700; color: var(--text); }
+    .card-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+    .stat-tile {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+    }
+    .stat-label { font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; }
+    .stat-val { font-size: 18px; font-weight: 800; color: var(--navy); margin-top: 4px; }
+    .stat-note { font-size: 11px; color: var(--teal); margin-top: 2px; font-weight: 600; }
+    .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; text-align: left; }
+    th {
+      background: var(--surface-alt);
+      color: var(--muted);
+      font-weight: 700;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    td { padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    tr:last-child td { border-bottom: none; }
+    tr.clickable-row:hover { background: #f0fdfa; cursor: pointer; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+    .badge-ok { background: var(--emerald-soft); color: var(--emerald); }
+    .badge-warn { background: var(--amber-soft); color: var(--amber); }
+    .badge-err { background: var(--rose-soft); color: var(--rose); }
+    .badge-info { background: var(--teal-soft); color: var(--teal-dark); }
+    .badge-indigo { background: var(--indigo-soft); color: var(--indigo); }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 8px 13px;
+      border-radius: 10px;
+      font-size: 12px;
+      font-weight: 700;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .btn-primary { background: var(--teal); color: #ffffff; }
+    .btn-primary:hover { background: var(--teal-dark); }
+    .btn-navy { background: var(--navy); color: #ffffff; }
+    .btn-navy:hover { background: var(--navy-2); }
+    .btn-outline { background: #ffffff; color: var(--text); border-color: var(--border); }
+    .btn-outline:hover { background: var(--surface-alt); }
+    .btn-danger { background: var(--rose-soft); color: var(--rose); border-color: #fecdd3; }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 12px; }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field label { font-size: 11px; font-weight: 700; color: var(--text); }
+    .field input, .field select, .field textarea {
+      padding: 8px 10px;
+      border-radius: 9px;
+      border: 1px solid #cbd5e1;
+      font-size: 12px;
+      background: #ffffff;
+      color: var(--text);
+    }
+    .policy-card {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      background: var(--surface-alt);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .chip-group { display: flex; flex-wrap: wrap; gap: 6px; }
+    .toggle-chip {
+      padding: 6px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: #ffffff;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      color: var(--text);
+    }
+    .toggle-chip.on { background: var(--navy); color: #ffffff; border-color: var(--navy); }
+    .sub-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+      margin-bottom: 12px;
+    }
+    .sub-tab-btn {
+      padding: 6px 12px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .sub-tab-btn.active { background: var(--navy); color: #ffffff; border-color: var(--navy); }
+    .mindmap-box {
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      border-radius: 14px;
+      padding: 12px;
+      overflow-x: auto;
+    }
+    .stop-pill-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 10px;
+      font-size: 12px;
+    }
+    .map-canvas {
+      background: linear-gradient(135deg, #e0f2fe 0%, #f0fdf4 55%, #fef9c3 100%);
+      border: 1px solid #cbd5e1;
+      border-radius: 12px;
+      padding: 14px;
+      position: relative;
+      min-height: 170px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .toast {
+      position: fixed;
+      bottom: 18px;
+      right: 18px;
+      z-index: 60;
+      background: var(--navy);
+      color: #ffffff;
+      border: 1px solid #2dd4bf;
+      padding: 11px 15px;
+      border-radius: 12px;
+      font-size: 12px;
+      font-weight: 600;
+      box-shadow: 0 10px 25px rgba(15, 23, 42, 0.28);
+      max-width: 440px;
+    }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.55);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 50;
+      overflow-y: auto;
+    }
+    .modal-box {
+      background: #ffffff;
+      border-radius: 16px;
+      max-width: 700px;
+      width: 100%;
+      padding: 18px;
+      box-shadow: 0 20px 45px rgba(15, 23, 42, 0.3);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      font-size: 12px;
+      max-height: 90vh;
+      overflow-y: auto;
+    }
+</style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-group">
+      <div class="brand-badge">
+        <span>TallyFlow Agentic</span>
+        <span class="brand-pill">v13.19 · Web Ops</span>
+      </div>
+      <div class="switcher-box">
+        <span>Persona:</span>
+        <select id="webRoleSelect" onchange="switchWebRole()">
+          <option value="sales_mgr">1. Sales Manager (Directory, Reps/Vans, Mind-Map, Multi-Route Analytics, AI)</option>
+          <option value="accountant">2. Billing Desk &amp; Accountant / CA (Invoices, Receipts, Sync Conflicts &amp; DLQ)</option>
+          <option value="warehouse">3. Warehouse &amp; Dispatch Lead (FEFO Stock, Transfers, Van EOD)</option>
+          <option value="retailer">4. Retailer Portal [Super-Admin Flag: Phase 1 OFF]</option>
+        </select>
+      </div>
+      <div id="coSwitcherBox" class="switcher-box">
+        <span>Company:</span>
+        <select id="webCoSelect" onchange="handleWebCompanySwitch()">
+          <option value="co1">Acme Distribution — FY 2026-27 [LIVE]</option>
+          <option value="co2">Acme Sisters — FY 2026-27 [LIVE]</option>
+          <option value="co3">Acme Archive — FY 2025-26 [READ-ONLY]</option>
+        </select>
+      </div>
+      <button type="button" class="btn btn-primary" style="padding:5px 10px; font-size:11px;" onclick="openTopbarLoginFlow()">Login Screen</button>
+    </div>
+
+    <nav id="opsNavTabs" class="nav-tabs">
+      <button class="nav-btn active" data-wt="directory" onclick="switchWebTab('directory')">1. Directory &amp; Transactions</button>
+      <button class="nav-btn" data-wt="team_fleet" onclick="switchWebTab('team_fleet')">2. Reps, Vans &amp; Reassignment</button>
+      <button class="nav-btn" data-wt="maps" onclick="switchWebTab('maps')">3. Territory Mind-Map &amp; Routes</button>
+      <button class="nav-btn" data-wt="analytics" onclick="switchWebTab('analytics')">4. Dashboard &amp; Multi-Route Analytics</button>
+      <button class="nav-btn" data-wt="presence" onclick="switchWebTab('presence')">5. Presence &amp; Activity</button>
+      <button class="nav-btn" data-wt="sync_center" onclick="switchWebTab('sync_center')">6. Sync Center &amp; Conflicts (<span id="conflictBadge">2</span>)</button>
+      <button class="nav-btn" data-wt="ai_hub" onclick="switchWebTab('ai_hub')">7. AI Co-Pilot &amp; Charts</button>
+      <button class="nav-btn" data-wt="auth_session" onclick="switchWebTab('auth_session')">8. Login / Shift / Logout</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <div id="roleContextBanner" class="card" style="padding:11px 16px; background:var(--teal-soft); border-color:var(--teal);">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <span id="roleBannerText" style="font-size:12px; font-weight:700; color:var(--teal-dark);">
+          Web Ops Suite: Full Searchable Directory &amp; Modals, Rep/Van Reassignment, Interactive Territory Mind-Map, Multi-Route Analytics, Presence Tracker, Sync Conflicts &amp; AI Charts.
+        </span>
+        <span class="badge badge-ok">Tally Heartbeat: 4s ago</span>
+      </div>
+    </div>
+
+    <div id="webReadOnlyBanner" class="readonly-banner hidden">
+      <span>READ_ONLY_ARCHIVE (FY 2025-26): Viewing &amp; analytics enabled; creating or editing vouchers/masters is disabled.</span>
+      <span class="mono">Archive Mode</span>
+    </div>
+
+    <div id="retailerLockedCard" class="card hidden" style="border-color:var(--amber); background:#fffbeb;">
+      <div class="card-title">B2B Retailer Portal (App 05) — Controlled by Platform Super-Admin Flag</div>
+      <div class="card-sub" style="margin-top:4px; color:#78350f;">
+        <strong>Phase 1 Rollout Policy:</strong> Retailer Self-Service Portal is disabled in Phase 1 (<span class="mono">retailer_portal_enabled = false</span>) and is enabled per tenant by the Platform Super-Admin in Phase 2.
+      </div>
+    </div>
+
+    <div id="internalWebSurface">
+      <!-- ==================== TAB 1: FULL SEARCHABLE DIRECTORY & TRANSACTIONS ==================== -->
+      <section id="wt-directory" class="card web-panel">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Master Directory &amp; Transaction Explorer (Search, Filter &amp; Drill-Down)</div>
+            <div class="card-sub">Switch across Customers, Stock Items, Sales Orders, Sales Invoices, and Receipts — search, filter, inspect details, or create new records.</div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn btn-outline" onclick="openNewCustomerModal()">+ New Customer</button>
+            <button class="btn btn-outline" onclick="openNewItemModal()">+ New Stock Item</button>
+            <button class="btn btn-primary" onclick="openNewOrderModal()">+ New Sales Order</button>
+            <button class="btn btn-navy" onclick="openNewReceiptModal()">+ Record Receipt</button>
+          </div>
+        </div>
+
+        <div class="sub-tabs">
+          <button class="sub-tab-btn active" data-dtab="parties" onclick="switchDirTab('parties')">Customers / Parties (<span id="cntParties">5</span>)</button>
+          <button class="sub-tab-btn" data-dtab="items" onclick="switchDirTab('items')">Stock Items &amp; Batches (<span id="cntItems">4</span>)</button>
+          <button class="sub-tab-btn" data-dtab="orders" onclick="switchDirTab('orders')">Sales Orders (<span id="cntOrders">3</span>)</button>
+          <button class="sub-tab-btn" data-dtab="invoices" onclick="switchDirTab('invoices')">Sales Invoices (<span id="cntInvoices">3</span>)</button>
+          <button class="sub-tab-btn" data-dtab="receipts" onclick="switchDirTab('receipts')">Receipts &amp; Agst Ref (<span id="cntReceipts">3</span>)</button>
+        </div>
+
+        <div id="dir-parties" class="dir-pane">
+          <div class="form-grid" style="margin-bottom:12px;">
+            <div class="field"><label>Search Customer (Name, Phone, GSTIN, City)</label><input id="qParty" type="text" placeholder="Type name, mobile, GSTIN, Bengaluru, Mysuru..." oninput="renderDirectory()" /></div>
+            <div class="field"><label>Filter by City / Area</label><select id="fPartyCity" onchange="renderDirectory()"><option value="">All Cities &amp; Areas</option><option value="Bengaluru">Bengaluru (All Areas)</option><option value="Mysuru">Mysuru</option></select></div>
+            <div class="field"><label>Filter by Ledger Group</label><select id="fPartyGroup" onchange="renderDirectory()"><option value="">All Groups</option><option value="Sundry Debtors">Sundry Debtors</option><option value="Outstation Dealers">Outstation Dealers</option><option value="Modern Trade Chains">Modern Trade Chains</option></select></div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Customer &amp; Group</th><th>City &amp; Allocated Area</th><th>Mobile / WhatsApp</th><th>GSTIN &amp; Tax</th><th>Last Order</th><th>Open Due / Credit</th></tr></thead>
+              <tbody id="tblPartiesBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="dir-items" class="dir-pane hidden">
+          <div class="form-grid" style="margin-bottom:12px;">
+            <div class="field"><label>Search Stock Item (Name, SKU, HSN)</label><input id="qItem" type="text" placeholder="Search Tea, Coffee, Oil, SKU-..." oninput="renderDirectory()" /></div>
+            <div class="field"><label>Filter by Stock Group</label><select id="fItemGroup" onchange="renderDirectory()"><option value="">All Stock Groups</option><option value="Beverages">Beverages</option><option value="Edible Oils">Edible Oils</option><option value="Staples">Staples</option></select></div>
+            <div class="field"><label>Batch / Stock Filter</label><select id="fItemStock" onchange="renderDirectory()"><option value="">All Items</option><option value="LOW">Low Stock (&lt; 75 Boxes)</option></select></div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Item Name &amp; SKU</th><th>Group &amp; HSN</th><th>GST &amp; Units</th><th>Wholesale Rate</th><th>Godown &amp; Batch FEFO Breakdown</th></tr></thead>
+              <tbody id="tblItemsBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="dir-orders" class="dir-pane hidden">
+          <div class="form-grid" style="margin-bottom:12px;">
+            <div class="field"><label>Search Order # or Customer</label><input id="qOrder" type="text" placeholder="SO/26-27/ or Customer name..." oninput="renderDirectory()" /></div>
+            <div class="field"><label>Sync Status Filter</label><select id="fOrderSync" onchange="renderDirectory()"><option value="">All Statuses</option><option value="SYNCED">SYNCED</option><option value="QUEUED_OUTBOX">QUEUED_OUTBOX</option><option value="FAILED_DLQ">FAILED_DLQ</option></select></div>
+            <div class="field"><label>From Date</label><input id="fOrderFrom" type="date" onchange="renderDirectory()" /></div>
+            <div class="field"><label>To Date</label><input id="fOrderTo" type="date" onchange="renderDirectory()" /></div>
+            <div class="field"><label>Quick Date Preset</label><select id="pOrderDate" onchange="applyDatePreset('order', this.value)"><option value="ALL">All Dates</option><option value="TODAY">Today (2026-11-28)</option><option value="7D">Last 7 Days</option></select></div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Order # &amp; Date</th><th>Customer</th><th>Lines &amp; Free Scheme</th><th>Grand Total</th><th>Tally Sync</th></tr></thead>
+              <tbody id="tblOrdersBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="dir-invoices" class="dir-pane hidden">
+          <div class="form-grid" style="margin-bottom:12px;">
+            <div class="field"><label>Search Invoice # or Customer</label><input id="qInv" type="text" placeholder="INV/26-27/ or Customer..." oninput="renderDirectory()" /></div>
+            <div class="field"><label>Payment / IRN Status</label><select id="fInvStatus" onchange="renderDirectory()"><option value="">All Invoices</option><option value="UNPAID">Unpaid / Overdue</option><option value="PAID">Knocked Off (Paid)</option></select></div>
+            <div class="field"><label>From Date</label><input id="fInvFrom" type="date" onchange="renderDirectory()" /></div>
+            <div class="field"><label>To Date</label><input id="fInvTo" type="date" onchange="renderDirectory()" /></div>
+            <div class="field"><label>Quick Date Preset</label><select id="pInvDate" onchange="applyDatePreset('inv', this.value)"><option value="ALL">All Dates</option><option value="TODAY">Today (2026-11-28)</option><option value="7D">Last 7 Days</option></select></div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Invoice # &amp; Date</th><th>Customer</th><th>Tax Split</th><th>Amount</th><th>IRN &amp; Payment Status</th><th>Action</th></tr></thead>
+              <tbody id="tblInvoicesBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="dir-receipts" class="dir-pane hidden">
+          <div class="form-grid" style="margin-bottom:12px;">
+            <div class="field"><label>Search Receipt #, Customer, Bill Ref or UTR</label><input id="qRec" type="text" placeholder="RCT/, UTR, INV/..." oninput="renderDirectory()" /></div>
+            <div class="field"><label>Payment Mode</label><select id="fRecMode" onchange="renderDirectory()"><option value="">All Modes</option><option value="UPI">UPI</option><option value="NEFT">NEFT / RTGS</option><option value="Cash">Cash</option><option value="Cheque">Cheque</option></select></div>
+            <div class="field"><label>From Date</label><input id="fRecFrom" type="date" onchange="renderDirectory()" /></div>
+            <div class="field"><label>To Date</label><input id="fRecTo" type="date" onchange="renderDirectory()" /></div>
+            <div class="field"><label>Quick Date Preset</label><select id="pRecDate" onchange="applyDatePreset('rec', this.value)"><option value="ALL">All Dates</option><option value="TODAY">Today (2026-11-28)</option><option value="7D">Last 7 Days</option></select></div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Receipt # &amp; Date</th><th>Customer</th><th>Mode &amp; Tally Ledger</th><th>Agst Ref Bill &amp; UTR</th><th>Amount</th><th>Sync</th></tr></thead>
+              <tbody id="tblReceiptsBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 2: REPS, DELIVERY VANS, USERS & ROUTE REASSIGNMENT ==================== -->
+      <section id="wt-team_fleet" class="card web-panel hidden">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Sales Reps, Delivery Vans, User Roles &amp; One-Click Route / Area Reassignment</div>
+            <div class="card-sub">Manage your field team and delivery vans, assign Areas/Routes, or reassign a route immediately when a rep is on leave.</div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn btn-outline" onclick="openAddVanModal()">+ Add Delivery Van / Godown</button>
+            <button class="btn btn-primary" onclick="openAddRepModal()">+ Add Field Rep / User</button>
+          </div>
+        </div>
+
+        <div class="policy-card" style="margin-bottom:14px; border-color:var(--teal); background:#f0fdfa;">
+          <strong style="color:var(--teal-dark);">Quick Reassign Area or Scheduled Route to Another Rep / Van</strong>
+          <div class="form-grid">
+            <div class="field">
+              <label>Select City &rarr; Area / Route</label>
+              <select id="reassignTargetSelect"></select>
+            </div>
+            <div class="field">
+              <label>New Assigned Sales Rep</label>
+              <select id="reassignRepSelect"></select>
+            </div>
+            <div class="field">
+              <label>Assigned Delivery Van</label>
+              <select id="reassignVanSelect"></select>
+            </div>
+            <div class="field">
+              <label>Effective Mode</label>
+              <select id="reassignModeSelect">
+                <option value="Permanent Territory Transfer">Permanent Territory Transfer</option>
+                <option value="Temporary Leave Cover (Today)">Temporary Leave Cover (Today)</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <button class="btn btn-navy" onclick="executeQuickReassign()">Reassign Route &amp; Push to Mobile App</button>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="policy-card">
+            <div style="display:flex; justify-content:space-between; align-items:center;"><strong>Field Reps &amp; Operations Users</strong><span class="mono" id="repCountLabel">3 Active</span></div>
+            <div class="table-wrap" style="background:#fff;">
+              <table>
+                <thead><tr><th>Name &amp; Phone</th><th>Role &amp; Target</th><th>Default Van</th><th>Allocated Areas</th></tr></thead>
+                <tbody id="tblRepsBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="policy-card">
+            <div style="display:flex; justify-content:space-between; align-items:center;"><strong>Delivery Vans &amp; Mobile Godowns</strong><span class="mono" id="vanCountLabel">2 Vans</span></div>
+            <div class="table-wrap" style="background:#fff;">
+              <table>
+                <thead><tr><th>Van Name &amp; Reg #</th><th>Driver / Exec</th><th>Loaded Stock</th><th>EOD Status</th></tr></thead>
+                <tbody id="tblVansBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 3: TERRITORY MIND-MAP & RECENCY ROUTE ENGINE ==================== -->
+      <section id="wt-maps" class="card web-panel hidden">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Multi-City &rarr; Area Allocation Mind-Map &amp; Recency-Weighted Route Engine</div>
+            <div class="card-sub">Bifurcate cities into Areas, allocate Areas to Sales Reps, add/delete Mind-Map nodes visually, and optimize routes by Last Order Recency + Overdue Dues + GPS.</div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn btn-outline" onclick="openAddMindMapNodeModal()">+ Add City / Area / Stop Node</button>
+            <button class="btn btn-navy" onclick="runRecencyRouteOptimizer()">Auto-Optimize Route (Recency + GPS)</button>
+          </div>
+        </div>
+
+        <div class="policy-card" style="margin-bottom:14px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <strong>1. Interactive Territory &amp; Route Mind-Map (Click Node to Select · + Add / &times; Delete Nodes)</strong>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <span style="font-size:11px; font-weight:700;">Active City:</span>
+              <select id="mmCitySelect" onchange="selectMindMapCity(this.value)" style="padding:5px 8px; border-radius:8px; border:1px solid #cbd5e1; font-size:11px;"></select>
+              <span style="font-size:11px; font-weight:700;">Selected Area:</span>
+              <select id="mmAreaSelect" onchange="selectMindMapArea(this.value)" style="padding:5px 8px; border-radius:8px; border:1px solid #cbd5e1; font-size:11px;"></select>
+            </div>
+          </div>
+          <div id="mindMapSvgContainer" class="mindmap-box"></div>
+        </div>
+
+        <div class="grid-2">
+          <div class="policy-card">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+              <strong>2. Route Sequence Builder (Suggested vs. Manual Custom Build)</strong>
+              <span id="routeModeBadge" class="badge badge-info">AI Recency-Optimized</span>
+            </div>
+            <div class="form-grid">
+              <div class="field">
+                <label>Allocated Sales Rep</label>
+                <select id="areaAssignedRep" onchange="assignRepToSelectedArea()"></select>
+              </div>
+              <div class="field">
+                <label>Optimization Priority Weight</label>
+                <select id="optObjective" onchange="runRecencyRouteOptimizer()">
+                  <option value="balanced">Balanced (Last Order Recency + Overdue + GPS)</option>
+                  <option value="recency">Max Order Recency (Longest Days Since Last Order First)</option>
+                  <option value="distance">Shortest Driving Distance (2-Opt TSP)</option>
+                </select>
+              </div>
+            </div>
+
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button class="btn btn-primary" style="flex:1;" onclick="runRecencyRouteOptimizer()">Re-Run Suggestion</button>
+              <button class="btn btn-danger" onclick="discardAndBuildManually()">Discard Suggested &amp; Build Manually</button>
+              <button class="btn btn-outline" onclick="openAddMindMapNodeModal('stop')">+ Add Shop Stop</button>
+            </div>
+
+            <div id="routeStopsEditor" style="display:flex; flex-direction:column; gap:6px; margin-top:4px;"></div>
+
+            <button class="btn btn-navy" onclick="saveAndPushRoute()">Save Route &amp; Push Sequence to Field Mobile</button>
+          </div>
+
+          <div class="policy-card">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <strong>3. Live Rep &amp; Van Map + Date-Wise Historical Replay</strong>
+              <div style="display:flex; gap:6px;">
+                <select id="routeReplayRep" onchange="updateRouteReplay()" style="padding:5px 8px; border-radius:8px; border:1px solid #cbd5e1; font-size:11px;">
+                  <option value="Ramesh Kumar (Van 01)">Ramesh Kumar (Van 01)</option>
+                  <option value="Priya Deshmukh (Rep B)">Priya Deshmukh (Rep B)</option>
+                </select>
+                <input id="routeReplayDate" type="date" value="2026-11-28" onchange="updateRouteReplay()" style="padding:5px 8px; border-radius:8px; border:1px solid #cbd5e1; font-size:11px;" />
+              </div>
+            </div>
+            <div class="map-canvas">
+              <div>
+                <span class="badge badge-ok">LIVE &amp; HISTORICAL TRAIL</span>
+                <div id="mapTrailHeadline" style="font-weight:700; margin-top:6px;">Ramesh Kumar (Van 01) · 2026-11-28 · Bengaluru / Indiranagar East</div>
+              </div>
+              <div id="mapWaypoints" class="mono" style="font-size:11px; background:rgba(255,255,255,0.92); padding:8px; border-radius:9px;">
+                08:30 Check-In (12.9784, 77.6408) &rarr; 09:14 Sharma Stores [Order ₹14,160] &rarr; 10:05 Metro Mart [Zero-Order: Shop Closed] &rarr; 10:48 Van 01 Live (12.9592, 77.6974)
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 4: PINNED DASHBOARD & MULTI-ROUTE / MULTI-REGION ANALYTICS ==================== -->
+      <section id="wt-analytics" class="card web-panel hidden">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Live Pinned Dashboard &amp; Advanced Multi-Route / Multi-Region Analytics</div>
+            <div class="card-sub">Combine two or more routes/regions into a single view or compare them side-by-side, and pin any chart live to your Dashboard.</div>
+          </div>
+          <button class="btn btn-primary" onclick="pinStudioChart()">+ Pin Current View to Dashboard</button>
+        </div>
+
+        <div class="policy-card" style="margin-bottom:16px; border-color:var(--teal); background:#f0fdfa;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <strong style="color:var(--teal-dark);">Pinned Dashboard (<span id="pinnedCount">2</span> Active Widgets)</strong>
+            <span class="mono" style="font-size:11px; color:var(--muted);">Updated Live</span>
+          </div>
+          <div id="pinnedDashboardGrid" class="grid-2"></div>
+        </div>
+
+        <div class="policy-card" style="background:#fff;">
+          <strong>Advanced Multi-Route / Multi-Region Analytics Builder</strong>
+          <div class="form-grid">
+            <div class="field">
+              <label>Metric</label>
+              <select id="stMetric" onchange="renderStudioChart()">
+                <option value="sales">Net Sales Value (₹)</option>
+                <option value="collections">Collections Knocked Off (₹)</option>
+                <option value="margin">Gross Margin (₹)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Route / Region Combination Mode</label>
+              <select id="stCombineMode" onchange="renderStudioChart()">
+                <option value="combine">Combine / Merge Selected Routes into 1 Total</option>
+                <option value="compare">Compare Selected Routes Side-by-Side</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Chart Visual</label>
+              <select id="stChartType" onchange="renderStudioChart()">
+                <option value="bar">SVG Bar Chart</option>
+                <option value="line">SVG Trend Line</option>
+                <option value="donut">SVG Share Donut</option>
+              </select>
+            </div>
+          </div>
+          <div class="field" style="margin-top:6px;">
+            <label>Select Routes / Regions (Click to Toggle 2+ Routes/Regions)</label>
+            <div id="routeChipsTray" class="chip-group"></div>
+          </div>
+          <div id="studioChartStage" style="margin-top:10px;"></div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 5: LOGGED-IN/OUT PRESENCE, FIELD METRICS & ACTIVITY CHANGE TRACKER ==================== -->
+      <section id="wt-presence" class="card web-panel hidden">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Logged-In / Logged-Out Presence, Field Productivity KPIs &amp; Activity Change Tracker</div>
+            <div class="card-sub">Live rep/user session states, geofence proximity status, beat strike rate, dwell time, and real-time activity audit feed.</div>
+          </div>
+        </div>
+
+        <div class="grid-4" style="margin-bottom:14px;">
+          <div class="stat-tile"><div class="stat-label">Beat Strike Rate</div><div class="stat-val">74.2%</div><div class="stat-note">23 Orders / 31 Shop Visits</div></div>
+          <div class="stat-tile"><div class="stat-label">Avg Order / Visit &amp; Dwell</div><div class="stat-val">₹14,820 · 14m</div><div class="stat-note">Avg shop dwell time today</div></div>
+          <div class="stat-tile"><div class="stat-label">Overdue Collection %</div><div class="stat-val">84.7%</div><div class="stat-note">₹24.10L knocked off (Agst Ref)</div></div>
+          <div class="stat-tile"><div class="stat-label">Geofence Flags (Today)</div><div class="stat-val">1 Warning</div><div class="stat-note">0 Strict Blocks · 1 Shop Closed Photo</div></div>
+        </div>
+
+        <div class="grid-2">
+          <div class="policy-card">
+            <strong>Live Logged-In / Logged-Out &amp; Shift Presence</strong>
+            <div class="table-wrap" style="background:#fff;">
+              <table>
+                <thead><tr><th>User / Rep</th><th>Session Status</th><th>Geofence / Last Action</th><th>Last Seen</th></tr></thead>
+                <tbody>
+                  <tr><td><strong>Ramesh Kumar</strong> (Van 01)</td><td><span class="badge badge-ok">ACTIVE_SHIFT</span></td><td class="mono">In Geofence (18m) · Sharma Stores</td><td class="mono">1m ago</td></tr>
+                  <tr><td><strong>Priya Deshmukh</strong> (Rep B)</td><td><span class="badge badge-warn">OFFLINE_WAL</span></td><td class="mono">2 WAL items queued · Koramangala</td><td class="mono">14m ago</td></tr>
+                  <tr><td><strong>Suresh R.</strong> (Rep C)</td><td><span class="badge badge-info">LOGGED_OUT</span></td><td class="mono">Shift closed · 1 Shop Closed photo proof</td><td class="mono">09:42 AM</td></tr>
+                  <tr><td><strong>Priya Nair (CA)</strong></td><td><span class="badge badge-ok">LOGGED_IN</span></td><td class="mono">Web Ops · Reviewed Sync Center</td><td class="mono">Just now</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="policy-card">
+            <strong>Activity Change Tracker (Audit &amp; Field Events)</strong>
+            <div style="display:flex; flex-direction:column; gap:6px; font-size:11px;">
+              <div class="stat-tile"><strong>11:58 AM · Order Confirmed</strong> — Ramesh Kumar booked SO/26-27/1043 (₹14,868) at Sharma General Stores (within 18m geofence).</div>
+              <div class="stat-tile"><strong>11:20 AM · Shop Closed Proof</strong> — Suresh R. logged Zero-Order (Shop Closed) at Metro Mart with mandatory shopfront photo proof.</div>
+              <div class="stat-tile"><strong>10:45 AM · Route Reassigned</strong> — Sales Mgr reassigned Indiranagar East Van 01 route &amp; pushed delta to mobile.</div>
+              <div class="stat-tile"><strong>10:12 AM · Sync Permission Granted</strong> — Admin enabled <span class="mono">can_manage_tally_sync</span> for Priya Nair (CA).</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 6: SYNC CENTER, CONFLICT RESOLUTION & DLQ ==================== -->
+      <section id="wt-sync_center" class="card web-panel hidden">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Tally Sync Center — Financial Conflict Quarantine (<span class="mono">sync_conflicts</span>), DLQ &amp; Stream Watermarks</div>
+            <div class="card-sub">Resolve concurrent financial edit collisions side-by-side (Keep Tally Version vs. Keep App Version), retry FAILED_DLQ items, and monitor per-stream $AlterID watermarks.</div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-outline" onclick="runAiSyncTriage()">AI Sync Doctor Triage</button>
+            <button class="btn btn-primary" onclick="showToast('Triggered incremental per-stream $AlterID catch-up sweep across all 8 streams.')">Run Now ($AlterID Sweep)</button>
+          </div>
+        </div>
+
+        <div class="policy-card" style="margin-bottom:14px; border-color:var(--amber); background:#fffbeb;">
+          <strong style="color:#78350f;">1. Quarantined Financial Edit Collisions (<span class="mono">sync_conflicts</span> — Requires Accountant / Admin Sign-Off)</strong>
+          <div id="syncConflictsList" class="grid-2"></div>
+        </div>
+
+        <div class="grid-2">
+          <div class="policy-card">
+            <strong>2. Failed Outbox Quarantine (<span class="mono">FAILED_DLQ</span>)</strong>
+            <div id="dlqQueueList" style="display:flex; flex-direction:column; gap:8px;"></div>
+          </div>
+          <div class="policy-card">
+            <strong>3. Per-Entity-Stream <span class="mono">$AlterID</span> Watermarks</strong>
+            <div class="table-wrap" style="background:#fff;">
+              <table>
+                <thead><tr><th>Entity Stream</th><th>Last $AlterID</th><th>Filter Hash</th><th>Status</th></tr></thead>
+                <tbody>
+                  <tr><td class="mono">LEDGER_PARTY</td><td class="mono">48,912</td><td class="mono">a91f...04c2</td><td><span class="badge badge-ok">SYNCED</span></td></tr>
+                  <tr><td class="mono">STOCK_ITEM &amp; BAL</td><td class="mono">48,940</td><td class="mono">77e1...8b19</td><td><span class="badge badge-ok">SYNCED</span></td></tr>
+                  <tr><td class="mono">VCH_SALES_ORDER</td><td class="mono">48,955</td><td class="mono">c302...19fa</td><td><span class="badge badge-warn">1 CONFLICT</span></td></tr>
+                  <tr><td class="mono">VCH_SALES (F8)</td><td class="mono">48,961</td><td class="mono">d881...44e0</td><td><span class="badge badge-ok">SYNCED</span></td></tr>
+                  <tr><td class="mono">VCH_RECEIPT</td><td class="mono">48,963</td><td class="mono">51a9...90bc</td><td><span class="badge badge-ok">SYNCED</span></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 7: AI CO-PILOT, CHARTS & DASHBOARD BUILDER ==================== -->
+      <section id="wt-ai_hub" class="card web-panel hidden">
+        <div class="card-header">
+          <div>
+            <div class="card-title">AI Co-Pilot — Conversational Charts, Dashboard Builder &amp; Draft Cards</div>
+            <div class="card-sub">Ask AI to combine routes/regions into a chart or build a full dashboard—then click "+ Pin AI Chart to Dashboard" with one click.</div>
+          </div>
+          <span class="badge badge-indigo">AI Credits: 830 / 2,250</span>
+        </div>
+
+        <div class="chip-group" style="margin-bottom:10px;">
+          <button class="toggle-chip on" onclick="runAiAnalyticsPrompt('Combine sales in Indiranagar East + Koramangala')">Combine Indiranagar + Koramangala Sales</button>
+          <button class="toggle-chip" onclick="runAiAnalyticsPrompt('Compare collections across Bengaluru & Mysuru zones')">Compare Bengaluru vs Mysuru Collections</button>
+          <button class="toggle-chip" onclick="runAiAnalyticsPrompt('Build a Sales Manager dashboard with combined metro sales')">Build Dashboard for Sales Manager</button>
+          <button class="toggle-chip" onclick="runSalesGrowthSuggestions()">Sales &amp; Growth Suggestions</button>
+        </div>
+
+        <div style="display:flex; gap:8px; margin-bottom:12px;">
+          <input id="aiPromptInput" type="text" value="Combine sales in Indiranagar East + Koramangala" style="flex:1; padding:8px 11px; border-radius:9px; border:1px solid #cbd5e1; font-size:12px;" />
+          <button class="btn btn-navy" onclick="runAiAnalyticsPrompt(document.getElementById('aiPromptInput').value)">Generate Chart / Dashboard</button>
+        </div>
+
+        <div class="grid-2">
+          <div id="aiThreadBox" class="policy-card" style="background:#fff; max-height:280px; overflow-y:auto;">
+            <div><strong>AI Co-Pilot:</strong> Ask me to combine 2+ routes/regions, compare territories, build a dashboard card, draft a multi-line order, or suggest ways to increase sales &amp; collections.</div>
+            <div class="stat-tile" style="margin-top:4px;">
+              <strong>Draft Order Preview (AI Parsed):</strong> Sharma General Stores · 10-0 Bx Premium Tea 500g + 2-0 Bx Filter Coffee 200g · Est. ₹18,408 incl. GST (Awaiting Confirmation)
+              <div style="margin-top:6px;"><button type="button" class="btn btn-primary" style="padding:4px 8px; font-size:11px;" onclick="showToast('Approved AI draft order & queued SO/26-27/1044 to Tally outbox.')">Approve Draft Order</button></div>
+            </div>
+          </div>
+
+          <div id="aiGeneratedChartCard" class="policy-card" style="border-color:var(--indigo); background:#fff;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <span class="badge badge-indigo">AI Generated Chart</span>
+              <button class="btn btn-primary" style="padding:4px 10px; font-size:11px;" onclick="pinAiGeneratedChart()">+ Pin AI Chart to Dashboard</button>
+            </div>
+            <strong id="aiChartTitle">Combined Net Sales: Indiranagar East + Koramangala</strong>
+            <div id="aiChartSummary" class="mono" style="font-size:11px; color:var(--muted);">Combined Total: ₹17,60,000 (Indiranagar ₹9.20L + Koramangala ₹8.40L)</div>
+            <div id="aiChartStage"></div>
+          </div>
+        </div>
+
+        <div id="aiGrowthSuggestionsCard" class="policy-card" style="margin-top:12px; border-color:var(--emerald); background:#ecfdf5;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <strong style="color:var(--emerald);">Sales &amp; Growth Suggestions (Grounded in Order Recency, Dues &amp; Beat Data)</strong>
+            <button class="btn btn-primary" style="padding:4px 10px; font-size:11px;" onclick="runSalesGrowthSuggestions()">Refresh Suggestions</button>
+          </div>
+          <div id="aiGrowthSuggestionsList" class="grid-2" style="margin-top:4px;">
+            <div class="stat-tile" style="background:#fff;">
+              <strong>1. Overdue Reorder Recovery (Metro Mart · 16d)</strong>
+              <div style="font-size:11px; color:var(--muted); margin:3px 0 6px;">Last order was 16 days ago with ₹68,500 open due. Prompt rep for reorder + partial Agst Ref receipt.</div>
+              <button class="btn btn-outline" style="padding:4px 8px; font-size:11px;" onclick="showToast('Queued reorder & collection reminder draft for Metro Mart Provision.')">Create Reorder Draft</button>
+            </div>
+            <div class="stat-tile" style="background:#fff;">
+              <strong>2. Scheme Slab Upsell (Beverages · B10G1)</strong>
+              <div style="font-size:11px; color:var(--muted); margin:3px 0 6px;">Orders at 8–9 boxes of Premium Tea 500g can reach the 10-box scheme slab with +1–2 box nudge on Indiranagar East.</div>
+              <button class="btn btn-outline" style="padding:4px 8px; font-size:11px;" onclick="showToast('Added B10G1 slab nudge note for Indiranagar East reps.')">Apply Scheme Nudge</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+<!-- ==================== TAB 8: LOGIN / SHIFT / LOGOUT & SESSION LIFECYCLE ==================== -->
+      <section id="wt-auth_session" class="card web-panel hidden">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Login, Active Shift Check-In/Out &amp; Explicit Logout Lifecycle</div>
+            <div class="card-sub">Manage OTP + device-bound login, separate logged-in sessions from active field shifts, guard unsynced WAL items on logout, and audit session transitions.</div>
+          </div>
+          <span id="sessStatusBadge" class="badge badge-ok">LOGGED_IN · SHIFT_ACTIVE</span>
+        </div>
+
+        <div class="grid-4" style="margin-bottom:14px;">
+          <div class="stat-tile"><div class="stat-label">Auth &amp; Device</div><div class="stat-val" style="font-size:14px;">OTP + Passkey</div><div class="stat-note">Bound: Pixel 7 (ACTIVE)</div></div>
+          <div class="stat-tile"><div class="stat-label">Session State</div><div id="sessStateVal" class="stat-val" style="font-size:14px;">LOGGED_IN</div><div class="stat-note">Token valid · RLS active</div></div>
+          <div class="stat-tile"><div class="stat-label">Field Shift</div><div id="sessShiftVal" class="stat-val" style="font-size:14px;">SHIFT_ACTIVE</div><div class="stat-note">Bengaluru · Indiranagar East</div></div>
+          <div class="stat-tile"><div class="stat-label">Logout WAL Guard</div><div id="sessWalVal" class="stat-val" style="font-size:14px;">0 Pending</div><div class="stat-note">Warns if &gt;0 WAL items</div></div>
+        </div>
+
+        <div class="grid-2">
+          <div class="policy-card">
+            <strong>1. Session &amp; Shift Controls (Operator: Ramesh Kumar · +91-98450-11204)</strong>
+            <div id="loginScreenCard" class="hidden" style="background:#ffffff; border:1px solid var(--navy); border-radius:12px; padding:12px; display:flex; flex-direction:column; gap:8px;">
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <strong style="color:var(--navy);">Sign In — TallyFlow Agentic (Web &amp; Mobile)</strong>
+                <span class="badge badge-warn">SIGNED OUT</span>
+              </div>
+              <div class="form-grid">
+                <div class="field">
+                  <label>Mobile / Login ID</label>
+                  <input id="loginPhoneInput" type="text" value="+91-98450-11204" />
+                </div>
+                <div class="field">
+                  <label>OTP / Passkey Code</label>
+                  <input id="loginOtpInput" type="text" value="849201" />
+                </div>
+              </div>
+              <button class="btn btn-navy" onclick="performLoginAction()">Verify OTP &amp; Enter Workspace</button>
+            </div>
+
+            <div class="form-grid">
+              <div class="field">
+                <label>Simulate Unsynced WAL Before Logout</label>
+                <select id="sessWalPendingSelect" onchange="renderSessionState()">
+                  <option value="0" selected>0 Pending WAL Items (Clean Logout)</option>
+                  <option value="2">2 Pending WAL Items (Triggers Warning)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Active Company Context</label>
+                <input type="text" readonly value="Acme Distribution (FY 2026-27) [LIVE]" />
+              </div>
+            </div>
+            <div id="sessLogoutWarning" class="hidden" style="background:#fef3c7; border:1px solid #f59e0b; color:#78350f; padding:8px 10px; border-radius:9px; font-size:11px; font-weight:700;">
+              Warning: 2 unsynced WAL items are queued locally. Sync WAL first or click Logout again to confirm logout (active token revoked; local WAL preserved until next sync).
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;">
+              <button class="btn btn-primary" onclick="openLoginScreenPreview()">Show Login Screen / Re-Login</button>
+              <button class="btn btn-outline" onclick="toggleShiftAction()">Start / End Shift</button>
+              <button class="btn btn-danger" onclick="performLogoutAction()">Logout (Revoke Session)</button>
+            </div>
+          </div>
+
+          <div class="policy-card">
+            <strong>2. Session &amp; Shift Lifecycle Audit Feed (<span class="mono">auth_login_logs</span> &amp; <span class="mono">audit_events</span>)</strong>
+            <div id="sessionEventLog" style="display:flex; flex-direction:column; gap:6px; font-size:11px;">
+              <div class="stat-tile"><strong>08:25 AM · LOGIN_SUCCESS</strong> — Verified ACTIVE user &amp; Pixel 7 device binding; session token issued.</div>
+              <div class="stat-tile"><strong>08:30 AM · SHIFT_STARTED</strong> — Active field shift started on Bengaluru -&gt; Indiranagar East (2m ping interval).</div>
+              <div class="stat-tile"><strong>Yesterday 07:15 PM · LOGOUT_EXPLICIT</strong> — Open shift closed &amp; refresh token revoked; 0 stranded WAL items.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+  <!-- MODALS -->
+  <div id="detailModal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div style="display:flex; justify-content:space-between; align-items:center;"><strong id="detailModalTitle">Record Details</strong><button class="btn btn-outline" style="padding:4px 8px;" onclick="closeModals()">Close</button></div>
+      <div id="detailModalBody" style="display:flex; flex-direction:column; gap:8px;"></div>
+    </div>
+  </div>
+
+  <div id="addRepModal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div style="display:flex; justify-content:space-between; align-items:center;"><strong>Add Field Rep / Ops User</strong><button class="btn btn-outline" style="padding:4px 8px;" onclick="closeModals()">Close</button></div>
+      <div class="form-grid">
+        <div class="field"><label>Full Name *</label><input id="nrName" type="text" value="Karthik Gowda" /></div>
+        <div class="field"><label>Mobile Number *</label><input id="nrPhone" type="text" value="+91-98455-77210" /></div>
+        <div class="field"><label>Role</label><select id="nrRole"><option>FIELD_REP</option><option>DELIVERY_EXEC</option><option>SALES_MGR</option></select></div>
+        <div class="field"><label>Monthly Target</label><input id="nrTarget" type="text" value="₹4,50,000" /></div>
+        <div class="field"><label>Default Van</label><select id="nrVan"><option>Van 01 (KA-01-MG-4412)</option><option>Van 02 (KA-09-AB-1190)</option><option>Bike / Foot Beat</option></select></div>
+      </div>
+      <button class="btn btn-primary" onclick="submitAddRep()">Save User &amp; Send OTP</button>
+    </div>
+  </div>
+
+  <div id="addVanModal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div style="display:flex; justify-content:space-between; align-items:center;"><strong>Add Delivery Van (VAN-Type Tally Godown)</strong><button class="btn btn-outline" style="padding:4px 8px;" onclick="closeModals()">Close</button></div>
+      <div class="form-grid">
+        <div class="field"><label>Van Name &amp; Reg # *</label><input id="nvName" type="text" value="Van 03 (KA-03-HT-8821)" /></div>
+        <div class="field"><label>Assigned Driver / Exec</label><input id="nvDriver" type="text" value="Manjunath S." /></div>
+        <div class="field"><label>Base City</label><select id="nvCity"><option>Bengaluru</option><option>Mysuru</option></select></div>
+      </div>
+      <button class="btn btn-primary" onclick="submitAddVan()">Save Van &amp; Map Godown</button>
+    </div>
+  </div>
+
+  <div id="mindMapNodeModal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div style="display:flex; justify-content:space-between; align-items:center;"><strong>Add Node to Territory &amp; Route Mind-Map</strong><button class="btn btn-outline" style="padding:4px 8px;" onclick="closeModals()">Close</button></div>
+      <div class="form-grid">
+        <div class="field">
+          <label>Node Type</label>
+          <select id="mmNodeType" onchange="toggleMmNodeFields()">
+            <option value="area">Area / Zone under City</option>
+            <option value="city">New Operating City</option>
+            <option value="stop">Shop Stop in Current Area</option>
+          </select>
+        </div>
+        <div class="field" id="mmNodeNameField"><label>Node Name *</label><input id="mmNodeName" type="text" value="HSR Layout Sector 1-4" /></div>
+        <div class="field" id="mmNodeRepField"><label>Allocate Sales Rep</label><select id="mmNodeRep"></select></div>
+        <div class="field hidden" id="mmStopPartyField"><label>Select Shop / Party</label><select id="mmStopPartySelect"></select></div>
+      </div>
+      <button class="btn btn-primary" onclick="submitMindMapNode()">Add Node to Mind-Map</button>
+    </div>
+  </div>
+
+  <div id="newCustomerModal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div style="display:flex; justify-content:space-between; align-items:center;"><strong>Add Customer (Party Ledger) — Full Profile</strong><button class="btn btn-outline" style="padding:4px 8px;" onclick="closeModals()">Close</button></div>
+      <div class="form-grid">
+        <div class="field"><label>Legal / Shop Name *</label><input id="ncName" type="text" value="Nandini Provision Stores" /></div>
+        <div class="field"><label>Tally Ledger Group</label><select id="ncGroup"><option>Sundry Debtors</option><option>Outstation Dealers</option><option>Modern Trade Chains</option></select></div>
+        <div class="field"><label>Primary Mobile *</label><input id="ncPhone" type="text" value="+91-98452-66110" /></div>
+        <div class="field"><label>GSTIN</label><input id="ncGstin" type="text" value="29AABCN8821K1Z5" /></div>
+        <div class="field"><label>City</label><select id="ncCity"><option>Bengaluru</option><option>Mysuru</option></select></div>
+        <div class="field"><label>Area / Beat</label><input id="ncArea" type="text" value="Indiranagar East" /></div>
+        <div class="field"><label>Credit Limit &amp; Days</label><input id="ncCredit" type="text" value="₹1,00,000 · 30d" /></div>
+      </div>
+      <div class="field"><label>Full Address</label><textarea id="ncAddr" rows="2">No. 42, 100 Feet Road, HAL 2nd Stage, Indiranagar, Bengaluru</textarea></div>
+      <button class="btn btn-primary" onclick="submitFullCustomer()">Save Customer</button>
+    </div>
+  </div>
+
+  <div id="newItemModal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div style="display:flex; justify-content:space-between; align-items:center;"><strong>Add Stock Item — Full Master Profile</strong><button class="btn btn-outline" style="padding:4px 8px;" onclick="closeModals()">Close</button></div>
+      <div class="form-grid">
+        <div class="field"><label>Item Name *</label><input id="niName" type="text" value="Cardamom Elaichi 250g" /></div>
+        <div class="field"><label>SKU / Barcode</label><input id="niSku" type="text" value="SKU-ELC-250" /></div>
+        <div class="field"><label>Stock Group</label><select id="niGroup"><option>Beverages</option><option>Edible Oils</option><option>Staples</option></select></div>
+        <div class="field"><label>HSN &amp; GST %</label><input id="niHsn" type="text" value="09083120 · 18%" /></div>
+        <div class="field"><label>Wholesale Rate (₹/Bx)</label><input id="niRate" type="number" value="1950" /></div>
+        <div class="field"><label>Godown &amp; Batch</label><input id="niBatch" type="text" value="Main Godown · BATCH-JAN27 (45 Bx)" /></div>
+      </div>
+      <button class="btn btn-primary" onclick="submitFullItem()">Save Stock Item</button>
+    </div>
+  </div>
+
+  <div id="newOrderModal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div style="display:flex; justify-content:space-between; align-items:center;"><strong>Create Sales Order (Box/Pcs + Scheme + GST)</strong><button class="btn btn-outline" style="padding:4px 8px;" onclick="closeModals()">Close</button></div>
+      <div class="form-grid">
+        <div class="field"><label>Customer</label><select id="moParty"></select></div>
+        <div class="field"><label>Item</label><select id="moItem"></select></div>
+        <div class="field"><label>Boxes</label><input id="moBoxes" type="number" value="10" /></div>
+        <div class="field"><label>Loose Pcs</label><input id="moPcs" type="number" value="0" /></div>
+      </div>
+      <button class="btn btn-primary" onclick="submitNewOrder()">Confirm &amp; Queue Order</button>
+    </div>
+  </div>
+
+  <div id="newReceiptModal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div style="display:flex; justify-content:space-between; align-items:center;"><strong>Record Receipt &amp; Bill Knock-Off (Agst Ref)</strong><button class="btn btn-outline" style="padding:4px 8px;" onclick="closeModals()">Close</button></div>
+      <div class="form-grid">
+        <div class="field"><label>Customer</label><select id="mrParty"></select></div>
+        <div class="field"><label>Payment Mode</label><select id="mrMode"><option>UPI</option><option>NEFT</option><option>Cash</option><option>Cheque</option></select></div>
+        <div class="field"><label>Agst Ref Invoice #</label><input id="mrBill" type="text" value="INV/26-27/1088" /></div>
+        <div class="field"><label>Amount (₹) &amp; UTR</label><input id="mrAmt" type="text" value="28674 | UTR60998811" /></div>
+      </div>
+      <button class="btn btn-primary" onclick="submitNewReceipt()">Post Receipt &amp; Knock Off Bill</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script>
+    const regionMetrics = {
+      'Indiranagar East (BLR)': { sales: 920000, collections: 810000, margin: 174800 },
+      'Koramangala (BLR)':      { sales: 840000, collections: 760000, margin: 159600 },
+      'Whitefield (BLR)':       { sales: 690000, collections: 540000, margin: 131100 },
+      'Devaraja Zone (MYS)':    { sales: 580000, collections: 495000, margin: 110200 }
+    };
+
+    const state = {
+      coId: 'co1',
+      dirTab: 'parties',
+      selectedCity: 'Bengaluru',
+      selectedAreaId: 'area-ind',
+      manualRouteMode: false,
+      selectedRoutes: ['Indiranagar East (BLR)', 'Koramangala (BLR)'],
+      aiCurrentChart: {
+        title: 'Combined Net Sales: Indiranagar East + Koramangala',
+        summary: 'Combined Total: ₹17,60,000 (Indiranagar ₹9.20L + Koramangala ₹8.40L)',
+        ctype: 'bar',
+        series: [{ k: 'Combined (2 Routes)', v: 1760000, lbl: '₹17.60L' }, { k: 'Whitefield', v: 690000, lbl: '₹6.90L' }, { k: 'Mysuru Zone', v: 580000, lbl: '₹5.80L' }]
+      },
+      pinned: [
+        { id: 'w1', title: 'Combined Net Sales (Indiranagar + Koramangala)', ctype: 'bar', series: [{ k: 'Indiranagar + Koramangala', v: 1760000, lbl: '₹17.60L' }, { k: 'Whitefield', v: 690000, lbl: '₹6.90L' }, { k: 'Mysuru Zone', v: 580000, lbl: '₹5.80L' }] },
+        { id: 'w2', title: 'Collections Comparison Across Regions', ctype: 'line', series: [{ k: 'Indiranagar', v: 810000, lbl: '₹8.10L' }, { k: 'Koramangala', v: 760000, lbl: '₹7.60L' }, { k: 'Whitefield', v: 540000, lbl: '₹5.40L' }] }
+      ],
+      conflicts: [
+        { id: 'c-101', doc: 'SO/26-27/1040 · Sharma General Stores', reason: 'Concurrent Qty & Rate edit in Tally ($AlterID 48,955) vs App', appVal: '12-0 Box Premium Tea @ ₹1,200/Bx (₹16,992)', tallyVal: '10-0 Box Premium Tea @ ₹1,180/Bx (₹13,924)' }
+      ],
+      dlq: [
+        { id: 'dlq-88', doc: 'SO/26-27/1039 · Chamundi Wholesale Depot', err: 'LINEERROR: Ledger "Chamundi Wholesale Depot" not found in Tally (alias suggested: "Sri Chamundi Wholesale").' }
+      ],
+      reps: [
+        { name: 'Ramesh Kumar', phone: '+91-98450-11204', role: 'FIELD_REP', target: '₹5,00,000', van: 'Van 01 (KA-01-MG-4412)' },
+        { name: 'Priya Deshmukh', phone: '+91-98801-44390', role: 'FIELD_REP', target: '₹4,50,000', van: 'Bike / Foot Beat' },
+        { name: 'Anand Murthy', phone: '+91-94480-99120', role: 'FIELD_REP', target: '₹4,00,000', van: 'Van 02 (KA-09-AB-1190)' }
+      ],
+      vans: [
+        { name: 'Van 01 (KA-01-MG-4412)', driver: 'Ramesh Kumar', city: 'Bengaluru', stock: '48 Boxes Loaded', status: 'ON_ROUTE' },
+        { name: 'Van 02 (KA-09-AB-1190)', driver: 'Anand Murthy', city: 'Mysuru', stock: '36 Boxes Loaded', status: 'ON_ROUTE' }
+      ],
+      parties: [
+        { id: 'p1', name: 'Sharma General Stores', group: 'Sundry Debtors', city: 'Bengaluru', area: 'Indiranagar East', phone: '+91-98450-11204', gstin: '29AABCS1120K1Z1', tax: 'CGST+SGST', daysSinceOrder: 9, due: 42800, credit: '₹1.5L · 30d', lat: 12.9784, lng: 77.6408, addr: '100 Ft Rd, Indiranagar, Bengaluru' },
+        { id: 'p2', name: 'Metro Mart Provision', group: 'Sundry Debtors', city: 'Bengaluru', area: 'Indiranagar East', phone: '+91-98451-22310', gstin: '29AABCM2231K1Z4', tax: 'CGST+SGST', daysSinceOrder: 16, due: 68500, credit: '₹1.0L · 30d', lat: 12.9719, lng: 77.6412, addr: 'CMH Rd, Indiranagar, Bengaluru' },
+        { id: 'p3', name: 'HAL Corner Traders', group: 'Sundry Debtors', city: 'Bengaluru', area: 'Indiranagar East', phone: '+91-99004-77120', gstin: '29AABCH7712L1Z2', tax: 'CGST+SGST', daysSinceOrder: 3, due: 12000, credit: '₹80k · 15d', lat: 12.9611, lng: 77.6475, addr: 'Old Airport Rd, HAL 2nd Stage, Bengaluru' },
+        { id: 'p4', name: 'Lakshmi Super Market', group: 'Modern Trade Chains', city: 'Bengaluru', area: 'Koramangala', phone: '+91-99001-55412', gstin: '29AABCL5541P1Z4', tax: 'CGST+SGST', daysSinceOrder: 12, due: 112000, credit: '₹3.0L · 30d', lat: 12.9352, lng: 77.6245, addr: '80 Ft Rd, Koramangala 4th Block, Bengaluru' },
+        { id: 'p5', name: 'Chamundi Wholesale Depot', group: 'Outstation Dealers', city: 'Mysuru', area: 'Devaraja Market Zone', phone: '+91-94480-66120', gstin: '29AABCC6612M1Z9', tax: 'CGST+SGST', daysSinceOrder: 14, due: 84000, credit: '₹2.0L · 30d', lat: 12.3051, lng: 76.6551, addr: 'Sayyaji Rao Rd, Mysuru' }
+      ],
+      items: [
+        { sku: 'SKU-TEA-500', name: 'Premium Tea 500g', group: 'Beverages', hsn: '09024020', gst: 18, unit: 'Box (12 Pcs)', rate: 1200, boxes: 142, batches: 'Main Godown: BATCH-SEP26 (42 Bx) · BATCH-OCT26 (100 Bx)' },
+        { sku: 'SKU-COF-200', name: 'Filter Coffee 200g', group: 'Beverages', hsn: '09012110', gst: 18, unit: 'Box (12 Pcs)', rate: 1800, boxes: 64, batches: 'Main Godown: BATCH-NOV26 (50 Bx) · Van 01 (14 Bx)' },
+        { sku: 'SKU-OIL-1L', name: 'Sunflower Oil 1L', group: 'Edible Oils', hsn: '15121910', gst: 5, unit: 'Box (12 Pcs)', rate: 1450, boxes: 310, batches: 'Main Godown: BATCH-DEC26 (310 Bx)' },
+        { sku: 'SKU-RCE-25K', name: 'Sona Masoori Rice 25kg', group: 'Staples', hsn: '10063020', gst: 5, unit: 'Bag (25 Kg)', rate: 1380, boxes: 58, batches: 'North Depot: Primary Batch (58 Bags)' }
+      ],
+      orders: [
+        { num: 'SO/26-27/1042', date: '2026-11-28', party: 'Sharma General Stores', lines: '10-0 Box Premium Tea + 1-0 Box Free', total: 14160, status: 'SYNCED' },
+        { num: 'SO/26-27/1041', date: '2026-11-27', party: 'Lakshmi Super Market', lines: '15-0 Box Filter Coffee', total: 31860, status: 'QUEUED_OUTBOX' },
+        { num: 'SO/26-27/1039', date: '2026-11-26', party: 'Chamundi Wholesale Depot', lines: '8-0 Box Sunflower Oil', total: 12180, status: 'FAILED_DLQ' }
+      ],
+      invoices: [
+        { num: 'INV/26-27/1088', date: '2026-11-28', party: 'Sharma General Stores', tax: 'CGST ₹2,187 + SGST ₹2,187', total: 28674, irn: 'IRN 4h old (<=24h)', pay: 'UNPAID' },
+        { num: 'INV/26-27/1045', date: '2026-11-23', party: 'Lakshmi Super Market', tax: 'CGST ₹13,266 + SGST ₹13,266', total: 173932, irn: 'IRN 5d old (>24h Locked)', pay: 'UNPAID' },
+        { num: 'INV/26-27/1012', date: '2026-11-18', party: 'HAL Corner Traders', tax: 'CGST ₹915 + SGST ₹915', total: 12000, irn: 'IRN Valid', pay: 'PAID' }
+      ],
+      receipts: [
+        { num: 'RCT/26-27/0412', date: '2026-11-28', party: 'HAL Corner Traders', mode: 'UPI', ledger: 'HDFC Bank Current A/c', ref: 'Agst INV/26-27/1012 · UTR60991102', amount: 12000, sync: 'SYNCED' },
+        { num: 'RCT/26-27/0411', date: '2026-11-27', party: 'Sharma General Stores', mode: 'NEFT', ledger: 'HDFC Bank Current A/c', ref: 'Agst INV/26-27/0998 · UTR55812099', amount: 35000, sync: 'SYNCED' },
+        { num: 'RCT/26-27/0410', date: '2026-11-26', party: 'Metro Mart Provision', mode: 'Cash', ledger: 'Cash', ref: 'Agst INV/26-27/0980', amount: 18500, sync: 'QUEUED_OUTBOX' }
+      ],
+      cities: {
+        'Bengaluru': [
+          { id: 'area-ind', name: 'Indiranagar East', rep: 'Ramesh Kumar', van: 'Van 01 (KA-01-MG-4412)', stops: ['p2', 'p1', 'p3'] },
+          { id: 'area-kor', name: 'Koramangala', rep: 'Priya Deshmukh', van: 'Bike / Foot Beat', stops: ['p4'] }
+        ],
+        'Mysuru': [
+          { id: 'area-mys', name: 'Devaraja Market Zone', rep: 'Anand Murthy', van: 'Van 02 (KA-09-AB-1190)', stops: ['p5'] }
+        ]
+      }
+    };
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(window._wt);
+      window._wt = setTimeout(() => el.classList.add('hidden'), 3600);
+    }
+
+    function fmtINR(n) { return '₹' + Math.round(n).toLocaleString('en-IN'); }
+    function fmtL(n) { return '₹' + (n / 100000).toFixed(2) + 'L'; }
+
+    function switchWebRole() {
+      const role = document.getElementById('webRoleSelect').value;
+      const isRet = role === 'retailer';
+      document.getElementById('retailerLockedCard').classList.toggle('hidden', !isRet);
+      document.getElementById('internalWebSurface').classList.toggle('hidden', isRet);
+      document.getElementById('opsNavTabs').classList.toggle('hidden', isRet);
+      document.getElementById('coSwitcherBox').classList.toggle('hidden', isRet);
+      if (role === 'accountant') switchWebTab('sync_center');
+      else if (role === 'warehouse') switchWebTab('team_fleet');
+      else if (role === 'sales_mgr') switchWebTab('directory');
+    }
+
+    function handleWebCompanySwitch() {
+      state.coId = document.getElementById('webCoSelect').value;
+      document.getElementById('webReadOnlyBanner').classList.toggle('hidden', state.coId !== 'co3');
+    }
+
+    function switchWebTab(tab) {
+      document.querySelectorAll('.web-panel').forEach(p => p.classList.add('hidden'));
+      document.getElementById('wt-' + tab).classList.remove('hidden');
+      document.querySelectorAll('#opsNavTabs .nav-btn').forEach(b => b.classList.toggle('active', b.dataset.wt === tab));
+      if (tab === 'team_fleet') renderTeamAndFleet();
+      if (tab === 'maps') renderTerritoryMindMap();
+      if (tab === 'analytics') { renderPinnedDashboard(); renderStudioChart(); }
+      if (tab === 'sync_center') renderSyncCenter();
+      if (tab === 'ai_hub') renderAiChart();
+    }
+
+    const sessionState = {
+      loggedIn: true,
+      shiftActive: true
+    };
+
+    function renderSessionState() {
+      const badge = document.getElementById('sessStatusBadge');
+      const sVal = document.getElementById('sessStateVal');
+      const shVal = document.getElementById('sessShiftVal');
+      const wVal = document.getElementById('sessWalVal');
+      const pending = Number((document.getElementById('sessWalPendingSelect') && document.getElementById('sessWalPendingSelect').value) || 0);
+      if (wVal) wVal.textContent = pending + ' Pending';
+      if (!badge) return;
+      if (!sessionState.loggedIn) {
+        badge.textContent = 'LOGGED_OUT · TOKEN REVOKED';
+        badge.className = 'badge badge-err';
+        if (sVal) sVal.textContent = 'LOGGED_OUT';
+        if (shVal) shVal.textContent = 'SHIFT_CLOSED';
+      } else if (sessionState.shiftActive) {
+        badge.textContent = 'LOGGED_IN · SHIFT_ACTIVE';
+        badge.className = 'badge badge-ok';
+        if (sVal) sVal.textContent = 'LOGGED_IN';
+        if (shVal) shVal.textContent = 'SHIFT_ACTIVE';
+      } else {
+        badge.textContent = 'LOGGED_IN · SHIFT_ENDED';
+        badge.className = 'badge badge-info';
+        if (sVal) sVal.textContent = 'LOGGED_IN';
+        if (shVal) shVal.textContent = 'SHIFT_ENDED';
+      }
+    }
+
+    function appendSessionLog(title, detail) {
+      const log = document.getElementById('sessionEventLog');
+      if (!log) return;
+      const div = document.createElement('div');
+      div.className = 'stat-tile';
+      div.innerHTML = `<strong>Just now · ${title}</strong> — ${detail}`;
+      log.prepend(div);
+    }
+
+    function performLoginAction() {
+      sessionState.loggedIn = true;
+      sessionState.shiftActive = false;
+      document.getElementById('sessLogoutWarning').classList.add('hidden');
+      const card = document.getElementById('loginScreenCard');
+      if (card) card.classList.add('hidden');
+      renderSessionState();
+      appendSessionLog('LOGIN_SUCCESS', 'Verified ACTIVE user & bound device; issued fresh session token.');
+      showToast('Logged in via OTP + Device Binding.');
+    }
+
+    function toggleShiftAction() {
+      if (!sessionState.loggedIn) {
+        showToast('Please log in first before starting a shift.');
+        return;
+      }
+      sessionState.shiftActive = !sessionState.shiftActive;
+      renderSessionState();
+      appendSessionLog(sessionState.shiftActive ? 'SHIFT_STARTED' : 'SHIFT_ENDED', sessionState.shiftActive ? 'Active shift pings enabled for beat operations.' : 'Active shift closed; routine shift pings paused.');
+      showToast(sessionState.shiftActive ? 'Started active field shift.' : 'Ended active field shift.');
+    }
+
+    function openTopbarLoginFlow() {
+      switchWebTab('auth_session');
+      openLoginScreenPreview();
+    }
+
+    function openLoginScreenPreview() {
+      const card = document.getElementById('loginScreenCard');
+      if (card) card.classList.remove('hidden');
+      showToast('Login screen displayed: verify mobile OTP / passkey to sign in.');
+    }
+
+    function performLogoutAction() {
+      const pending = Number(document.getElementById('sessWalPendingSelect').value || 0);
+      const warnBox = document.getElementById('sessLogoutWarning');
+      if (pending > 0 && warnBox.classList.contains('hidden')) {
+        warnBox.classList.remove('hidden');
+        showToast(`Warning: ${pending} unsynced WAL items pending. Click Logout again to force logout or sync first.`);
+        return;
+      }
+      warnBox.classList.add('hidden');
+      sessionState.shiftActive = false;
+      sessionState.loggedIn = false;
+      renderSessionState();
+      const card = document.getElementById('loginScreenCard');
+      if (card) card.classList.remove('hidden');
+      appendSessionLog('LOGOUT_EXPLICIT', `Closed shift (if active) & revoked session token (${pending} WAL items preserved locally).`);
+      showToast('Logged out & revoked active session token. Login card shown.');
+    }
+
+// ==================== DIRECTORY & MODALS ====================
+    function applyDatePreset(kind, preset) {
+      const capKind = kind.charAt(0).toUpperCase() + kind.slice(1);
+      const fromEl = document.getElementById('f' + capKind + 'From');
+      const toEl = document.getElementById('f' + capKind + 'To');
+      if (!fromEl || !toEl) return;
+      if (preset === 'ALL') { fromEl.value = ''; toEl.value = ''; }
+      else if (preset === 'TODAY') { fromEl.value = '2026-11-28'; toEl.value = '2026-11-28'; }
+      else if (preset === '7D') { fromEl.value = '2026-11-21'; toEl.value = '2026-11-28'; }
+      renderDirectory();
+    }
+
+    function switchDirTab(dtab) {
+      state.dirTab = dtab;
+      document.querySelectorAll('.dir-pane').forEach(p => p.classList.add('hidden'));
+      document.getElementById('dir-' + dtab).classList.remove('hidden');
+      document.querySelectorAll('.sub-tab-btn').forEach(b => b.classList.toggle('active', b.dataset.dtab === dtab));
+      renderDirectory();
+    }
+
+    function inspectRecord(title, lines) {
+      document.getElementById('detailModalTitle').textContent = title;
+      document.getElementById('detailModalBody').innerHTML = lines.map(l => `<div class="stat-tile">${l}</div>`).join('');
+      document.getElementById('detailModal').classList.remove('hidden');
+    }
+
+    function renderDirectory() {
+      document.getElementById('cntParties').textContent = state.parties.length;
+      document.getElementById('cntItems').textContent = state.items.length;
+      document.getElementById('cntOrders').textContent = state.orders.length;
+      document.getElementById('cntInvoices').textContent = state.invoices.length;
+      document.getElementById('cntReceipts').textContent = state.receipts.length;
+
+      const qp = ((document.getElementById('qParty') && document.getElementById('qParty').value) || '').toLowerCase();
+      const fc = (document.getElementById('fPartyCity') && document.getElementById('fPartyCity').value) || '';
+      const fg = (document.getElementById('fPartyGroup') && document.getElementById('fPartyGroup').value) || '';
+      document.getElementById('tblPartiesBody').innerHTML = state.parties.filter(p => (!qp || p.name.toLowerCase().includes(qp) || p.phone.includes(qp) || p.gstin.toLowerCase().includes(qp)) && (!fc || p.city === fc) && (!fg || p.group === fg)).map(p => `
+        <tr class="clickable-row" onclick="inspectRecord('Customer Ledger · ${p.name.replace(/'/g, '')}', ['<strong>Group:</strong> ${p.group} · <strong>City/Area:</strong> ${p.city} -> ${p.area}', '<strong>Phone / WhatsApp:</strong> ${p.phone} · <strong>GSTIN:</strong> ${p.gstin} (${p.tax})', '<strong>Address:</strong> ${p.addr}', '<strong>Last Order:</strong> ${p.daysSinceOrder} days ago · <strong>Open Due:</strong> ${fmtINR(p.due)} (Limit: ${p.credit})'])">
+          <td><strong>${p.name}</strong><div style="font-size:11px; color:var(--muted);">${p.group}</div></td>
+          <td><strong>${p.city}</strong><div style="font-size:11px; color:var(--teal);">${p.area}</div></td>
+          <td class="mono">${p.phone}</td>
+          <td class="mono">${p.gstin}</td>
+          <td><span class="badge badge-info">${p.daysSinceOrder}d ago</span></td>
+          <td class="mono"><strong>${fmtINR(p.due)}</strong><div style="font-size:11px; color:var(--muted);">${p.credit}</div></td>
+        </tr>
+      `).join('');
+
+      const qi = ((document.getElementById('qItem') && document.getElementById('qItem').value) || '').toLowerCase();
+      const fig = (document.getElementById('fItemGroup') && document.getElementById('fItemGroup').value) || '';
+      const fis = (document.getElementById('fItemStock') && document.getElementById('fItemStock').value) || '';
+      document.getElementById('tblItemsBody').innerHTML = state.items.filter(it => (!qi || it.name.toLowerCase().includes(qi) || it.sku.toLowerCase().includes(qi)) && (!fig || it.group === fig) && (!fis || it.boxes < 75)).map(it => `
+        <tr class="clickable-row" onclick="inspectRecord('Stock Item & Batch Detail · ${it.name.replace(/'/g, '')}', ['<strong>SKU:</strong> ${it.sku} · <strong>Group:</strong> ${it.group} · <strong>HSN:</strong> ${it.hsn}', '<strong>GST:</strong> ${it.gst}% · <strong>Units:</strong> ${it.unit} · <strong>Wholesale Rate:</strong> ₹${it.rate}', '<strong>Godown & FEFO Batches:</strong> ${it.batches}'])">
+          <td><strong>${it.name}</strong><div class="mono" style="font-size:11px; color:var(--muted);">${it.sku}</div></td>
+          <td>${it.group}<div class="mono" style="font-size:11px;">HSN: ${it.hsn}</div></td>
+          <td class="mono">${it.gst}% · ${it.unit}</td>
+          <td class="mono"><strong>₹${it.rate}</strong></td>
+          <td class="mono" style="font-size:11px;"><strong>${it.boxes} Bx</strong><div>${it.batches}</div></td>
+        </tr>
+      `).join('');
+
+      const qo = ((document.getElementById('qOrder') && document.getElementById('qOrder').value) || '').toLowerCase();
+      const fos = (document.getElementById('fOrderSync') && document.getElementById('fOrderSync').value) || '';
+      const fof = (document.getElementById('fOrderFrom') && document.getElementById('fOrderFrom').value) || '';
+      const fot = (document.getElementById('fOrderTo') && document.getElementById('fOrderTo').value) || '';
+      document.getElementById('tblOrdersBody').innerHTML = state.orders.filter(o => (!qo || o.num.toLowerCase().includes(qo) || o.party.toLowerCase().includes(qo)) && (!fos || o.status === fos) && (!fof || o.date >= fof) && (!fot || o.date <= fot)).map(o => `
+        <tr class="clickable-row" onclick="inspectRecord('Sales Order · ${o.num}', ['<strong>Customer:</strong> ${o.party} · <strong>Date:</strong> ${o.date}', '<strong>Lines:</strong> ${o.lines}', '<strong>Grand Total:</strong> ${fmtINR(o.total)} · <strong>Sync Status:</strong> ${o.status}'])">
+          <td class="mono"><strong>${o.num}</strong><div>${o.date}</div></td>
+          <td>${o.party}</td>
+          <td class="mono">${o.lines}</td>
+          <td class="mono"><strong>${fmtINR(o.total)}</strong></td>
+          <td><span class="badge ${o.status === 'FAILED_DLQ' ? 'badge-err' : 'badge-ok'}">${o.status}</span></td>
+        </tr>
+      `).join('');
+
+      const qiv = ((document.getElementById('qInv') && document.getElementById('qInv').value) || '').toLowerCase();
+      const fivs = (document.getElementById('fInvStatus') && document.getElementById('fInvStatus').value) || '';
+      const fivf = (document.getElementById('fInvFrom') && document.getElementById('fInvFrom').value) || '';
+      const fivt = (document.getElementById('fInvTo') && document.getElementById('fInvTo').value) || '';
+      document.getElementById('tblInvoicesBody').innerHTML = state.invoices.filter(v => (!qiv || v.num.toLowerCase().includes(qiv) || v.party.toLowerCase().includes(qiv)) && (!fivs || v.pay === fivs) && (!fivf || v.date >= fivf) && (!fivt || v.date <= fivt)).map(v => `
+        <tr>
+          <td class="mono"><strong>${v.num}</strong><div>${v.date}</div></td>
+          <td>${v.party}</td>
+          <td class="mono">${v.tax}</td>
+          <td class="mono"><strong>${fmtINR(v.total)}</strong></td>
+          <td class="mono">${v.irn} · <span class="badge ${v.pay === 'PAID' ? 'badge-ok' : 'badge-warn'}">${v.pay}</span></td>
+          <td><button class="btn btn-outline" style="padding:4px 8px;" onclick="showToast('${v.irn.includes('<=24h') ? 'Cancelled EWB + IRN within 24h override.' : 'Created Draft Credit Note (>24h IRN lock).'}')">${v.irn.includes('<=24h') ? 'Cancel IRN' : 'Credit Note'}</button></td>
+        </tr>
+      `).join('');
+
+      const qr = ((document.getElementById('qRec') && document.getElementById('qRec').value) || '').toLowerCase();
+      const frm = (document.getElementById('fRecMode') && document.getElementById('fRecMode').value) || '';
+      const frf = (document.getElementById('fRecFrom') && document.getElementById('fRecFrom').value) || '';
+      const frt = (document.getElementById('fRecTo') && document.getElementById('fRecTo').value) || '';
+      document.getElementById('tblReceiptsBody').innerHTML = state.receipts.filter(r => (!qr || r.num.toLowerCase().includes(qr) || r.party.toLowerCase().includes(qr) || r.ref.toLowerCase().includes(qr)) && (!frm || r.mode === frm) && (!frf || r.date >= frf) && (!frt || r.date <= frt)).map(r => `
+        <tr>
+          <td class="mono"><strong>${r.num}</strong><div>${r.date}</div></td>
+          <td>${r.party}</td>
+          <td><span class="badge badge-info">${r.mode}</span> <span class="mono" style="font-size:11px;">${r.ledger}</span></td>
+          <td class="mono">${r.ref}</td>
+          <td class="mono"><strong>${fmtINR(r.amount)}</strong></td>
+          <td><span class="badge badge-ok">${r.sync}</span></td>
+        </tr>
+      `).join('');
+    }
+
+    // ==================== REPS, VANS & REASSIGNMENT ====================
+    function renderTeamAndFleet() {
+      document.getElementById('repCountLabel').textContent = state.reps.length + ' Active';
+      document.getElementById('vanCountLabel').textContent = state.vans.length + ' Vans';
+      const allAreas = [];
+      Object.entries(state.cities).forEach(([city, list]) => list.forEach(a => allAreas.push({ city, ...a })));
+      document.getElementById('reassignTargetSelect').innerHTML = allAreas.map(a => `<option value="${a.city}|${a.id}">${a.city} &rarr; ${a.name} (Current: ${a.rep})</option>`).join('');
+      document.getElementById('reassignRepSelect').innerHTML = state.reps.map(r => `<option value="${r.name}">${r.name} (${r.role})</option>`).join('');
+      document.getElementById('reassignVanSelect').innerHTML = state.vans.map(v => `<option value="${v.name}">${v.name}</option>`).concat(['<option value="Bike / Foot Beat">Bike / Foot Beat</option>']).join('');
+      document.getElementById('tblRepsBody').innerHTML = state.reps.map(r => {
+        const owned = allAreas.filter(a => a.rep === r.name).map(a => `${a.city}: ${a.name}`).join(', ') || 'Unassigned';
+        return `<tr><td><strong>${r.name}</strong><div class="mono" style="font-size:11px; color:var(--muted);">${r.phone}</div></td><td><span class="badge badge-info">${r.role}</span> <span class="mono">${r.target}</span></td><td class="mono">${r.van}</td><td>${owned}</td></tr>`;
+      }).join('');
+      document.getElementById('tblVansBody').innerHTML = state.vans.map(v => `
+        <tr><td><strong>${v.name}</strong><div style="font-size:11px; color:var(--muted);">${v.city}</div></td><td>${v.driver}</td><td class="mono">${v.stock}</td><td><span class="badge badge-ok">${v.status}</span></td></tr>
+      `).join('');
+    }
+
+    function executeQuickReassign() {
+      const [city, areaId] = document.getElementById('reassignTargetSelect').value.split('|');
+      const newRep = document.getElementById('reassignRepSelect').value;
+      const newVan = document.getElementById('reassignVanSelect').value;
+      const mode = document.getElementById('reassignModeSelect').value;
+      const area = (state.cities[city] || []).find(a => a.id === areaId);
+      if (area) { area.rep = newRep; area.van = newVan; }
+      renderTeamAndFleet();
+      showToast(`Reassigned ${city} -> ${area.name} to ${newRep} (${newVan}) [${mode}] & pushed to Mobile App.`);
+    }
+
+    // ==================== TERRITORY MIND-MAP & ROUTE ENGINE ====================
+    function getCurrentAreaObj() { const list = state.cities[state.selectedCity] || []; return list.find(a => a.id === state.selectedAreaId) || list[0]; }
+    function selectMindMapCity(c) { state.selectedCity = c; state.selectedAreaId = state.cities[c][0].id; renderTerritoryMindMap(); }
+    function selectMindMapArea(id) { state.selectedAreaId = id; renderTerritoryMindMap(); }
+    function assignRepToSelectedArea() { const a = getCurrentAreaObj(); if (a) { a.rep = document.getElementById('areaAssignedRep').value; renderTerritoryMindMap(); } }
+    function runRecencyRouteOptimizer() {
+      const a = getCurrentAreaObj(); if (!a) return;
+      const obj = document.getElementById('optObjective').value;
+      const pool = state.parties.filter(p => p.city === state.selectedCity);
+      a.stops = [...pool].sort((x, y) => obj === 'distance' ? (Math.hypot(x.lat - 12.975, x.lng - 77.638) - Math.hypot(y.lat - 12.975, y.lng - 77.638)) : (y.daysSinceOrder - x.daysSinceOrder)).map(p => p.id);
+      state.manualRouteMode = false;
+      document.getElementById('routeModeBadge').textContent = 'AI Recency-Optimized';
+      document.getElementById('routeModeBadge').className = 'badge badge-info';
+      renderTerritoryMindMap();
+      showToast(`Optimized ${a.stops.length} stops for ${a.name} by Recency + Dues + GPS.`);
+    }
+    function discardAndBuildManually() {
+      const a = getCurrentAreaObj(); if (!a) return;
+      a.stops = [];
+      state.manualRouteMode = true;
+      document.getElementById('routeModeBadge').textContent = 'Manual Custom Build';
+      document.getElementById('routeModeBadge').className = 'badge badge-warn';
+      renderTerritoryMindMap();
+      showToast('Discarded suggested route. Click "+ Add Shop Stop" to build manually.');
+    }
+    function moveStop(idx, d) { const a = getCurrentAreaObj(); const t = idx + d; if (t < 0 || t >= a.stops.length) return; [a.stops[idx], a.stops[t]] = [a.stops[t], a.stops[idx]]; renderTerritoryMindMap(); }
+    function removeStopNode(idx) { const a = getCurrentAreaObj(); a.stops.splice(idx, 1); renderTerritoryMindMap(); }
+
+    function renderTerritoryMindMap() {
+      const cityNames = Object.keys(state.cities);
+      document.getElementById('mmCitySelect').innerHTML = cityNames.map(c => `<option ${c === state.selectedCity ? 'selected' : ''}>${c}</option>`).join('');
+      const areas = state.cities[state.selectedCity] || [];
+      document.getElementById('mmAreaSelect').innerHTML = areas.map(a => `<option value="${a.id}" ${a.id === state.selectedAreaId ? 'selected' : ''}>${a.name} (${a.rep})</option>`).join('');
+      document.getElementById('areaAssignedRep').innerHTML = state.reps.map(r => `<option value="${r.name}">${r.name}</option>`).join('');
+      const activeArea = getCurrentAreaObj();
+      if (activeArea) document.getElementById('areaAssignedRep').value = activeArea.rep;
+
+      let svg = `<svg viewBox="0 0 860 220" style="width:100%; height:220px;"><rect x="14" y="88" width="140" height="44" rx="10" fill="#0f2744"/><text x="84" y="108" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">Acme Distribution</text><text x="84" y="122" text-anchor="middle" fill="#5eead4" font-size="9">${cityNames.length} Cities Active</text>`;
+      cityNames.forEach((cName, cIdx) => { const cy = 44 + cIdx * 110; const sel = cName === state.selectedCity; svg += `<path d="M154,110 C185,110 185,${cy+20} 215,${cy+20}" fill="none" stroke="#0d6e6e" stroke-width="2.2"/><g style="cursor:pointer;" onclick="selectMindMapCity('${cName}')"><rect x="215" y="${cy}" width="135" height="40" rx="10" fill="${sel ? '#0d6e6e' : '#fff'}" stroke="#0d6e6e" stroke-width="1.5"/><text x="282" y="${cy+18}" text-anchor="middle" fill="${sel ? '#fff' : '#0f172a'}" font-size="11" font-weight="700">${cName}</text><text x="282" y="${cy+31}" text-anchor="middle" fill="${sel ? '#ccfbf1' : '#64748b'}" font-size="9">${state.cities[cName].length} Areas</text></g>`; });
+      areas.forEach((ar, aIdx) => { const ay = 30 + aIdx * 92; const sel = activeArea && ar.id === activeArea.id; svg += `<path d="M350,64 C385,64 385,${ay+22} 415,${ay+22}" fill="none" stroke="#0f2744" stroke-width="2"/><g style="cursor:pointer;" onclick="selectMindMapArea('${ar.id}')"><rect x="415" y="${ay}" width="175" height="44" rx="10" fill="${sel ? '#16375e' : '#fff'}" stroke="#16375e" stroke-width="1.5"/><text x="502" y="${ay+18}" text-anchor="middle" fill="${sel ? '#fff' : '#0f172a'}" font-size="11" font-weight="700">${ar.name}</text><text x="502" y="${ay+33}" text-anchor="middle" fill="${sel ? '#93c5fd' : '#0d6e6e'}" font-size="9">${ar.rep}</text></g>`; });
+      const stops = activeArea ? activeArea.stops : [];
+      stops.forEach((pid, sIdx) => { const p = state.parties.find(x => x.id === pid); if (!p) return; const sy = 14 + sIdx * 66; svg += `<path d="M590,52 C620,52 620,${sy+21} 645,${sy+21}" fill="none" stroke="#0d6e6e" stroke-width="2"/><rect x="645" y="${sy}" width="200" height="42" rx="10" fill="#fff" stroke="#0d6e6e" stroke-width="1.5"/><text x="745" y="${sy+17}" text-anchor="middle" font-size="10.5" font-weight="700">#${sIdx+1} ${p.name}</text><text x="745" y="${sy+31}" text-anchor="middle" fill="#b45309" font-size="9">Last Order: ${p.daysSinceOrder}d ago · Due ${fmtINR(p.due)}</text>`; });
+      svg += `</svg>`;
+      document.getElementById('mindMapSvgContainer').innerHTML = svg;
+
+      document.getElementById('routeStopsEditor').innerHTML = stops.length
+        ? stops.map((pid, idx) => { const p = state.parties.find(x => x.id === pid); return p ? `<div class="stop-pill-row"><div><strong>Stop ${idx+1}: ${p.name}</strong><div class="mono" style="font-size:11px; color:var(--muted);">Last order ${p.daysSinceOrder}d ago · Due ${fmtINR(p.due)}</div></div><div style="display:flex; gap:4px;"><button class="btn btn-outline" style="padding:3px 7px;" onclick="moveStop(${idx},-1)">&uarr;</button><button class="btn btn-outline" style="padding:3px 7px;" onclick="moveStop(${idx},1)">&darr;</button><button class="btn btn-danger" style="padding:3px 7px;" onclick="removeStopNode(${idx})">&times;</button></div></div>` : ''; }).join('')
+        : `<div class="stat-tile">No stops yet. Click <strong>"+ Add Shop Stop"</strong> to manually build your route sequence.</div>`;
+    }
+
+    function openAddMindMapNodeModal(t = 'area') { document.getElementById('mmNodeType').value = t; document.getElementById('mmNodeRep').innerHTML = state.reps.map(r => `<option>${r.name}</option>`).join(''); document.getElementById('mmStopPartySelect').innerHTML = state.parties.map(p => `<option value="${p.id}">${p.name} (${p.city} · ${p.daysSinceOrder}d ago)</option>`).join(''); toggleMmNodeFields(); document.getElementById('mindMapNodeModal').classList.remove('hidden'); }
+    function toggleMmNodeFields() { const t = document.getElementById('mmNodeType').value; document.getElementById('mmNodeNameField').classList.toggle('hidden', t === 'stop'); document.getElementById('mmNodeRepField').classList.toggle('hidden', t === 'stop'); document.getElementById('mmStopPartyField').classList.toggle('hidden', t !== 'stop'); }
+    function submitMindMapNode() { const t = document.getElementById('mmNodeType').value; const name = document.getElementById('mmNodeName').value.trim(); const rep = document.getElementById('mmNodeRep').value; if (t === 'city' && name) { state.cities[name] = [{ id: 'area-' + Date.now(), name: name + ' Central', rep, van: 'Unassigned', stops: [] }]; state.selectedCity = name; state.selectedAreaId = state.cities[name][0].id; } else if (t === 'area' && name) { const id = 'area-' + Date.now(); state.cities[state.selectedCity].push({ id, name, rep, van: 'Unassigned', stops: [] }); state.selectedAreaId = id; } else if (t === 'stop') { const a = getCurrentAreaObj(); const pid = document.getElementById('mmStopPartySelect').value; if (a && !a.stops.includes(pid)) a.stops.push(pid); } closeModals(); renderTerritoryMindMap(); showToast('Updated Territory Mind-Map.'); }
+    function saveAndPushRoute() { showToast('Saved route & pushed sequence to Field Mobile App.'); }
+    function updateRouteReplay() { const rep = document.getElementById('routeReplayRep').value; const dt = document.getElementById('routeReplayDate').value; document.getElementById('mapTrailHeadline').textContent = `${rep} · ${dt} · Historical & Live GPS Trail`; showToast('Loaded route replay for ' + rep + ' on ' + dt + '.'); }
+
+    // ==================== MULTI-ROUTE ANALYTICS, PINNED DASHBOARD & AI CHARTS ====================
+    function toggleRouteChip(rName) {
+      if (state.selectedRoutes.includes(rName)) {
+        if (state.selectedRoutes.length === 1) { showToast('Keep at least 1 route/region selected.'); return; }
+        state.selectedRoutes = state.selectedRoutes.filter(x => x !== rName);
+      } else state.selectedRoutes.push(rName);
+      renderRouteChips(); renderStudioChart();
+    }
+
+    function renderRouteChips() {
+      document.getElementById('routeChipsTray').innerHTML = Object.keys(regionMetrics).map(r => {
+        const on = state.selectedRoutes.includes(r);
+        return `<button type="button" class="toggle-chip ${on ? 'on' : ''}" onclick="toggleRouteChip('${r.replace(/'/g, "\'")}')">${on ? '✓ ' : '+ '}${r}</button>`;
+      }).join('');
+    }
+
+    function computeStudioSeries() {
+      const metric = document.getElementById('stMetric').value;
+      const mode = document.getElementById('stCombineMode').value;
+      const allKeys = Object.keys(regionMetrics);
+      const otherKeys = allKeys.filter(k => !state.selectedRoutes.includes(k));
+      if (mode === 'combine') {
+        const sum = state.selectedRoutes.reduce((acc, k) => acc + regionMetrics[k][metric], 0);
+        const series = [{ k: `Combined (${state.selectedRoutes.length} Routes)`, v: sum, lbl: fmtL(sum) }];
+        otherKeys.forEach(k => series.push({ k: k.split(' (')[0], v: regionMetrics[k][metric], lbl: fmtL(regionMetrics[k][metric]) }));
+        return { series, summary: `Combined ${state.selectedRoutes.join(' + ')} = ${fmtINR(sum)}` };
+      }
+      const series = state.selectedRoutes.map(k => ({ k: k.split(' (')[0], v: regionMetrics[k][metric], lbl: fmtL(regionMetrics[k][metric]) }));
+      return { series, summary: `Side-by-side comparison across ${state.selectedRoutes.length} selected route(s)` };
+    }
+
+    function renderSvg(series, ctype) {
+      const max = Math.max(...series.map(s => s.v), 1);
+      if (ctype === 'line') {
+        const pts = series.map((s, i) => `${45 + i * Math.floor(420 / Math.max(series.length - 1, 1))},${130 - Math.round((s.v / max) * 90)}`).join(' ');
+        return `<svg viewBox="0 0 500 155" style="width:100%; height:145px;"><polyline fill="none" stroke="#0d6e6e" stroke-width="3" points="${pts}"/>${series.map((s, i) => { const x = 45 + i * Math.floor(420 / Math.max(series.length - 1, 1)), y = 130 - Math.round((s.v / max) * 90); return `<circle cx="${x}" cy="${y}" r="4.5" fill="#0f2744"/><text x="${x}" y="${y - 8}" text-anchor="middle" font-size="10" font-weight="700" fill="#0f2744">${s.lbl}</text><text x="${x}" y="147" text-anchor="middle" font-size="10" fill="#64748b">${s.k}</text>`; }).join('')}</svg>`;
+      }
+      if (ctype === 'donut') {
+        const total = series.reduce((a, b) => a + b.v, 0) || 1;
+        const circ = 2 * Math.PI * 38;
+        let offset = 0;
+        const colors = ['#0d6e6e', '#0f2744', '#047857', '#b45309'];
+        const arcs = series.map((s, i) => {
+          const len = (s.v / total) * circ;
+          const el = `<circle cx="60" cy="60" r="38" fill="none" stroke="${colors[i % colors.length]}" stroke-width="16" stroke-dasharray="${len.toFixed(1)} ${circ.toFixed(1)}" stroke-dashoffset="${(-offset).toFixed(1)}" transform="rotate(-90 60 60)"/>`;
+          offset += len;
+          return el;
+        }).join('');
+        return `<div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap;"><svg viewBox="0 0 120 120" style="width:110px; height:110px;"><circle cx="60" cy="60" r="38" fill="none" stroke="#e2e8f0" stroke-width="16"/>${arcs}</svg><div style="font-size:11px;">${series.map((s, i) => `<div><span style="display:inline-block; width:9px; height:9px; border-radius:2px; background:${colors[i % colors.length]}; margin-right:5px;"></span><strong>${s.k}:</strong> ${s.lbl} (${Math.round((s.v / total) * 100)}%)</div>`).join('')}</div></div>`;
+      }
+      const step = Math.floor(430 / Math.max(series.length, 1));
+      return `<svg viewBox="0 0 500 155" style="width:100%; height:145px;">${series.map((s, i) => { const h = Math.max(8, Math.round((s.v / max) * 95)); const x = 35 + i * step, y = 130 - h; return `<rect x="${x}" y="${y}" width="${Math.min(64, step - 16)}" height="${h}" rx="7" fill="#0d6e6e"/><text x="${x + Math.min(32, (step - 16)/2)}" y="${y - 6}" text-anchor="middle" font-size="10" font-weight="700" fill="#0f2744">${s.lbl}</text><text x="${x + Math.min(32, (step - 16)/2)}" y="147" text-anchor="middle" font-size="10" fill="#64748b">${s.k}</text>`; }).join('')}</svg>`;
+    }
+
+    function renderStudioChart() {
+      const res = computeStudioSeries();
+      document.getElementById('studioChartStage').innerHTML = `<div class="mono" style="font-size:11px; color:var(--teal-dark); margin-bottom:6px;">${res.summary}</div>` + renderSvg(res.series, document.getElementById('stChartType').value);
+    }
+
+    function renderPinnedDashboard() {
+      document.getElementById('pinnedCount').textContent = state.pinned.length;
+      document.getElementById('pinnedDashboardGrid').innerHTML = state.pinned.map((w, idx) => `
+        <div class="card" style="padding:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+            <strong style="font-size:12px;">${w.title}</strong>
+            <button class="btn btn-outline" style="padding:3px 7px; font-size:10px;" onclick="state.pinned.splice(${idx},1); renderPinnedDashboard();">Unpin &times;</button>
+          </div>
+          ${renderSvg(w.series, w.ctype)}
+        </div>
+      `).join('');
+    }
+
+    function pinStudioChart() {
+      const res = computeStudioSeries();
+      const mText = document.getElementById('stMetric').options[document.getElementById('stMetric').selectedIndex].text;
+      state.pinned.unshift({ id: 'pin-' + Date.now(), title: `${mText} · ${res.summary}`, ctype: document.getElementById('stChartType').value, series: res.series });
+      renderPinnedDashboard();
+      showToast('Pinned chart live to your Dashboard!');
+    }
+
+    function runSalesGrowthSuggestions() {
+      const overdue = [...state.parties].sort((a, b) => b.daysSinceOrder - a.daysSinceOrder)[0];
+      const highDue = [...state.parties].sort((a, b) => b.due - a.due)[0];
+      const box = document.getElementById('aiGrowthSuggestionsList');
+      if (box) {
+        box.innerHTML = `
+          <div class="stat-tile" style="background:#fff;">
+            <strong>1. Reorder Win-Back: ${overdue.name} (${overdue.daysSinceOrder}d since order)</strong>
+            <div style="font-size:11px; color:var(--muted); margin:3px 0 6px;">Area: ${overdue.city} -> ${overdue.area}. Longest order gap in current directory; prioritize early beat stop.</div>
+            <button class="btn btn-outline" style="padding:4px 8px; font-size:11px;" onclick="showToast('Scheduled priority reorder visit for ${overdue.name.replace(/'/g, '')}.')">Queue Priority Stop</button>
+          </div>
+          <div class="stat-tile" style="background:#fff;">
+            <strong>2. Collection &amp; Upsell Focus: ${highDue.name} (Due ${fmtINR(highDue.due)})</strong>
+            <div style="font-size:11px; color:var(--muted); margin:3px 0 6px;">Highest open receivable balance (${fmtINR(highDue.due)}). Pair Agst Ref bill follow-up with fast-moving batch items.</div>
+            <button class="btn btn-outline" style="padding:4px 8px; font-size:11px;" onclick="showToast('Prepared collection + reorder checklist for ${highDue.name.replace(/'/g, '')}.')">Prepare Follow-Up</button>
+          </div>
+        `;
+      }
+      document.getElementById('aiThreadBox').innerHTML += `<div><strong>You:</strong> Give sales increase suggestions</div><div><strong>AI Co-Pilot:</strong> Highlighted top reorder gap (<em>${overdue.name}</em> at ${overdue.daysSinceOrder}d) and highest open due (<em>${highDue.name}</em> at ${fmtINR(highDue.due)}) below.</div>`;
+    }
+
+    function runAiAnalyticsPrompt(promptText) {
+      document.getElementById('aiPromptInput').value = promptText;
+      if (promptText.toLowerCase().includes('mysuru') || promptText.toLowerCase().includes('compare')) {
+        state.aiCurrentChart = { title: 'Collections Comparison: Bengaluru vs Mysuru', summary: 'Total Collections: ₹26,05,000', ctype: 'bar', series: Object.entries(regionMetrics).map(([k, v]) => ({ k: k.split(' (')[0], v: v.collections, lbl: fmtL(v.collections) })) };
+      } else {
+        const sum = regionMetrics['Indiranagar East (BLR)'].sales + regionMetrics['Koramangala (BLR)'].sales;
+        state.aiCurrentChart = { title: 'AI Dashboard Widget: Combined Indiranagar + Koramangala Sales', summary: `Combined Sales: ${fmtINR(sum)}`, ctype: 'bar', series: [{ k: 'Indiranagar + Koramangala', v: sum, lbl: fmtL(sum) }, { k: 'Whitefield', v: 690000, lbl: '₹6.90L' }, { k: 'Mysuru Zone', v: 580000, lbl: '₹5.80L' }] };
+      }
+      document.getElementById('aiThreadBox').innerHTML += `<div><strong>You:</strong> ${promptText}</div><div><strong>AI Co-Pilot:</strong> Generated <em>${state.aiCurrentChart.title}</em>.</div>`;
+      renderAiChart();
+    }
+
+    function renderAiChart() {
+      document.getElementById('aiChartTitle').textContent = state.aiCurrentChart.title;
+      document.getElementById('aiChartSummary').textContent = state.aiCurrentChart.summary;
+      document.getElementById('aiChartStage').innerHTML = renderSvg(state.aiCurrentChart.series, state.aiCurrentChart.ctype);
+    }
+
+    function pinAiGeneratedChart() {
+      state.pinned.unshift({ id: 'ai-' + Date.now(), title: state.aiCurrentChart.title, ctype: state.aiCurrentChart.ctype, series: state.aiCurrentChart.series });
+      switchWebTab('analytics');
+      showToast('Pinned AI-generated chart to your Dashboard!');
+    }
+
+    // ==================== SYNC CENTER, MODALS & RECORD CREATION ====================
+    function runAiSyncTriage() {
+      showToast('AI Sync Doctor: (1) SO/26-27/1040 has a ₹3,068 delta from concurrent Tally edit; (2) SO/26-27/1039 failed on ledger name—map alias "Sri Chamundi Wholesale" before retry.');
+    }
+
+    function renderSyncCenter() {
+      document.getElementById('conflictBadge').textContent = state.conflicts.length + state.dlq.length;
+      document.getElementById('syncConflictsList').innerHTML = state.conflicts.length
+        ? state.conflicts.map((c, idx) => `
+          <div class="stat-tile" style="background:#fff; border-color:#f59e0b;">
+            <div style="display:flex; justify-content:space-between;"><strong>${c.doc}</strong><span class="badge badge-warn">FINANCIAL COLLISION</span></div>
+            <div style="font-size:11px; color:var(--muted); margin:4px 0;">${c.reason}</div>
+            <div class="mono" style="font-size:11px; background:#f8fafc; padding:6px; border-radius:7px; margin-bottom:4px;"><strong>App:</strong> ${c.appVal}</div>
+            <div class="mono" style="font-size:11px; background:#f0fdfa; padding:6px; border-radius:7px; margin-bottom:8px;"><strong>Tally:</strong> ${c.tallyVal}</div>
+            <div style="display:flex; gap:6px;"><button class="btn btn-navy" style="flex:1; padding:5px 8px;" onclick="state.conflicts.splice(${idx},1); renderSyncCenter(); showToast('Kept Tally version.');">Keep Tally Version</button><button class="btn btn-primary" style="flex:1; padding:5px 8px;" onclick="state.conflicts.splice(${idx},1); renderSyncCenter(); showToast('Kept App version & queued Alter XML.');">Keep App Version</button></div>
+          </div>
+        `).join('')
+        : `<div class="stat-tile" style="background:#fff;">Zero unresolved financial collisions!</div>`;
+
+      document.getElementById('dlqQueueList').innerHTML = state.dlq.length
+        ? state.dlq.map((d, idx) => `
+          <div class="stat-tile" style="background:#fff; border-color:#fecdd3;">
+            <div style="display:flex; justify-content:space-between;"><strong>${d.doc}</strong><span class="badge badge-err">FAILED_DLQ</span></div>
+            <div class="mono" style="font-size:11px; color:var(--rose); margin:5px 0;">${d.err}</div>
+            <button class="btn btn-primary" style="padding:5px 9px;" onclick="state.dlq.splice(${idx},1); state.orders.forEach(o=>{if(o.status==='FAILED_DLQ')o.status='SYNCED';}); renderSyncCenter(); renderDirectory(); showToast('Mapped alias & synced.');">Map Alias &amp; Retry Sync</button>
+          </div>
+        `).join('')
+        : `<div class="stat-tile" style="background:#fff;">DLQ empty — all vouchers synced cleanly.</div>`;
+    }
+
+    function openAddRepModal() { document.getElementById('addRepModal').classList.remove('hidden'); }
+    function openAddVanModal() { document.getElementById('addVanModal').classList.remove('hidden'); }
+    function openNewCustomerModal() { document.getElementById('newCustomerModal').classList.remove('hidden'); }
+    function openNewItemModal() { document.getElementById('newItemModal').classList.remove('hidden'); }
+    function openNewOrderModal() { document.getElementById('moParty').innerHTML = state.parties.map(p => `<option value="${p.name}">${p.name}</option>`).join(''); document.getElementById('moItem').innerHTML = state.items.map(i => `<option value="${i.name}|${i.rate}">${i.name}</option>`).join(''); document.getElementById('newOrderModal').classList.remove('hidden'); }
+    function openNewReceiptModal() { document.getElementById('mrParty').innerHTML = state.parties.map(p => `<option value="${p.name}">${p.name}</option>`).join(''); document.getElementById('newReceiptModal').classList.remove('hidden'); }
+    function closeModals() { ['detailModal', 'addRepModal', 'addVanModal', 'mindMapNodeModal', 'newCustomerModal', 'newItemModal', 'newOrderModal', 'newReceiptModal'].forEach(id => document.getElementById(id).classList.add('hidden')); }
+
+    function submitAddRep() { state.reps.unshift({ name: document.getElementById('nrName').value || 'New Rep', phone: document.getElementById('nrPhone').value, role: document.getElementById('nrRole').value, target: document.getElementById('nrTarget').value, van: document.getElementById('nrVan').value }); closeModals(); renderTeamAndFleet(); showToast('Added user.'); }
+    function submitAddVan() { state.vans.unshift({ name: document.getElementById('nvName').value || 'Van 03', driver: document.getElementById('nvDriver').value, city: document.getElementById('nvCity').value, stock: '0 Boxes', status: 'READY' }); closeModals(); renderTeamAndFleet(); showToast('Added van.'); }
+    function submitFullCustomer() { state.parties.unshift({ id: 'p' + (state.parties.length + 1), name: document.getElementById('ncName').value || 'Customer', group: document.getElementById('ncGroup').value, city: document.getElementById('ncCity').value, area: document.getElementById('ncArea').value, phone: document.getElementById('ncPhone').value, gstin: document.getElementById('ncGstin').value, tax: 'CGST+SGST', daysSinceOrder: 0, due: 0, credit: document.getElementById('ncCredit').value, lat: 12.975, lng: 77.641, addr: document.getElementById('ncAddr').value }); closeModals(); switchDirTab('parties'); showToast('Created customer.'); }
+    function submitFullItem() { state.items.unshift({ sku: document.getElementById('niSku').value, name: document.getElementById('niName').value || 'Item', group: document.getElementById('niGroup').value, hsn: document.getElementById('niHsn').value.split(' ')[0], gst: 18, unit: 'Box (12 Pcs)', rate: Number(document.getElementById('niRate').value || 1000), boxes: 45, batches: document.getElementById('niBatch').value }); closeModals(); switchDirTab('items'); showToast('Created item.'); }
+    function submitNewOrder() { const [iName, rateStr] = document.getElementById('moItem').value.split('|'); const boxes = Number(document.getElementById('moBoxes').value || 1); state.orders.unshift({ num: 'SO/26-27/' + (1043 + state.orders.length), date: '2026-11-28', party: document.getElementById('moParty').value, lines: `${boxes}-0 Box ${iName}`, total: Math.round(boxes * Number(rateStr) * 1.18), status: 'QUEUED_OUTBOX' }); closeModals(); switchDirTab('orders'); showToast('Created order.'); }
+    function submitNewReceipt() { const parts = document.getElementById('mrAmt').value.split('|'); state.receipts.unshift({ num: 'RCT/26-27/0' + (413 + state.receipts.length), date: '2026-11-28', party: document.getElementById('mrParty').value, mode: document.getElementById('mrMode').value, ledger: document.getElementById('mrMode').value === 'Cash' ? 'Cash' : 'HDFC Bank Current A/c', ref: `Agst ${document.getElementById('mrBill').value} · ${(parts[1] || '').trim()}`, amount: Number(parts[0] || 0), sync: 'QUEUED_OUTBOX' }); closeModals(); switchDirTab('receipts'); showToast('Recorded receipt.'); }
+
+    renderDirectory();
+    renderRouteChips();
+    renderPinnedDashboard();
+    renderStudioChart();
+    renderSyncCenter();
+    renderAiChart();
+  </script>
+</body>
+</html>

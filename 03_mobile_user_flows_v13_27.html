@@ -1,0 +1,725 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TallyFlow Agentic v13.18 — 3. Mobile User Flows (4-Tab Rep Flow + Geofence Perimeter Gate + WAL)</title>
+  <style>
+    :root {
+      --bg: #f1f5f9;
+      --surface: #ffffff;
+      --surface-alt: #f8fafc;
+      --navy: #0f2744;
+      --navy-2: #16375e;
+      --teal: #0d6e6e;
+      --teal-dark: #095252;
+      --teal-soft: #e6f4f4;
+      --amber: #b45309;
+      --amber-soft: #fef3c7;
+      --emerald: #047857;
+      --emerald-soft: #d1fae5;
+      --rose: #be123c;
+      --rose-soft: #ffe4e6;
+      --indigo: #3730a3;
+      --indigo-soft: #e0e7ff;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --radius: 14px;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 6px 18px rgba(15, 23, 42, 0.04);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .hidden { display: none !important; }
+    .topbar {
+      background: var(--navy);
+      color: #ffffff;
+      padding: 10px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.2);
+    }
+    .brand-group { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .brand-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 13px;
+    }
+    .brand-pill {
+      background: var(--teal);
+      color: #ffffff;
+      font-size: 10px;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: 999px;
+      text-transform: uppercase;
+    }
+    .switcher-box {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(255, 255, 255, 0.08);
+      padding: 4px 10px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      font-size: 12px;
+    }
+    .switcher-box select {
+      background: var(--navy-2);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      border-radius: 7px;
+      padding: 4px 8px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .container {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 16px;
+    }
+    .card-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .card-title { font-size: 16px; font-weight: 700; color: var(--text); }
+    .card-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .stat-tile {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+    }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+    .badge-ok { background: var(--emerald-soft); color: var(--emerald); }
+    .badge-warn { background: var(--amber-soft); color: var(--amber); }
+    .badge-err { background: var(--rose-soft); color: var(--rose); }
+    .badge-info { background: var(--teal-soft); color: var(--teal-dark); }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 8px 13px;
+      border-radius: 10px;
+      font-size: 12px;
+      font-weight: 700;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .btn-primary { background: var(--teal); color: #ffffff; }
+    .btn-primary:hover { background: var(--teal-dark); }
+    .btn-navy { background: var(--navy); color: #ffffff; }
+    .btn-navy:hover { background: var(--navy-2); }
+    .btn-outline { background: #ffffff; color: var(--text); border-color: var(--border); }
+    .btn-outline:hover { background: var(--surface-alt); }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field label { font-size: 11px; font-weight: 700; color: var(--text); }
+    .field input, .field select, .field textarea {
+      padding: 8px 10px;
+      border-radius: 9px;
+      border: 1px solid #cbd5e1;
+      font-size: 12px;
+      background: #ffffff;
+      color: var(--text);
+    }
+    .error-banner {
+      background: var(--rose-soft);
+      color: var(--rose);
+      border: 1px solid #fda4af;
+      border-radius: 10px;
+      padding: 9px 11px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .toast {
+      position: fixed; bottom: 18px; right: 18px; z-index: 60; background: var(--navy); color: #ffffff;
+      border: 1px solid #2dd4bf; padding: 11px 15px; border-radius: 12px; font-size: 12px; font-weight: 600;
+      box-shadow: 0 10px 25px rgba(15, 23, 42, 0.28); max-width: 440px;
+    }
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55); display: flex; align-items: center;
+      justify-content: center; padding: 16px; z-index: 50; overflow-y: auto;
+    }
+    .modal-box {
+      background: #ffffff; border-radius: 16px; max-width: 660px; width: 100%; padding: 18px;
+      box-shadow: 0 20px 45px rgba(15, 23, 42, 0.3); display: flex; flex-direction: column; gap: 12px;
+      font-size: 12px; max-height: 90vh; overflow-y: auto;
+    }
+    .mobile-stage { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
+    .phone-frame {
+      width: 400px; max-width: 100%; background: #f8fafc; border: 8px solid #1e293b; border-radius: 32px;
+      box-shadow: 0 14px 36px rgba(15, 23, 42, 0.18); overflow: hidden;
+    }
+    .phone-top { background: var(--navy); color: #ffffff; padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 700; }
+    .phone-body { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+    .phone-card { background: #ffffff; border: 1px solid var(--border); border-radius: 14px; padding: 11px; display: flex; flex-direction: column; gap: 7px; font-size: 12px; }
+    .mobile-nav { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; background: #e2e8f0; padding: 4px; border-radius: 12px; }
+    .mobile-nav-btn { border: none; background: transparent; color: var(--muted); font-size: 10px; font-weight: 700; padding: 7px 4px; border-radius: 9px; cursor: pointer; text-align: center; line-height: 1.25; }
+    .mobile-nav-btn.active { background: var(--navy); color: #ffffff; }
+    .cart-line { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--surface-alt); border: 1px solid var(--border); font-size: 11px; }
+</style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-group">
+      <div class="brand-badge">
+        <span>TallyFlow Agentic</span>
+        <span class="brand-pill">v13.27 · Mobile</span>
+      </div>
+      <div class="switcher-box">
+        <span>Mobile Flow:</span>
+        <select id="mobPersonaSelect" onchange="switchMobilePersona()">
+          <option value="rep">1. Field Sales Rep (Route Stops + AI + Item Search + Geofence Gate + Auto-WAL)</option>
+          <option value="delivery">2. Delivery Executive (Challan POD, Crates &amp; Van EOD)</option>
+          <option value="manager">3. Owner / Sales Manager Mobile Pulse (Live GPS &amp; Approvals)</option>
+          <option value="retailer">4. Retailer Mobile App [Phase 1 Flag: OFF]</option>
+        </select>
+      </div>
+    </div>
+    <div class="switcher-box">
+      <span>Company:</span>
+      <select onchange="showToast('Switched SQLCipher company context to ' + this.value)">
+        <option>Acme FMCG (26-27) [LIVE]</option>
+        <option>Acme Sisters (26-27) [LIVE]</option>
+      </select>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="mobile-stage">
+      <!-- PHONE 1: FIELD SALES REP (RESTORED 4-TAB LAYOUT + GEOFENCE PERIMETER GATE) -->
+      <div id="phone-rep" class="phone-frame">
+        <div class="phone-top">
+          <span>Sales Rep · Ramesh K.</span>
+          <span id="repNetBadge" class="badge badge-ok">ONLINE · Auto-Sync</span>
+        </div>
+        <div class="phone-body">
+          <div id="mobLoginCard" class="hidden" style="background:#ffffff; border:1px solid var(--navy); border-radius:12px; padding:10px; display:flex; flex-direction:column; gap:7px;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <strong style="color:var(--navy);">Mobile Sign In &amp; Device Binding</strong>
+              <span class="badge badge-warn">LOGGED OUT</span>
+            </div>
+            <div class="field"><label>Rep Mobile Number</label><input id="mobLoginPhone" type="text" value="+91-98450-11204" /></div>
+            <div class="field"><label>OTP Code</label><input id="mobLoginOtp" type="text" value="849201" /></div>
+            <button type="button" class="btn btn-navy" style="padding:6px 10px; font-size:11px;" onclick="completeMobLogin()">Verify OTP &amp; Bind Device</button>
+          </div>
+
+          <div style="display:flex; justify-content:space-between; gap:6px; flex-wrap:wrap;">
+            <button id="repOfflineBtn" class="btn btn-outline" style="flex:1; padding:6px 8px; font-size:11px;" onclick="toggleRepOffline()">Simulate Signal Drop</button>
+            <button class="btn btn-navy" style="padding:6px 8px; font-size:11px;" onclick="openMobKycModal()">+ New Customer</button>
+            <button class="btn btn-outline" style="padding:6px 8px; font-size:11px;" onclick="openMobItemModal()">+ New Item</button>
+            <button type="button" class="btn btn-outline" style="padding:6px 8px; font-size:11px;" onclick="openMobLoginCard()">Login</button>
+            <button type="button" class="btn btn-outline" style="padding:6px 8px; font-size:11px;" onclick="attemptMobLogout()">Logout</button>
+            <button id="repFlushBtn" class="btn btn-primary hidden" style="padding:6px 8px; font-size:11px;" onclick="flushRepWal()">Sync (<span id="repWalCount">0</span>)</button>
+          </div>
+          <div id="mobLogoutWalWarn" class="error-banner hidden">
+            Warning: Unsynced WAL items exist. Sync WAL first or click Logout again to revoke session &amp; sign out.
+          </div>
+
+          <div class="mobile-nav">
+            <button class="mobile-nav-btn active" data-rtab="beat" onclick="switchRepTab('beat')">1. Route<br/>Stops</button>
+            <button class="mobile-nav-btn" data-rtab="order" onclick="switchRepTab('order')">2. Search &amp;<br/>AI Order</button>
+            <button class="mobile-nav-btn" data-rtab="expense" onclick="switchRepTab('expense')">3. Expenses<br/>&amp; Target</button>
+            <button class="mobile-nav-btn" data-rtab="wal" onclick="switchRepTab('wal')">4. Sync /<br/>WAL Log</button>
+          </div>
+
+          <!-- TAB 1: ROUTE STOPS + GEOFENCE PERIMETER SIMULATOR + SHOP CLOSED PHOTO -->
+          <div id="rtab-beat" class="rep-tab" style="display:flex; flex-direction:column; gap:10px;">
+            <div class="phone-card">
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <strong>Planned Route: Indiranagar East</strong>
+                <span id="repGeoPill" class="badge badge-ok">Inside 150m (18m)</span>
+              </div>
+              <div class="field">
+                <label>Rep GPS Position vs. Shop Perimeter (150m Limit)</label>
+                <select id="repGeoDistSelect" onchange="updateRepGeoPerimeter()">
+                  <option value="18" selected>18m away — Inside Shop Perimeter (Allowed)</option>
+                  <option value="340">340m away — Outside Shop Perimeter (Order Blocked)</option>
+                </select>
+              </div>
+              <input id="repPartyFilter" type="text" placeholder="Search customer or stop..." oninput="renderRepParties()" style="padding:7px 9px; border-radius:8px; border:1px solid #cbd5e1; font-size:12px;" />
+              <div id="repPartyButtons" style="display:flex; flex-direction:column; gap:6px;"></div>
+            </div>
+
+            <div class="phone-card">
+              <strong id="repSelParty">Stop 1: Sharma General Stores</strong>
+              <div id="repGeoErrorBox" class="error-banner hidden">
+                Error: You are outside the outlet perimeter (340m &gt; 150m). Move closer to the shop before taking an order.
+              </div>
+              <div class="field">
+                <label>Zero-Order Reason</label>
+                <select id="repZeroSelect" onchange="handleRepZeroReason()">
+                  <option value="">-- Order Taken --</option>
+                  <option value="Shop Closed">Shop Closed (Photo Proof)</option>
+                  <option value="Stock Available">Stock Available</option>
+                  <option value="Overdue Block">Overdue Block</option>
+                </select>
+              </div>
+              <div id="repClosedPhotoBox" class="hidden" style="background:#fffbeb; border:1px solid #f59e0b; padding:8px; border-radius:9px;">
+                <div style="font-weight:700; color:#78350f; margin-bottom:4px;">Shop Closed Location Photo</div>
+                <button type="button" class="btn btn-navy" style="padding:5px 9px; font-size:11px;" onclick="document.getElementById('repPhotoStatus').textContent='Photo attached: shop_closed_gps.jpg'; showToast('Attached Shop Closed proof photo.');">Capture Shopfront Photo</button>
+                <div id="repPhotoStatus" class="mono" style="font-size:10px; margin-top:4px; color:#78350f;">No photo attached yet</div>
+              </div>
+              <button class="btn btn-primary" onclick="attemptOpenOrderTab()">Search Items &amp; Order</button>
+            </div>
+          </div>
+
+          <!-- TAB 2: SEARCH & AI ORDER -->
+          <div id="rtab-order" class="rep-tab hidden" style="display:flex; flex-direction:column; gap:10px;">
+            <div id="orderTabGeoAlert" class="error-banner hidden">
+              Error: Outside shop perimeter (340m). Order confirmation is blocked until you are within 150m of the outlet.
+            </div>
+            <div class="phone-card" style="background:var(--teal-soft); border-color:var(--teal);">
+              <strong style="color:var(--teal-dark);">AI Order Chat / Voice &rarr; Draft Card</strong>
+              <input id="mobAiPrompt" type="text" value="Add 2 box filter coffee" style="padding:6px 8px; border-radius:8px; border:1px solid #cbd5e1; font-size:11px;" />
+              <div id="mobAiSuggestionNote" class="mono" style="font-size:10px; color:var(--teal-dark);">Tip: 10-0 Bx Premium Tea qualifies for B10G1 scheme slab (+1 Bx free).</div>
+              <button type="button" class="btn btn-navy" style="padding:6px 8px; font-size:11px;" onclick="parseMobAiOrderPrompt()">Draft from AI Prompt / Voice</button>
+            </div>
+            <div class="phone-card">
+              <strong>Search Items (SKU, Name, Group)</strong>
+              <input id="repItemSearch" type="text" placeholder="Search Tea, Coffee, Oil..." oninput="renderRepCatalog()" style="padding:7px 9px; border-radius:8px; border:1px solid #cbd5e1; font-size:12px;" />
+              <div id="repCatalogList" style="display:flex; flex-direction:column; gap:6px; max-height:140px; overflow-y:auto;"></div>
+            </div>
+            <div class="phone-card">
+              <strong>Cart · <span id="repCartParty">Sharma General Stores</span></strong>
+              <div id="repCartLines" style="display:flex; flex-direction:column; gap:6px;"></div>
+              <div id="repCartTotal" style="font-weight:700; color:var(--navy);"></div>
+              <button class="btn btn-primary" onclick="confirmRepOrder()">Confirm Order</button>
+            </div>
+          </div>
+
+          <!-- TAB 3: EXPENSES & TARGET -->
+          <div id="rtab-expense" class="rep-tab hidden" style="display:flex; flex-direction:column; gap:10px;">
+            <div class="phone-card">
+              <strong>Monthly Target: ₹4.80L / ₹5.00L (96%)</strong>
+              <div style="display:flex; gap:6px; margin-top:4px;">
+                <input id="repExpAmt" type="number" value="650" style="width:80px; padding:6px; border-radius:8px; border:1px solid #cbd5e1;" />
+                <input id="repExpNote" type="text" value="Petrol · 38 km" style="flex:1; padding:6px; border-radius:8px; border:1px solid #cbd5e1;" />
+                <button class="btn btn-navy" onclick="logMobFeed('Expense ₹650 (' + document.getElementById('repExpNote').value + ')', true); showToast('Expense claim submitted.');">Claim</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 4: SYNC / WAL LOG -->
+          <div id="rtab-wal" class="rep-tab hidden" style="display:flex; flex-direction:column; gap:10px;">
+            <div class="phone-card">
+              <div style="display:flex; justify-content:space-between; align-items:center;"><strong>Sync &amp; WAL Queue</strong><button class="btn btn-primary" style="padding:4px 9px;" onclick="flushRepWal()">Sync Now</button></div>
+              <div id="repWalList" style="display:flex; flex-direction:column; gap:6px;"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PHONE 2: DELIVERY EXEC -->
+      <div id="phone-delivery" class="phone-frame hidden">
+        <div class="phone-top" style="background:var(--navy-2);"><span>Delivery Exec · Van 01</span><span class="badge badge-info">POD &amp; EOD</span></div>
+        <div class="phone-body">
+          <div class="phone-card">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <strong>Assigned Challans (3 Stops)</strong>
+              <span class="badge badge-ok">Van 01 · KA-01-MG-4412</span>
+            </div>
+            <div class="field">
+              <label>Active Delivery Stop</label>
+              <select id="delStopSelect" onchange="renderDeliveryStop()">
+                <option value="DN/26-27/0318|Sharma General Stores|Crates +4 / -3|Cash ₹14,160" selected>DN/26-27/0318 · Sharma General Stores (₹14,160)</option>
+                <option value="DN/26-27/0319|Lakshmi Super Market|Crates +6 / -2|UPI ₹31,860">DN/26-27/0319 · Lakshmi Super Market (₹31,860)</option>
+                <option value="DN/26-27/0320|HAL Corner Traders|Crates +2 / -2|Cash ₹12,000">DN/26-27/0320 · HAL Corner Traders (₹12,000)</option>
+              </select>
+            </div>
+            <div id="delStopSummary" class="mono" style="font-size:11px; color:var(--muted);">Sharma General Stores · Crates +4 / -3 · Collect: Cash ₹14,160</div>
+            <div class="form-grid">
+              <div class="field"><label>Delivered Crates (+)</label><input id="delCrateIn" type="number" value="4" /></div>
+              <div class="field"><label>Returned Crates (-)</label><input id="delCrateOut" type="number" value="3" /></div>
+            </div>
+            <button type="button" class="btn btn-primary" onclick="captureDeliveryPod()">Capture POD &amp; Crates</button>
+          </div>
+          <div class="phone-card">
+            <strong>Van 01 End-of-Day Handover</strong>
+            <div class="mono" style="font-size:11px;">Unsold Return: <strong>6-0 Box</strong> · Cash Collected: <strong>₹26,160</strong> · UPI Settled: <strong>₹31,860</strong></div>
+            <div class="field">
+              <label>Handover Remarks / Variance</label>
+              <input id="delEodRemark" type="text" value="All challans accounted · 0 shortage" />
+            </div>
+            <button type="button" class="btn btn-navy" onclick="settleDeliveryEod()">Settle Van EOD (Stock Journal + Receipt)</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- PHONE 3: OWNER / MANAGER MOBILE PULSE -->
+      <div id="phone-manager" class="phone-frame hidden">
+        <div class="phone-top" style="background:#1e1b4b;"><span>Owner / Mgr Pulse</span><span class="badge badge-ok">Live GPS</span></div>
+        <div class="phone-body">
+          <div class="phone-card">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <strong>Live Rep &amp; Van Status</strong>
+              <span class="mono" style="font-size:10px; color:var(--teal);">Today: ₹1.48L</span>
+            </div>
+            <div class="cart-line"><div><strong>Ramesh (Van 01)</strong> · Indiranagar (18m)<div class="mono">3/5 stops · Cash ₹26,160</div></div><span class="badge badge-ok">ACTIVE</span></div>
+            <div class="cart-line"><div><strong>Priya (Beat B)</strong> · Koramangala<div class="mono">4/6 stops · UPI ₹31,860</div></div><span class="badge badge-ok">ACTIVE</span></div>
+            <div class="cart-line"><div><strong>Anand (Van 02)</strong> · Mysuru Zone<div class="mono">2/4 stops · Due ₹84.0k</div></div><span class="badge badge-warn">1 DELAY</span></div>
+          </div>
+          <div class="phone-card">
+            <strong>Pending Approvals &amp; Exceptions (2)</strong>
+            <div id="mgrApproval1" class="cart-line">
+              <div><strong>SO/26-27/1049 · Credit Override</strong><div class="mono">Lakshmi Super Market · +₹18,000 over limit</div></div>
+              <div style="display:flex; gap:4px;">
+                <button type="button" class="btn btn-primary" style="padding:4px 7px; font-size:10px;" onclick="resolveMgrApproval('mgrApproval1', 'Approved SO/26-27/1049 credit override (+₹18k).')">Approve</button>
+                <button type="button" class="btn btn-outline" style="padding:4px 7px; font-size:10px;" onclick="resolveMgrApproval('mgrApproval1', 'Rejected SO/26-27/1049 credit override.', true)">Hold</button>
+              </div>
+            </div>
+            <div id="mgrApproval2" class="cart-line">
+              <div><strong>EXP/1128 · Petrol &amp; Out-Zone</strong><div class="mono">Ramesh K. · ₹650 + 1 Shop Closed photo</div></div>
+              <div style="display:flex; gap:4px;">
+                <button type="button" class="btn btn-primary" style="padding:4px 7px; font-size:10px;" onclick="resolveMgrApproval('mgrApproval2', 'Approved EXP/1128 (₹650) & verified Shop Closed proof.')">Approve</button>
+                <button type="button" class="btn btn-outline" style="padding:4px 7px; font-size:10px;" onclick="resolveMgrApproval('mgrApproval2', 'Put EXP/1128 on hold for review.', true)">Hold</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PHONE 4: RETAILER MOBILE APP (PHASE 1 FLAG: OFF) -->
+      <div id="phone-retailer" class="phone-frame hidden">
+        <div class="phone-top" style="background:#78350f;"><span>Retailer Mobile App</span><span class="badge badge-warn">PHASE 1: OFF</span></div>
+        <div class="phone-body">
+          <div class="phone-card">
+            <strong>Feature Flag Locked (Phase 1)</strong>
+            <div>Retailer ordering &amp; UPI self-service is disabled in Phase 1 (<span class="mono">retailer_portal_enabled = false</span>) and unlocks in Phase 2.</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="flex:1; min-width:300px;">
+        <div class="card-header"><div><div class="card-title" style="font-size:15px;">Mobile Activity &amp; Sync Log</div><div class="card-sub">Online-First Real-Time Sync with Automatic 72h SQLCipher Offline Fallback.</div></div></div>
+        <div id="mobActivityFeed" style="display:flex; flex-direction:column; gap:8px; font-size:12px;">
+          <div class="stat-tile">Ready. Test route stops, out-of-perimeter error blocking (340m), Shop Closed photo proof, AI prompts, item search, + New Customer / + New Item, or signal drop.</div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <div id="mobKycModal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div style="display:flex; justify-content:space-between;"><strong>Register New Customer (Full KYC)</strong><button class="btn btn-outline" style="padding:4px 8px;" onclick="document.getElementById('mobKycModal').classList.add('hidden')">Close</button></div>
+      <div class="form-grid">
+        <div class="field"><label>Shop Name *</label><input id="kycShopName" type="text" value="Sri Ganesh Kirana" /></div>
+        <div class="field"><label>Mobile Number *</label><input id="kycShopPhone" type="text" value="+91-98452-66110" /></div>
+        <div class="field"><label>GSTIN</label><input id="kycGstin" type="text" value="29AABCS8821K1Z9" /></div>
+        <div class="field"><label>Credit Limit</label><input id="kycCredit" type="text" value="₹50,000 · 15d" /></div>
+      </div>
+      <div class="field"><label>Address</label><input id="kycAddr" type="text" value="14th Main, HAL 2nd Stage, Bengaluru" /></div>
+      <button class="btn btn-primary" onclick="submitMobKyc()">Save Customer &amp; Queue Ledger</button>
+    </div>
+  </div>
+
+  <div id="mobItemModal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div style="display:flex; justify-content:space-between;"><strong>Add Stock Item</strong><button class="btn btn-outline" style="padding:4px 8px;" onclick="document.getElementById('mobItemModal').classList.add('hidden')">Close</button></div>
+      <div class="form-grid">
+        <div class="field"><label>Item Name *</label><input id="mItemName" type="text" value="Cardamom Elaichi 250g" /></div>
+        <div class="field"><label>Group</label><select id="mItemGroup"><option>Beverages</option><option>Edible Oils</option></select></div>
+        <div class="field"><label>Box Rate (₹)</label><input id="mItemRate" type="number" value="1950" /></div>
+        <div class="field"><label>Opening Boxes</label><input id="mItemStock" type="number" value="40" /></div>
+      </div>
+      <button class="btn btn-primary" onclick="submitMobItem()">Save Item</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script>
+    const mobState = {
+      offline: false,
+      geoDistM: 18,
+      geoRadiusM: 150,
+      selectedParty: 'Stop 1: Sharma General Stores',
+      parties: [
+        { name: 'Stop 1: Sharma General Stores', due: '₹42.8k' },
+        { name: 'Stop 2: Lakshmi Super Market', due: '₹68.5k' },
+        { name: 'Stop 3: Venkateswara Provisions', due: '₹19.2k' }
+      ],
+      catalog: [
+        { name: 'Premium Tea 500g', group: 'Beverages', rate: 1200, serverBoxes: 142, reservedBoxes: 10 },
+        { name: 'Filter Coffee 200g', group: 'Beverages', rate: 1800, serverBoxes: 64, reservedBoxes: 0 },
+        { name: 'Sunflower Oil 1L', group: 'Edible Oils', rate: 1450, serverBoxes: 310, reservedBoxes: 0 }
+      ],
+      cart: [{ name: 'Premium Tea 500g', rate: 1200, boxes: 10 }],
+      wal: [{ key: 'wal-901a', text: 'Shift Check-In · Indiranagar Route', status: 'SYNCED' }]
+    };
+
+    let mobLoggedIn = true;
+    let mobLogoutWarnShown = false;
+
+    function openMobLoginCard() {
+      document.getElementById('mobLoginCard').classList.remove('hidden');
+      showToast('Mobile login & device binding screen opened.');
+    }
+
+    function completeMobLogin() {
+      mobLoggedIn = true;
+      mobLogoutWarnShown = false;
+      document.getElementById('mobLoginCard').classList.add('hidden');
+      document.getElementById('mobLogoutWalWarn').classList.add('hidden');
+      logMobFeed('Mobile Login Success: OTP verified & Pixel 7 device bound (LOGGED_IN).', false);
+      showToast('Signed in to Mobile App & device verified.');
+    }
+
+    function attemptMobLogout() {
+      const pendingWal = mobState.wal.filter(w => w.status === 'WAL_QUEUED').length + (mobState.offline ? 1 : 0);
+      if (pendingWal > 0 && !mobLogoutWarnShown) {
+        mobLogoutWarnShown = true;
+        document.getElementById('mobLogoutWalWarn').classList.remove('hidden');
+        showToast(`Warning: ${pendingWal} unsynced WAL item(s) pending. Tap Logout again to confirm sign-out.`);
+        return;
+      }
+      mobLogoutWarnShown = false;
+      mobLoggedIn = false;
+      document.getElementById('mobLogoutWalWarn').classList.add('hidden');
+      document.getElementById('mobLoginCard').classList.remove('hidden');
+      logMobFeed('Mobile Logout: Session token revoked; local SQLCipher WAL retained.', false);
+      showToast('Logged out of Mobile App. Login screen displayed.');
+    }
+
+    function renderDeliveryStop() {
+      const sel = document.getElementById('delStopSelect');
+      if (!sel) return;
+      const [dn, party, crates, amt] = sel.value.split('|');
+      document.getElementById('delStopSummary').textContent = `${dn} · ${party} · ${crates} · ${amt}`;
+      const [cIn, cOut] = crates.replace('Crates ', '').split(' / ');
+      document.getElementById('delCrateIn').value = cIn.replace('+', '');
+      document.getElementById('delCrateOut').value = cOut.replace('-', '');
+    }
+
+    function captureDeliveryPod() {
+      const sel = document.getElementById('delStopSelect');
+      const [dn, party, , amt] = sel.value.split('|');
+      const cIn = document.getElementById('delCrateIn').value || 0;
+      const cOut = document.getElementById('delCrateOut').value || 0;
+      logMobFeed(`POD Captured (${dn} · ${party}): Crates +${cIn}/-${cOut} · ${amt}`, true);
+      showToast(`POD recorded for ${dn} (${party}).`);
+    }
+
+    function settleDeliveryEod() {
+      const remark = (document.getElementById('delEodRemark') && document.getElementById('delEodRemark').value) || 'Settled';
+      logMobFeed(`Van 01 EOD Settled: Return 6-0 Box · Cash ₹26,160 · UPI ₹31,860 (${remark})`, true);
+      showToast('Van 01 EOD handover & stock journal queued.');
+    }
+
+    function resolveMgrApproval(elId, msg, isHold = false) {
+      const el = document.getElementById(elId);
+      if (el) {
+        el.innerHTML = `<span>${msg}</span><span class="badge ${isHold ? 'badge-warn' : 'badge-ok'}">${isHold ? 'ON HOLD' : 'APPROVED'}</span>`;
+      }
+      logMobFeed(`Mgr Action: ${msg}`, true);
+      showToast(msg);
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(window._mt);
+      window._mt = setTimeout(() => el.classList.add('hidden'), 3600);
+    }
+    function fmtINR(n) { return '₹' + Math.round(n).toLocaleString('en-IN'); }
+
+    function isOutsidePerimeter() { return mobState.geoDistM > mobState.geoRadiusM; }
+
+    function updateRepGeoPerimeter() {
+      mobState.geoDistM = Number(document.getElementById('repGeoDistSelect').value || 18);
+      const out = isOutsidePerimeter();
+      const pill = document.getElementById('repGeoPill');
+      pill.textContent = out ? `Outside 150m (${mobState.geoDistM}m)` : `Inside 150m (${mobState.geoDistM}m)`;
+      pill.className = out ? 'badge badge-err' : 'badge badge-ok';
+      document.getElementById('repGeoErrorBox').classList.toggle('hidden', !out);
+      document.getElementById('orderTabGeoAlert').classList.toggle('hidden', !out);
+      if (out) {
+        logMobFeed(`Perimeter Block: Rep is ${mobState.geoDistM}m from ${mobState.selectedParty} (>150m limit). Order taking blocked.`, false);
+        showToast(`Error: Outside shop perimeter (${mobState.geoDistM}m > 150m). Cannot take order.`);
+      }
+    }
+
+    function attemptOpenOrderTab() {
+      if (isOutsidePerimeter()) {
+        document.getElementById('repGeoErrorBox').classList.remove('hidden');
+        logMobFeed(`Blocked Order Attempt: Rep is ${mobState.geoDistM}m from ${mobState.selectedParty} (outside 150m perimeter).`, false);
+        showToast(`Error: Not inside outlet perimeter (${mobState.geoDistM}m > 150m). Move closer to take order.`);
+        return;
+      }
+      switchRepTab('order');
+    }
+
+    function handleRepZeroReason() {
+      const v = document.getElementById('repZeroSelect').value;
+      document.getElementById('repClosedPhotoBox').classList.toggle('hidden', v !== 'Shop Closed');
+      if (v && v !== 'Shop Closed') {
+        logMobFeed('Zero-Order (' + mobState.selectedParty + '): ' + v, true);
+        showToast('Logged reason: ' + v);
+      } else if (v === 'Shop Closed') {
+        showToast('Shop Closed requires a location photo proof.');
+      }
+    }
+
+    function logMobFeed(msg, queueWal = false) {
+      const feed = document.getElementById('mobActivityFeed');
+      const div = document.createElement('div');
+      div.className = 'stat-tile';
+      div.textContent = msg;
+      feed.prepend(div);
+      const status = mobState.offline ? 'WAL_QUEUED' : 'SYNCED';
+      mobState.wal.unshift({ key: 'wal-' + Math.random().toString(16).substring(2, 6), text: msg, status });
+      renderRepWal();
+      if (mobState.offline && queueWal) {
+        const pending = mobState.wal.filter(w => w.status === 'WAL_QUEUED').length;
+        document.getElementById('repWalCount').textContent = String(pending);
+        document.getElementById('repFlushBtn').classList.remove('hidden');
+      }
+    }
+
+    function switchMobilePersona() {
+      const p = document.getElementById('mobPersonaSelect').value;
+      ['rep', 'delivery', 'manager', 'retailer'].forEach(k => document.getElementById('phone-' + k).classList.toggle('hidden', k !== p));
+    }
+    function switchRepTab(tab) {
+      document.querySelectorAll('.rep-tab').forEach(el => el.classList.add('hidden'));
+      document.getElementById('rtab-' + tab).classList.remove('hidden');
+      document.querySelectorAll('.mobile-nav-btn').forEach(b => b.classList.toggle('active', b.dataset.rtab === tab));
+    }
+    function toggleRepOffline() {
+      mobState.offline = !mobState.offline;
+      const b = document.getElementById('repNetBadge');
+      const btn = document.getElementById('repOfflineBtn');
+      b.textContent = mobState.offline ? 'OFFLINE · Auto-WAL' : 'ONLINE · Auto-Sync';
+      b.className = mobState.offline ? 'badge badge-warn' : 'badge badge-ok';
+      btn.textContent = mobState.offline ? 'Restore Signal' : 'Simulate Signal Drop';
+      showToast(mobState.offline ? 'Signal dropped: queueing to SQLCipher WAL.' : 'Signal restored.');
+    }
+    function flushRepWal() {
+      const pending = mobState.wal.filter(w => w.status === 'WAL_QUEUED');
+      mobState.wal.forEach(w => w.status = 'SYNCED');
+      document.getElementById('repFlushBtn').classList.add('hidden');
+      if (mobState.offline) toggleRepOffline();
+      renderRepWal();
+      showToast('Auto-flushed ' + pending.length + ' WAL item(s) (0 duplicates).');
+    }
+    function renderRepParties() {
+      const q = ((document.getElementById('repPartyFilter') && document.getElementById('repPartyFilter').value) || '').toLowerCase();
+      const filtered = mobState.parties.filter(p => !q || p.name.toLowerCase().includes(q));
+      document.getElementById('repPartyButtons').innerHTML = filtered.map(p => `
+        <button type="button" class="btn ${p.name === mobState.selectedParty ? 'btn-navy' : 'btn-outline'}" style="justify-content:space-between;" onclick="mobState.selectedParty='${p.name.replace(/'/g, "\'")}'; document.getElementById('repSelParty').textContent='${p.name.replace(/'/g, "\'")}'; document.getElementById('repCartParty').textContent='${p.name.replace(/'/g, "\'")}'; renderRepParties();">
+          <span>${p.name}</span><span class="mono">${p.due}</span>
+        </button>
+      `).join('');
+    }
+    function renderRepCatalog() {
+      const q = ((document.getElementById('repItemSearch') && document.getElementById('repItemSearch').value) || '').toLowerCase();
+      const filtered = mobState.catalog.filter(c => !q || c.name.toLowerCase().includes(q) || c.group.toLowerCase().includes(q));
+      document.getElementById('repCatalogList').innerHTML = filtered.map(c => {
+        const realIdx = mobState.catalog.indexOf(c);
+        const optAvail = Math.max(0, c.serverBoxes - c.reservedBoxes);
+        return `<div class="cart-line"><div><strong>${c.name}</strong> <span class="mono">(${c.group})</span><div class="mono">Avail: ${optAvail}-0 Bx · ₹${c.rate}/Bx</div></div><button type="button" class="btn btn-outline" style="padding:4px 8px;" onclick="addRepCartItem(${realIdx})">+2 Bx</button></div>`;
+      }).join('');
+    }
+    function parseMobAiOrderPrompt() {
+      const txt = ((document.getElementById('mobAiPrompt') && document.getElementById('mobAiPrompt').value) || '').toLowerCase();
+      if (txt.includes('tea')) addRepCartItem(0);
+      else addRepCartItem(1);
+      logMobFeed(`AI Draft Card parsed ("${document.getElementById('mobAiPrompt').value}") -> added to cart (review & tap Confirm Order).`, false);
+      showToast('AI drafted cart item; review & tap Confirm Order.');
+    }
+
+    function addRepCartItem(idx) {
+      const item = mobState.catalog[idx];
+      item.reservedBoxes += 2;
+      const found = mobState.cart.find(c => c.name === item.name);
+      if (found) found.boxes += 2;
+      else mobState.cart.push({ name: item.name, rate: item.rate, boxes: 2 });
+      renderRepCatalog(); renderRepCart();
+      showToast('Added +2 Box ' + item.name + '.');
+    }
+    function renderRepCart() {
+      let grand = 0;
+      document.getElementById('repCartLines').innerHTML = mobState.cart.map(c => {
+        const total = Math.round(c.boxes * c.rate * 1.18);
+        grand += total;
+        return `<div class="cart-line"><span><strong>${c.name}</strong> (${c.boxes}-0 Bx)</span><strong class="mono">${fmtINR(total)}</strong></div>`;
+      }).join('');
+      document.getElementById('repCartTotal').textContent = 'Total (incl. 18% GST): ' + fmtINR(grand);
+    }
+    function confirmRepOrder() {
+      if (isOutsidePerimeter()) {
+        document.getElementById('orderTabGeoAlert').classList.remove('hidden');
+        logMobFeed(`Blocked Order Confirm: Outside shop perimeter (${mobState.geoDistM}m > 150m).`, false);
+        showToast(`Error: Outside shop perimeter (${mobState.geoDistM}m > 150m). Order blocked.`);
+        return;
+      }
+      logMobFeed(`Order (${mobState.selectedParty}, ${mobState.geoDistM}m inside perimeter): ` + mobState.cart.map(c => c.boxes + '-0 Bx ' + c.name).join(', '), true);
+      showToast('Order confirmed.');
+    }
+    function openMobKycModal() { document.getElementById('mobKycModal').classList.remove('hidden'); }
+    function openMobItemModal() { document.getElementById('mobItemModal').classList.remove('hidden'); }
+    function submitMobKyc() {
+      const name = document.getElementById('kycShopName').value || 'New Shop';
+      mobState.parties.unshift({ name: 'New: ' + name, due: '₹0 (KYC)' });
+      renderRepParties();
+      document.getElementById('mobKycModal').classList.add('hidden');
+      logMobFeed('New Customer Registered: ' + name, true);
+      showToast('Registered ' + name + '.');
+    }
+    function submitMobItem() {
+      const name = document.getElementById('mItemName').value || 'New Item';
+      mobState.catalog.unshift({ name, group: document.getElementById('mItemGroup').value, rate: Number(document.getElementById('mItemRate').value || 1000), serverBoxes: Number(document.getElementById('mItemStock').value || 20), reservedBoxes: 0 });
+      renderRepCatalog();
+      document.getElementById('mobItemModal').classList.add('hidden');
+      logMobFeed('New Stock Item Added: ' + name, true);
+      showToast('Added ' + name + '.');
+    }
+    function renderRepWal() {
+      document.getElementById('repWalList').innerHTML = mobState.wal.map(w => `
+        <div class="cart-line"><div><strong class="mono">${w.key}</strong><div>${w.text}</div></div><span class="badge ${w.status === 'WAL_QUEUED' ? 'badge-warn' : 'badge-ok'}">${w.status}</span></div>
+      `).join('');
+    }
+
+    renderRepParties(); renderRepCatalog(); renderRepCart(); renderRepWal();
+  </script>
+</body>
+</html>

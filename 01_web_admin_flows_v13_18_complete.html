@@ -1,0 +1,771 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Project Quicksilver (TallyFlow Agentic v13.18 Complete) — 1. Web Admin (Full Tally Sync, Conflict Rules, Geofence/Photo Policies &amp; User Controls)</title>
+  <style>
+    :root {
+      --bg: #f1f5f9;
+      --surface: #ffffff;
+      --surface-alt: #f8fafc;
+      --navy: #0f2744;
+      --navy-2: #16375e;
+      --teal: #0d6e6e;
+      --teal-dark: #095252;
+      --teal-soft: #e6f4f4;
+      --amber: #b45309;
+      --amber-soft: #fef3c7;
+      --emerald: #047857;
+      --emerald-soft: #d1fae5;
+      --rose: #be123c;
+      --rose-soft: #ffe4e6;
+      --indigo: #3730a3;
+      --indigo-soft: #e0e7ff;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --radius: 14px;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 6px 18px rgba(15, 23, 42, 0.04);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .hidden { display: none !important; }
+    .topbar {
+      background: var(--navy);
+      color: #ffffff;
+      padding: 10px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.2);
+    }
+    .brand-group { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .brand-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 13px;
+    }
+    .brand-pill {
+      background: var(--teal);
+      color: #ffffff;
+      font-size: 10px;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: 999px;
+      text-transform: uppercase;
+    }
+    .switcher-box {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(255, 255, 255, 0.08);
+      padding: 4px 10px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      font-size: 12px;
+    }
+    .switcher-box select {
+      background: var(--navy-2);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      border-radius: 7px;
+      padding: 4px 8px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .nav-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+    .nav-btn {
+      background: rgba(255, 255, 255, 0.07);
+      color: #cbd5e1;
+      border: 1px solid transparent;
+      padding: 7px 11px;
+      border-radius: 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .nav-btn:hover { background: rgba(255, 255, 255, 0.15); color: #ffffff; }
+    .nav-btn.active { background: var(--teal); color: #ffffff; border-color: #2dd4bf; }
+    .container {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 16px;
+    }
+    .card-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .card-title { font-size: 16px; font-weight: 700; color: var(--text); }
+    .card-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+    .stat-tile {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+    }
+    .stat-label { font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; }
+    .stat-val { font-size: 18px; font-weight: 800; color: var(--navy); margin-top: 4px; }
+    .stat-note { font-size: 11px; color: var(--teal); margin-top: 2px; font-weight: 600; }
+    .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; text-align: left; }
+    th {
+      background: var(--surface-alt);
+      color: var(--muted);
+      font-weight: 700;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    td { padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    tr:last-child td { border-bottom: none; }
+    tr.row-disabled { opacity: 0.62; background: #f8fafc; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+    .badge-ok { background: var(--emerald-soft); color: var(--emerald); }
+    .badge-warn { background: var(--amber-soft); color: var(--amber); }
+    .badge-err { background: var(--rose-soft); color: var(--rose); }
+    .badge-info { background: var(--teal-soft); color: var(--teal-dark); }
+    .badge-indigo { background: var(--indigo-soft); color: var(--indigo); }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 8px 13px;
+      border-radius: 10px;
+      font-size: 12px;
+      font-weight: 700;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .btn-primary { background: var(--teal); color: #ffffff; }
+    .btn-primary:hover { background: var(--teal-dark); }
+    .btn-navy { background: var(--navy); color: #ffffff; }
+    .btn-navy:hover { background: var(--navy-2); }
+    .btn-outline { background: #ffffff; color: var(--text); border-color: var(--border); }
+    .btn-outline:hover { background: var(--surface-alt); }
+    .btn-danger { background: var(--rose-soft); color: var(--rose); border-color: #fecdd3; }
+    .btn-warn { background: var(--amber-soft); color: var(--amber); border-color: #fde68a; }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 12px; }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field label { font-size: 11px; font-weight: 700; color: var(--text); }
+    .field input, .field select, .field textarea {
+      padding: 8px 10px;
+      border-radius: 9px;
+      border: 1px solid #cbd5e1;
+      font-size: 12px;
+      background: #ffffff;
+      color: var(--text);
+    }
+    .policy-card {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      background: var(--surface-alt);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .chip-group { display: flex; flex-wrap: wrap; gap: 6px; }
+    .toggle-chip {
+      padding: 6px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: #ffffff;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      color: var(--text);
+    }
+    .toggle-chip.on { background: var(--navy); color: #ffffff; border-color: var(--navy); }
+    .selected-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--teal-soft);
+      color: var(--teal-dark);
+      border: 1px solid var(--teal);
+      padding: 4px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .selected-pill.indigo {
+      background: var(--indigo-soft);
+      color: var(--indigo);
+      border-color: var(--indigo);
+    }
+    .winner-row { display: flex; gap: 6px; }
+    .winner-btn {
+      flex: 1;
+      padding: 6px 8px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #ffffff;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .winner-btn.active { background: var(--navy); color: #ffffff; border-color: var(--navy); }
+    .winner-btn.app-active { background: var(--teal); color: #ffffff; border-color: var(--teal); }
+    .toast {
+      position: fixed;
+      bottom: 18px;
+      right: 18px;
+      z-index: 60;
+      background: var(--navy);
+      color: #ffffff;
+      border: 1px solid #2dd4bf;
+      padding: 11px 15px;
+      border-radius: 12px;
+      font-size: 12px;
+      font-weight: 600;
+      box-shadow: 0 10px 25px rgba(15, 23, 42, 0.28);
+      max-width: 440px;
+    }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.55);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 50;
+      overflow-y: auto;
+    }
+    .modal-box {
+      background: #ffffff;
+      border-radius: 16px;
+      max-width: 700px;
+      width: 100%;
+      padding: 18px;
+      box-shadow: 0 20px 45px rgba(15, 23, 42, 0.3);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      font-size: 12px;
+      max-height: 90vh;
+      overflow-y: auto;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-group">
+      <div class="brand-badge">
+        <span>Project Quicksilver</span>
+        <span class="brand-pill">v13.18 · Admin Complete</span>
+      </div>
+      <div class="switcher-box">
+        <span>Admin Scope:</span>
+        <select id="adminPersonaSelect" onchange="switchAdminPersona()">
+          <option value="tenant">Tenant Org Admin (Acme Distribution Group)</option>
+          <option value="super">Platform Super-Admin (SaaS Tenants, Usage, COGS, Renewals &amp; Flags)</option>
+        </select>
+      </div>
+    </div>
+
+    <nav id="tenantNavTabs" class="nav-tabs">
+      <button class="nav-btn active" data-tab="companies" onclick="switchTenantTab('companies')">1. Companies &amp; FY</button>
+      <button class="nav-btn" data-tab="sync" onclick="switchTenantTab('sync')">2. Tally Mapping &amp; Conflict Rules</button>
+      <button class="nav-btn" data-tab="users" onclick="switchTenantTab('users')">3. Users, Sync Delegation &amp; AI Caps</button>
+      <button class="nav-btn" data-tab="field_pol" onclick="switchTenantTab('field_pol')">4. Geofence, Photos &amp; Presence</button>
+      <button class="nav-btn" data-tab="analytics" onclick="switchTenantTab('analytics')">5. Admin Analytics</button>
+      <button class="nav-btn" data-tab="billing" onclick="switchTenantTab('billing')">6. Plan Entitlements &amp; Packs</button>
+    </nav>
+
+    <nav id="superNavTabs" class="nav-tabs hidden">
+      <button class="nav-btn active" data-stab="tenants" onclick="switchSuperTab('tenants')">1. Tenants &amp; Health</button>
+      <button class="nav-btn" data-stab="usage" onclick="switchSuperTab('usage')">2. Usage, Cost &amp; Margins</button>
+      <button class="nav-btn" data-stab="renewals" onclick="switchSuperTab('renewals')">3. Renewals, Trials &amp; NEFT</button>
+      <button class="nav-btn" data-stab="flags_sa" onclick="switchSuperTab('flags_sa')">4. Tenant Feature Flags</button>
+      <button class="nav-btn" data-stab="tcp" onclick="switchSuperTab('tcp')">5. .tcp Signing &amp; OTA</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <!-- ==================== 1. TENANT ORG ADMIN ==================== -->
+    <div id="persona-tenant">
+      <!-- TAB 1: COMPANIES & FY -->
+      <section id="tenant-companies" class="card tenant-panel">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Multi-Company Binding &amp; April 1 FY Split Rollover (App 02A)</div>
+            <div class="card-sub">Organization: <strong>Acme Distribution Group</strong> · Pooled Seats: <span id="seatPoolSummary">4 / 25 Active Seats</span> · Live Companies: 2/2</div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn btn-navy" onclick="openFyWizard()">April 1 FY Split Wizard</button>
+            <button class="btn btn-primary" onclick="openLinkCompanyModal()">+ Link Sister Company ($CompanyGUID)</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Company Display Name</th><th>$CompanyGUID &amp; GSTIN</th><th>FY Label</th><th>Transport Mode</th><th>Tally Numbering</th><th>Status</th><th>Actions</th></tr>
+            </thead>
+            <tbody id="companiesTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB 2: TALLY MAPPING, MULTI-SELECT VOUCHERS, LEDGER MAPPINGS, SCOPE & CONFLICT PRIORITY CONFIGURATOR -->
+      <section id="tenant-sync" class="card tenant-panel hidden">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Tally Sync Mapping, Multi-Select Scope &amp; Conflict Priority Rules (App 02B)</div>
+            <div class="card-sub">Accessible to Company Admin AND users granted <strong>Can Manage Tally Sync</strong> delegation. Configure Voucher/Receipt mappings, Ledger accounts, multi-select groups, and Tally vs. App conflict precedence.</div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn btn-outline" onclick="showToast('Refreshed Voucher Types, Groups, Ledgers &amp; Godowns from TallyPrime.')">Refresh Tally Catalog</button>
+            <button class="btn btn-primary" onclick="saveVisualSyncPolicy()">Save &amp; Apply Policy</button>
+          </div>
+        </div>
+
+        <!-- 1. DEFAULT OUTBOUND VOUCHER & RECEIPT MAPPING -->
+        <div class="policy-card" style="margin-bottom:14px;">
+          <strong>1. Default Outbound Voucher Type, Sync Direction &amp; Numbering Dropdowns</strong>
+          <div class="table-wrap" style="background:#fff;">
+            <table>
+              <thead>
+                <tr><th>App Transaction</th><th>Default Tally Voucher Type</th><th>Sync Direction</th><th>Voucher Numbering Rule</th></tr>
+              </thead>
+              <tbody id="voucherMappingBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 2. TWO-WAY SYNC CONFLICT PRIORITY CONFIGURATOR -->
+        <div class="policy-card" style="margin-bottom:14px; border-color:var(--teal); background:#f0fdfa;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <div>
+              <strong style="color:var(--teal-dark);">2. Two-Way Sync Conflict Priority (When Both Tally &amp; Server Edit Concurrently)</strong>
+              <div class="card-sub">Choose which system wins automatically on master fields. Financial collisions (Qty, Rate, Discount, Amount) ALWAYS quarantine into <strong>Web Ops &rarr; Sync Center</strong> for human sign-off.</div>
+            </div>
+            <div style="display:flex; gap:6px;">
+              <button type="button" class="btn btn-outline" style="padding:5px 9px; font-size:11px;" onclick="applyConflictPreset('hybrid')">Preset: Hybrid (Recommended)</button>
+              <button type="button" class="btn btn-outline" style="padding:5px 9px; font-size:11px;" onclick="applyConflictPreset('tally_all')">Preset: Tally-First (CA Controls All)</button>
+            </div>
+          </div>
+          <div id="conflictWinnersGrid" class="grid-3"></div>
+        </div>
+
+        <!-- 3. MULTI-SELECT INCLUDED VOUCHER & RECEIPT TYPES / GROUPS -->
+        <div class="policy-card" style="margin-bottom:14px; border-color:var(--indigo); background:#f5f3ff;">
+          <strong style="color:var(--indigo);">3. Included Tally Voucher &amp; Receipt Types / Groups (Multi-Select Tray)</strong>
+          <div class="form-grid">
+            <div class="field">
+              <label>Include Tally Sales / Order Voucher Types</label>
+              <div style="display:flex; gap:6px;">
+                <select id="addSalesVchSelect" style="flex:1;">
+                  <option value="GST Sales - B2B">GST Sales - B2B (Parent: Sales)</option>
+                  <option value="Van Sales">Van Sales (Parent: Sales)</option>
+                  <option value="B2C Retail Sales">B2C Retail Sales (Parent: Sales)</option>
+                  <option value="Sales Order">Sales Order (Parent: Sales Orders)</option>
+                  <option value="Credit Note">Credit Note (Parent: Credit Notes)</option>
+                </select>
+                <button type="button" class="btn btn-outline" style="padding:6px 10px;" onclick="addSelectedGroup('salesVch')">+ Add</button>
+              </div>
+              <div id="selectedSalesVchTray" class="chip-group" style="margin-top:4px;"></div>
+            </div>
+
+            <div class="field">
+              <label>Include Tally Receipt / Payment Voucher Types</label>
+              <div style="display:flex; gap:6px;">
+                <select id="addReceiptVchSelect" style="flex:1;">
+                  <option value="Receipt">Receipt (Parent: Receipts)</option>
+                  <option value="Bank Receipt">Bank Receipt (Parent: Receipts)</option>
+                  <option value="UPI / NEFT Receipt">UPI / NEFT Receipt (Parent: Receipts)</option>
+                  <option value="PDC Cheque Receipt">PDC Cheque Receipt (Parent: Receipts)</option>
+                  <option value="Stock Journal">Stock Journal (Parent: Stock Journals)</option>
+                </select>
+                <button type="button" class="btn btn-outline" style="padding:6px 10px;" onclick="addSelectedGroup('receiptVch')">+ Add</button>
+              </div>
+              <div id="selectedReceiptVchTray" class="chip-group" style="margin-top:4px;"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4. RECEIPT, BANK, CASH & GST LEDGER DROPDOWNS -->
+        <div class="policy-card" style="margin-bottom:14px;">
+          <strong>4. Receipt &amp; Accounting Ledger Mapping Dropdowns (Tally Ledgers)</strong>
+          <div class="form-grid">
+            <div class="field"><label>Cash Receipt Ledger (Tally)</label><select id="mapCashLedger"><option selected>Cash</option><option>Petty Cash - Main</option><option>Route Cash Clearing A/c</option></select></div>
+            <div class="field"><label>UPI / NEFT / RTGS Bank Ledger</label><select id="mapUpiBankLedger"><option selected>HDFC Bank Current A/c - 4412</option><option>ICICI Bank OD A/c - 8890</option><option>SBI Current A/c - 1102</option></select></div>
+            <div class="field"><label>Cheque / PDC Bank Ledger</label><select id="mapChequeBankLedger"><option selected>HDFC Bank Current A/c - 4412</option><option>Cheques in Hand</option></select></div>
+            <div class="field"><label>Receipt Bill Knock-Off Rule</label><select id="mapReceiptAllocRule"><option selected>Agst Ref (Exact Invoice Match) -&gt; New Ref fallback</option><option>FIFO Auto-Knockoff Oldest Open Bills</option></select></div>
+            <div class="field"><label>Output CGST / SGST / IGST Ledgers</label><select id="mapGstLedgers"><option selected>Output CGST / Output SGST / Output IGST</option></select></div>
+            <div class="field"><label>Paise Round-Off Ledger</label><select id="mapRoundOffLedger"><option selected>Round Off (Indirect Expenses/Income)</option></select></div>
+          </div>
+        </div>
+
+        <!-- 5. SEARCHABLE MASTER GROUP & GODOWN SCOPE PICKER -->
+        <div class="policy-card">
+          <strong>5. Included Ledger Groups, Stock Groups &amp; Godowns / Vans (Selected Tray)</strong>
+          <div class="form-grid">
+            <div class="field">
+              <label>Add Tally Ledger Group</label>
+              <div style="display:flex; gap:6px;">
+                <select id="addLedgerGroupSelect" style="flex:1;"><option value="Sundry Debtors">Sundry Debtors (Primary)</option><option value="Outstation Dealers">Outstation Dealers</option><option value="Modern Trade Chains">Modern Trade Chains</option></select>
+                <button type="button" class="btn btn-outline" style="padding:6px 10px;" onclick="addSelectedGroup('ledger')">+ Add</button>
+              </div>
+              <div id="selectedLedgerTray" class="chip-group" style="margin-top:4px;"></div>
+            </div>
+            <div class="field">
+              <label>Add Tally Stock Group</label>
+              <div style="display:flex; gap:6px;">
+                <select id="addStockGroupSelect" style="flex:1;"><option value="Finished Goods">Finished Goods</option><option value="Beverages">Beverages</option><option value="Edible Oils">Edible Oils</option></select>
+                <button type="button" class="btn btn-outline" style="padding:6px 10px;" onclick="addSelectedGroup('stock')">+ Add</button>
+              </div>
+              <div id="selectedStockTray" class="chip-group" style="margin-top:4px;"></div>
+            </div>
+            <div class="field">
+              <label>Add Godown / Van</label>
+              <div style="display:flex; gap:6px;">
+                <select id="addGodownSelect" style="flex:1;"><option value="Main Godown">Main Godown (Warehouse)</option><option value="Delivery Van 01">Delivery Van 01 (Van)</option><option value="North Depot">North Depot (Warehouse)</option></select>
+                <button type="button" class="btn btn-outline" style="padding:6px 10px;" onclick="addSelectedGroup('godown')">+ Add</button>
+              </div>
+              <div id="selectedGodownTray" class="chip-group" style="margin-top:4px;"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: USER DIRECTORY WITH DELEGATED SYNC, DISABLE, REMOVE, AI CAPS & WIPE -->
+      <section id="tenant-users" class="card tenant-panel hidden">
+        <div class="card-header">
+          <div>
+            <div class="card-title">User Directory, Delegated Tally Sync Rights, Disable/Remove &amp; AI Caps</div>
+            <div class="card-sub">Grant or revoke <strong>Tally Sync Config</strong> rights to CAs/Managers, disable/remove users (releasing seats while preserving audit logs), cap AI credits, or wipe lost devices.</div>
+          </div>
+          <button class="btn btn-primary" onclick="openInviteUserModal()">+ Invite User &amp; Set AI Cap</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>User &amp; Phone</th><th>Company Roles</th><th>Account Status</th><th>Tally Sync Delegation</th><th>AI &amp; Cost Control</th><th>Bound Device</th><th>Actions</th></tr>
+            </thead>
+            <tbody id="usersTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB 4: GEOFENCE, PHOTOS & PRESENCE TRACKING -->
+      <section id="tenant-field_pol" class="card tenant-panel hidden">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Geofence Order Gate, Shop Closed / Exception Photos &amp; Presence Tracking</div>
+            <div class="card-sub">Prevent fake orders outside outlet geofence, require photo proof on Shop Closed / Cheques / Returns, and track live login/shift presence.</div>
+          </div>
+          <button class="btn btn-primary" onclick="saveFieldPolicies()">Save Field Verification Policies</button>
+        </div>
+        <div class="grid-3">
+          <div class="policy-card">
+            <strong>1. Outlet Geofence Before Order Taking</strong>
+            <div class="field"><label>Order Location Gate Mode</label><select id="polGeofenceMode"><option value="WARN_ALLOW" selected>Soft Warning + Log Distance (Recommended)</option><option value="STRICT_BLOCK">Strict Block Outside Radius</option><option value="OFF">Off</option></select></div>
+            <div class="field"><label>Allowed Geofence Radius (Meters)</label><input id="polGeofenceRadius" type="number" value="150" /></div>
+          </div>
+          <div class="policy-card">
+            <strong>2. Photo Proof Rules (Shop Closed &amp; Exceptions)</strong>
+            <div class="field"><label>Shop Closed (Zero-Order) Photo</label><select id="polShopClosedPhoto"><option value="REQUIRED" selected>Required Photo Proof (Default)</option><option value="OPTIONAL">Optional</option></select></div>
+            <div class="field"><label>Cheque / Cash &amp; Damage Return Photo</label><select id="polProofPhotos"><option value="REQUIRED" selected>Required on Cheque &amp; Return Claims</option><option value="OPTIONAL">Optional</option></select></div>
+            <div class="field"><label>Routine Order Photo</label><select id="polOrderPhoto"><option value="OFF" selected>Off by Default (Fast Order Taking)</option><option value="OPTIONAL">Optional</option></select></div>
+          </div>
+          <div class="policy-card">
+            <strong>3. Shift Location Ping &amp; Retention</strong>
+            <div class="field"><label>Active Shift Ping Interval</label><select id="polPingInterval"><option value="120" selected>Every 2 Minutes (Active Shift Only)</option><option value="60">Every 1 Minute</option><option value="300">Every 5 Minutes</option></select></div>
+            <div class="field"><label>DPDP Ping Retention Window</label><select id="polPingRetention"><option value="75" selected>75 Days (Auto-Purged)</option><option value="60">60 Days</option><option value="90">90 Days</option></select></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: ADMIN ANALYTICS -->
+      <section id="tenant-analytics" class="card tenant-panel hidden">
+        <div class="card-header">
+          <div><div class="card-title">Organization Analytics — Interactive Visual Explorer</div></div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <select id="taMetric" onchange="renderTenantAnalytics()" style="padding:6px 9px; border-radius:9px; border:1px solid #cbd5e1; font-size:12px;"><option value="sales">Net Sales (₹)</option><option value="collections">Collections (₹)</option><option value="ai_burn">AI Credit Burn</option></select>
+            <select id="taChart" onchange="renderTenantAnalytics()" style="padding:6px 9px; border-radius:9px; border:1px solid #cbd5e1; font-size:12px;"><option value="bar">SVG Bar Chart</option><option value="line">SVG Trend Line</option></select>
+          </div>
+        </div>
+        <div id="taChartCanvas" class="policy-card" style="background:#fff; min-height:220px;"></div>
+      </section>
+
+      <!-- TAB 6: PLAN ENTITLEMENTS & PACKS -->
+      <section id="tenant-billing" class="card tenant-panel hidden">
+        <div class="card-header">
+          <div><div class="card-title">PRO Plan Entitlements, Provisioned Modules &amp; AI/WA Top-Up Packs</div></div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn btn-navy" onclick="buyAiPack()">+ Buy 1,000 AI Credits (₹499)</button>
+            <button class="btn btn-primary" onclick="buyWaUtilityPack()">+ Buy 1,000 WA Utility Msgs (₹499)</button>
+            <button class="btn btn-outline" onclick="buyWaMarketingPack()">+ Buy 1,000 WA Marketing Pack (₹999)</button>
+          </div>
+        </div>
+        <div class="grid-4">
+          <div class="stat-tile"><div class="stat-label">Active Paid Seats</div><div id="billingSeatVal" class="stat-val">4 / 25 Seats</div><div class="stat-note">Disabled users release seats</div></div>
+          <div class="stat-tile"><div class="stat-label">AI Draft &amp; OCR Credits</div><div id="aiCreditVal" class="stat-val">1,420 / 2,250</div><div class="stat-note">Voice, PO OCR, Sync Doctor</div></div>
+          <div class="stat-tile"><div class="stat-label">WA Utility Messages</div><div id="waUtilVal" class="stat-val">1,610 / 2,250</div><div class="stat-note">Order, POD, Invoice PDF</div></div>
+          <div class="stat-tile"><div class="stat-label">WA Marketing Pack</div><div id="waMktVal" class="stat-val">350 / 1,000</div><div class="stat-note">Separate Scheme Wallet</div></div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ==================== 2. PLATFORM SUPER-ADMIN ==================== -->
+    <div id="persona-super" class="hidden">
+      <div class="grid-4" style="margin-bottom:14px;">
+        <div class="stat-tile"><div class="stat-label">Active Paying Tenants</div><div class="stat-val">42 Orgs</div><div class="stat-note">78 Live Tally Companies · 610 Seats</div></div>
+        <div class="stat-tile"><div class="stat-label">SaaS MRR (Pre-GST)</div><div class="stat-val">₹5,48,200</div><div class="stat-note">₹65.78L ARR · 78.4% Gross Margin</div></div>
+        <div class="stat-tile"><div class="stat-label">Mumbai Cloud + AI/WA COGS</div><div class="stat-val">₹1,18,400 / mo</div><div class="stat-note">PostgreSQL 16 + S3 + AI/ASR + Meta WA</div></div>
+        <div class="stat-tile"><div class="stat-label">Renewals &amp; Alerts</div><div class="stat-val">4 Due · 1 Grace</div><div class="stat-note">2 Pending Offline NEFT UTRs</div></div>
+      </div>
+
+      <section id="super-tenants" class="card super-panel">
+        <div class="card-header"><div><div class="card-title">Tenant Directory, Active Seats, Tally Fleet Health &amp; Break-Glass</div></div></div>
+        <div class="table-wrap"><table><thead><tr><th>Tenant Organization</th><th>Plan &amp; Cycle</th><th>Seats &amp; Live Cos</th><th>Tally Transport &amp; Heartbeat</th><th>Status</th><th>Actions</th></tr></thead><tbody id="superTenantsBody"></tbody></table></div>
+      </section>
+
+      <section id="super-usage" class="card super-panel hidden">
+        <div class="card-header"><div><div class="card-title">Per-Tenant Usage, Variable AI/WA/Storage Cost &amp; Gross Margin</div></div></div>
+        <div class="table-wrap"><table><thead><tr><th>Tenant Org</th><th>MRR</th><th>AI Credits Used</th><th>WA Msgs (Util / Mkt)</th><th>DB + S3 Storage</th><th>Est. COGS</th><th>Gross Margin</th></tr></thead><tbody id="superUsageBody"></tbody></table></div>
+      </section>
+
+      <section id="super-renewals" class="card super-panel hidden">
+        <div class="card-header"><div><div class="card-title">Subscription Renewals, Grace Alerts, Trials &amp; Manual NEFT/UTR Approvals</div></div></div>
+        <div class="table-wrap"><table><thead><tr><th>Tenant Org</th><th>Billing Event</th><th>Amount (incl. 18% GST)</th><th>Due / UTR Ref</th><th>State</th><th>Action</th></tr></thead><tbody id="superRenewalsBody"></tbody></table></div>
+      </section>
+
+      <section id="super-flags_sa" class="card super-panel hidden">
+        <div class="card-header"><div><div class="card-title">Platform Feature Flag Governance (Controlled by SaaS Super-Admin Only)</div></div></div>
+        <div class="table-wrap"><table><thead><tr><th>Tenant Organization</th><th>B2B Retailer Portal (Phase 2)</th><th>Live GPS &amp; Route Replay</th><th>AI Co-Pilot &amp; OCR</th><th>Multi-Batch FEFO</th></tr></thead><tbody id="superFlagsBody"></tbody></table></div>
+      </section>
+
+      <section id="super-tcp" class="card super-panel hidden">
+        <div class="card-header"><div><div class="card-title">Compiled .tcp TDL Build Signing &amp; Canary OTA Rollout</div></div><button class="btn btn-primary" onclick="document.getElementById('superTcpVal').textContent='v2.4.3 (Signed · 100% Fleet)'; showToast('Signed &amp; promoted .tcp v2.4.3 across fleet.');">Sign &amp; Promote .tcp v2.4.3</button></div>
+        <div class="policy-card"><strong>Active Production .tcp</strong><div id="superTcpVal" class="stat-val">v2.4.2 (Signed)</div></div>
+      </section>
+    </div>
+  </main>
+
+  <div id="fyWizardModal" class="modal-backdrop hidden"><div class="modal-box"><div style="display:flex; justify-content:space-between;"><strong>April 1 FY Split Wizard</strong><button class="btn btn-outline" style="padding:4px 8px;" onclick="closeModals()">Close</button></div><div class="field"><label>New FY Label</label><input id="fyLabelInput" type="text" value="2027-28" /></div><div class="field"><label>New Tally $CompanyGUID</label><input id="fyGuidInput" type="text" value="99f2-7b1a-440c-ee12" /></div><button class="btn btn-primary" onclick="completeFyRollover()">Complete FY Rollover</button></div></div>
+  <div id="linkCoModal" class="modal-backdrop hidden"><div class="modal-box"><div style="display:flex; justify-content:space-between;"><strong>Link Sister Company</strong><button class="btn btn-outline" style="padding:4px 8px;" onclick="closeModals()">Close</button></div><div class="field"><label>Company Name</label><input id="newCoName" type="text" value="Acme Healthcare Division" /></div><div class="field"><label>$CompanyGUID</label><input id="newCoGuid" type="text" value="55c1-8d2e-119b-aa04" /></div><div class="field"><label>Sync Transport</label><select id="newCoTransport"><option>TDL_HTTPS (.tcp v2.4.2)</option><option>AGENT_LAN (Port 9000)</option></select></div><button class="btn btn-primary" onclick="addSisterCompany()">Bind $CompanyGUID</button></div></div>
+  <div id="inviteUserModal" class="modal-backdrop hidden"><div class="modal-box"><div style="display:flex; justify-content:space-between;"><strong>Invite User &amp; Set AI Cap</strong><button class="btn btn-outline" style="padding:4px 8px;" onclick="closeModals()">Close</button></div><div class="field"><label>Full Name</label><input id="invUserName" type="text" value="Karthik Gowda" /></div><div class="field"><label>Phone</label><input id="invUserPhone" type="text" value="+91-98455-77210" /></div><div class="field"><label>AI Access &amp; Monthly Credit Cap</label><select id="invUserAiCap"><option value="150 credits/mo">AI Enabled (Cap: 150 credits/mo)</option><option value="0 (Cost Saver)">AI Disabled (Manual Entry Only)</option></select></div><button class="btn btn-primary" onclick="inviteNewUser()">Send Invite</button></div></div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script>
+    const adminState = {
+      superTenants: [
+        { name: 'Acme Distribution Group', gstin: '29AABCA4412K1Z8', plan: 'PRO · Annual', seats: '22 / 25 · 2 Live Cos', transport: 'TDL_HTTPS · 4s ago', status: 'ACTIVE', mrr: 13378, aiUsed: 1420, aiCap: 2250, waUtil: 1610, waMkt: 350, storage: '6.8 GB', cogs: 2140, flags: { retailer: false, map: true, ai: true, fefo: true } },
+        { name: 'Deccan FMCG Traders', gstin: '29AABCD8810P1Z1', plan: 'PRO · Trial (9d left)', seats: '5 / 5 · 1 Live Co', transport: 'AGENT_LAN · 9s ago', status: 'TRIAL', mrr: 0, aiUsed: 185, aiCap: 300, waUtil: 120, waMkt: 0, storage: '1.4 GB', cogs: 410, flags: { retailer: false, map: true, ai: true, fefo: true } },
+        { name: 'Metro Agencies Pvt Ltd', gstin: '27AABCM5519R1Z9', plan: 'PRO · Annual', seats: '46 / 50 · 3 Live Cos', transport: 'AGENT_LAN · 6s ago', status: 'ACTIVE', mrr: 29152, aiUsed: 2890, aiCap: 3000, waUtil: 2740, waMkt: 900, storage: '14.2 GB', cogs: 4680, flags: { retailer: true, map: true, ai: true, fefo: true } }
+      ],
+      renewals: [
+        { org: 'Metro Agencies Pvt Ltd', event: 'Annual Renewal + 1 Extra Co', amount: '₹46,440', due: 'UTR449012881 (NEFT)', status: 'PENDING_UTR' },
+        { org: 'Deccan FMCG Traders', event: '14-Day Trial Conversion', amount: '₹7,658 / mo', due: 'Trial ends Dec 07', status: 'TRIAL' }
+      ],
+      companies: [
+        { name: 'Acme Distribution Pvt Ltd', guid: '88a1-4f9c-992e', gstin: '29AABCA4412K1Z8', fy: '2026-27', transport: 'TDL_HTTPS (.tcp v2.4.2)', numbering: 'Automatic (Ref Mapped)', status: 'LIVE' },
+        { name: 'Acme Sisters Consumer Corp', guid: '71b9-2c0d-441a', gstin: '29AABCS9920L1Z3', fy: '2026-27', transport: 'AGENT_LAN (Port 9000)', numbering: 'Manual (Pre-Checked)', status: 'LIVE' },
+        { name: 'Acme Distribution (FY 25-26)', guid: '33e0-9a1b-110f', gstin: '29AABCA4412K1Z8', fy: '2025-26', transport: 'TDL_HTTPS', numbering: 'Locked Archive', status: 'READ_ONLY_ARCHIVE' }
+      ],
+      mappings: [
+        { cat: 'Sales Order', tallyOpts: ['Sales Order', 'B2B Sales Order', 'Van Order'], selectedTally: 'Sales Order', dir: 'Two-Way Sync', num: 'Automatic (Ref Mapped)' },
+        { cat: 'Sales Invoice', tallyOpts: ['GST Sales - B2B', 'Sales', 'Tax Invoice'], selectedTally: 'GST Sales - B2B', dir: 'Tally -> App (F8)', num: 'Automatic' },
+        { cat: 'Receipt (Agst Ref)', tallyOpts: ['Receipt', 'Bank Receipt', 'UPI / NEFT Receipt'], selectedTally: 'Receipt', dir: 'Two-Way Sync', num: 'Automatic' },
+        { cat: 'Credit Note', tallyOpts: ['Credit Note', 'Sales Return Credit Note'], selectedTally: 'Credit Note', dir: 'Two-Way Sync', num: 'Automatic' },
+        { cat: 'Stock Transfer', tallyOpts: ['Stock Journal', 'Van Load Transfer'], selectedTally: 'Stock Journal', dir: 'Two-Way Sync', num: 'Automatic' }
+      ],
+      conflictRules: [
+        { key: 'credit_limit', label: 'Party Credit Limit & Credit Days', winner: 'TALLY_WINS', hint: 'CA / Tally controls credit limits' },
+        { key: 'gstin_tax', label: 'GSTIN, State Code, HSN & Tax %', winner: 'TALLY_WINS', hint: 'Statutory tax master in Tally' },
+        { key: 'price_level', label: 'Party Price Level & Item MRP/Rate', winner: 'TALLY_WINS', hint: 'Accounting price list master' },
+        { key: 'whatsapp_phone', label: 'Party WhatsApp & Mobile Contact', winner: 'APP_WINS', hint: 'Updated on-site by field reps' },
+        { key: 'area_beat_rep', label: 'City Area, Route Beat & Rep Allocation', winner: 'APP_WINS', hint: 'Managed in App Territory Mind-Map' },
+        { key: 'voucher_amounts', label: 'Confirmed Voucher Qty / Rate / Amount', winner: 'QUARANTINE_SYNC_CONFLICT', hint: 'Never auto-overwritten; routed to Sync Center' }
+      ],
+      selectedGroups: {
+        salesVch: ['GST Sales - B2B', 'Van Sales', 'Sales Order', 'Credit Note'],
+        receiptVch: ['Receipt', 'Bank Receipt', 'UPI / NEFT Receipt', 'Stock Journal'],
+        ledger: ['Sundry Debtors'],
+        stock: ['Finished Goods'],
+        godown: ['Main Godown', 'Delivery Van 01']
+      },
+      users: [
+        { name: 'Priya Nair (CA)', phone: '+91-98801-44390', roles: 'All Cos (ACCOUNTANT)', status: 'ACTIVE', canSync: true, aiOn: true, aiCap: '500 credits/mo', device: 'Web SPA', hasHistory: true },
+        { name: 'Ramesh Kumar', phone: '+91-98450-11204', roles: 'FMCG & Sisters (FIELD_REP)', status: 'ACTIVE', canSync: false, aiOn: true, aiCap: '150 credits/mo', device: 'Pixel 7', hasHistory: true },
+        { name: 'Suresh R.', phone: '+91-99002-88123', roles: 'FMCG (FIELD_REP)', status: 'ACTIVE', canSync: false, aiOn: true, aiCap: '150 credits/mo', device: 'Redmi Note', hasHistory: true },
+        { name: 'Vikram Rao', phone: '+91-98451-99012', roles: 'FMCG (SALES_MGR)', status: 'ACTIVE', canSync: false, aiOn: false, aiCap: '0 (Cost Saver)', device: 'Pending OTP', hasHistory: false }
+      ],
+      aiUsed: 1420, aiCap: 2250, waUtilUsed: 1610, waUtilCap: 2250, waMktUsed: 350, waMktCap: 1000
+    };
+
+    function showToast(msg) { const el = document.getElementById('toast'); el.textContent = msg; el.classList.remove('hidden'); clearTimeout(window._t); window._t = setTimeout(() => el.classList.add('hidden'), 3800); }
+    function fmtINR(n) { return '₹' + Math.round(n).toLocaleString('en-IN'); }
+
+    function switchAdminPersona() {
+      const p = document.getElementById('adminPersonaSelect').value;
+      document.getElementById('persona-tenant').classList.toggle('hidden', p !== 'tenant');
+      document.getElementById('persona-super').classList.toggle('hidden', p !== 'super');
+      document.getElementById('tenantNavTabs').classList.toggle('hidden', p !== 'tenant');
+      document.getElementById('superNavTabs').classList.toggle('hidden', p !== 'super');
+    }
+    function switchSuperTab(tab) {
+      document.querySelectorAll('.super-panel').forEach(el => el.classList.add('hidden'));
+      document.getElementById('super-' + tab).classList.remove('hidden');
+      document.querySelectorAll('#superNavTabs .nav-btn').forEach(b => b.classList.toggle('active', b.dataset.stab === tab));
+    }
+    function switchTenantTab(tab) {
+      document.querySelectorAll('.tenant-panel').forEach(el => el.classList.add('hidden'));
+      document.getElementById('tenant-' + tab).classList.remove('hidden');
+      document.querySelectorAll('#tenantNavTabs .nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+      if (tab === 'analytics') renderTenantAnalytics();
+    }
+    function setConflictWinner(idx, winner) {
+      if (adminState.conflictRules[idx].winner === 'QUARANTINE_SYNC_CONFLICT') return;
+      adminState.conflictRules[idx].winner = winner;
+      renderConflictRules();
+      showToast(`Set "${adminState.conflictRules[idx].label}" conflict winner to ${winner === 'TALLY_WINS' ? 'Tally Wins' : 'App Wins'}.`);
+    }
+    function applyConflictPreset(preset) {
+      adminState.conflictRules.forEach(r => {
+        if (r.winner === 'QUARANTINE_SYNC_CONFLICT') return;
+        if (preset === 'tally_all') r.winner = 'TALLY_WINS';
+        else r.winner = (r.key === 'whatsapp_phone' || r.key === 'area_beat_rep') ? 'APP_WINS' : 'TALLY_WINS';
+      });
+      renderConflictRules();
+      showToast('Applied ' + (preset === 'tally_all' ? 'Tally-First' : 'Hybrid Field-Led') + ' conflict precedence preset.');
+    }
+    function renderConflictRules() {
+      document.getElementById('conflictWinnersGrid').innerHTML = adminState.conflictRules.map((r, idx) => {
+        if (r.winner === 'QUARANTINE_SYNC_CONFLICT') {
+          return `<div class="stat-tile" style="background:#fffbeb; border-color:#f59e0b;"><div style="font-weight:700; color:#78350f;">${r.label}</div><div style="font-size:11px; color:#92400e; margin:4px 0;">${r.hint}</div><span class="badge badge-warn">Quarantine &rarr; Sync Center Diff</span></div>`;
+        }
+        return `<div class="stat-tile" style="background:#fff;"><div style="font-weight:700;">${r.label}</div><div style="font-size:11px; color:var(--muted); margin:3px 0 6px;">${r.hint}</div><div class="winner-row"><button type="button" class="winner-btn ${r.winner === 'TALLY_WINS' ? 'active' : ''}" onclick="setConflictWinner(${idx}, 'TALLY_WINS')">Tally Wins</button><button type="button" class="winner-btn ${r.winner === 'APP_WINS' ? 'app-active' : ''}" onclick="setConflictWinner(${idx}, 'APP_WINS')">App Wins</button></div></div>`;
+      }).join('');
+    }
+    function toggleSyncDelegation(idx) {
+      adminState.users[idx].canSync = !adminState.users[idx].canSync;
+      renderUsers();
+      showToast(`${adminState.users[idx].canSync ? 'Granted' : 'Revoked'} Tally Sync Config permission for ${adminState.users[idx].name}.`);
+    }
+    function toggleUserStatus(idx) {
+      const u = adminState.users[idx];
+      u.status = u.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE';
+      renderUsers();
+      showToast(u.status === 'DISABLED' ? `Disabled ${u.name} & released pooled seat.` : `Re-enabled ${u.name}.`);
+    }
+    function removeUser(idx) {
+      const u = adminState.users[idx];
+      if (u.hasHistory) { u.status = 'DISABLED'; renderUsers(); showToast(`${u.name} has posted vouchers/audit logs—safely Disabled instead of hard-deleted.`); }
+      else { adminState.users.splice(idx, 1); renderUsers(); showToast(`Removed pending user ${u.name}.`); }
+    }
+    function toggleUserAi(idx) {
+      adminState.users[idx].aiOn = !adminState.users[idx].aiOn;
+      adminState.users[idx].aiCap = adminState.users[idx].aiOn ? '150 credits/mo' : '0 (Cost Saver)';
+      renderUsers();
+    }
+    function renderUsers() {
+      const activeCount = adminState.users.filter(u => u.status === 'ACTIVE').length;
+      document.getElementById('seatPoolSummary').textContent = `${activeCount} / 25 Active Seats`;
+      if (document.getElementById('billingSeatVal')) document.getElementById('billingSeatVal').textContent = `${activeCount} / 25 Seats`;
+      document.getElementById('usersTableBody').innerHTML = adminState.users.map((u, idx) => {
+        const isAct = u.status === 'ACTIVE';
+        return `<tr class="${isAct ? '' : 'row-disabled'}"><td><strong>${u.name}</strong><div class="mono" style="font-size:11px; color:var(--muted);">${u.phone}</div></td><td>${u.roles}</td><td><span class="badge ${isAct ? 'badge-ok' : 'badge-warn'}">${u.status}</span></td><td><button class="btn ${u.canSync ? 'btn-primary' : 'btn-outline'}" style="padding:4px 8px;" onclick="toggleSyncDelegation(${idx})">${u.canSync ? 'Can Manage Sync ✓' : 'Grant Sync Right'}</button></td><td><button class="btn ${u.aiOn ? 'btn-primary' : 'btn-outline'}" style="padding:4px 8px;" onclick="toggleUserAi(${idx})">${u.aiOn ? 'AI Enabled' : 'AI Off'}</button> <span class="mono" style="font-size:11px;">${u.aiCap}</span></td><td class="mono">${u.device}</td><td><div style="display:flex; gap:5px; flex-wrap:wrap;"><button class="btn ${isAct ? 'btn-warn' : 'btn-primary'}" style="padding:4px 8px;" onclick="toggleUserStatus(${idx})">${isAct ? 'Disable' : 'Enable'}</button><button class="btn btn-danger" style="padding:4px 8px;" onclick="removeUser(${idx})">Remove</button><button class="btn btn-outline" style="padding:4px 8px;" onclick="showToast('Sent remote wipe to ${u.device}.')">Wipe</button></div></td></tr>`;
+      }).join('');
+    }
+    function addSelectedGroup(kind) {
+      const mapSel = { salesVch: 'addSalesVchSelect', receiptVch: 'addReceiptVchSelect', ledger: 'addLedgerGroupSelect', stock: 'addStockGroupSelect', godown: 'addGodownSelect' };
+      const val = document.getElementById(mapSel[kind]).value;
+      if (!adminState.selectedGroups[kind].includes(val)) { adminState.selectedGroups[kind].push(val); renderScopeTrays(); }
+    }
+    function removeSelectedGroup(kind, idx) { adminState.selectedGroups[kind].splice(idx, 1); renderScopeTrays(); }
+    function renderScopeTrays() {
+      const trays = { salesVch: ['selectedSalesVchTray', 'indigo'], receiptVch: ['selectedReceiptVchTray', 'indigo'], ledger: ['selectedLedgerTray', ''], stock: ['selectedStockTray', ''], godown: ['selectedGodownTray', ''] };
+      Object.entries(trays).forEach(([kind, [trayId, cls]]) => {
+        document.getElementById(trayId).innerHTML = adminState.selectedGroups[kind].map((g, i) => `<span class="selected-pill ${cls}">${g} <button type="button" style="border:none; background:none; color:inherit; font-weight:800; cursor:pointer;" onclick="removeSelectedGroup('${kind}', ${i})">&times;</button></span>`).join('');
+      });
+    }
+    function renderMappingAndScope() {
+      document.getElementById('voucherMappingBody').innerHTML = adminState.mappings.map(m => `<tr><td><strong>${m.cat}</strong></td><td><select style="padding:5px 8px; border-radius:7px; border:1px solid #cbd5e1; font-size:12px;">${m.tallyOpts.map(opt => `<option ${opt === m.selectedTally ? 'selected' : ''}>${opt}</option>`).join('')}</select></td><td><select style="padding:5px 8px; border-radius:7px; border:1px solid #cbd5e1; font-size:12px; font-weight:600;"><option ${m.dir === 'Two-Way Sync' ? 'selected' : ''}>Two-Way Sync</option><option ${m.dir.includes('Tally -> App') ? 'selected' : ''}>Tally -&gt; App (F8)</option><option>App -&gt; Tally Only</option></select></td><td><select style="padding:5px 8px; border-radius:7px; border:1px solid #cbd5e1; font-size:12px;"><option ${m.num === 'Automatic (Ref Mapped)' ? 'selected' : ''}>Automatic (Ref Mapped)</option><option ${m.num === 'Automatic' ? 'selected' : ''}>Automatic (Tally Series)</option><option>Manual (Pre-Checked)</option></select></td></tr>`).join('');
+      renderConflictRules();
+      renderScopeTrays();
+    }
+    function saveVisualSyncPolicy() { showToast('Saved Voucher/Receipt mappings, Ledger accounts, Conflict Winner precedence rules & multi-select scope.'); }
+    function saveFieldPolicies() { showToast(`Saved Geofence (${document.getElementById('polGeofenceMode').value}, ${document.getElementById('polGeofenceRadius').value}m), Shop Closed Photo (${document.getElementById('polShopClosedPhoto').value}) & Shift Ping rules.`); }
+    function renderSuperTenants() {
+      document.getElementById('superTenantsBody').innerHTML = adminState.superTenants.map(t => `<tr><td><strong>${t.name}</strong><div class="mono" style="font-size:11px; color:var(--muted);">${t.gstin}</div></td><td>${t.plan}</td><td class="mono">${t.seats}</td><td class="mono">${t.transport}</td><td><span class="badge ${t.status === 'ACTIVE' ? 'badge-ok' : 'badge-info'}">${t.status}</span></td><td><button class="btn btn-navy" style="padding:4px 8px;" onclick="showToast('Started 30m audited Break-Glass session for ${t.name}.')">Break-Glass (30m)</button></td></tr>`).join('');
+      document.getElementById('superUsageBody').innerHTML = adminState.superTenants.map(t => `<tr><td><strong>${t.name}</strong></td><td class="mono"><strong>${fmtINR(t.mrr)}</strong></td><td class="mono">${t.aiUsed} / ${t.aiCap}</td><td class="mono">${t.waUtil} Util · ${t.waMkt} Mkt</td><td class="mono">${t.storage}</td><td class="mono">${fmtINR(t.cogs)}</td><td><span class="badge badge-ok">${t.mrr > 0 ? Math.round(((t.mrr - t.cogs)/t.mrr)*100) + '%' : 'Trial'}</span></td></tr>`).join('');
+      document.getElementById('superRenewalsBody').innerHTML = adminState.renewals.map((r, i) => `<tr><td><strong>${r.org}</strong></td><td>${r.event}</td><td class="mono"><strong>${r.amount}</strong></td><td class="mono">${r.due}</td><td><span class="badge badge-indigo">${r.status}</span></td><td><button class="btn btn-primary" style="padding:4px 9px;" onclick="adminState.renewals[${i}].status='ACTIVE'; renderSuperTenants(); showToast('Verified &amp; activated ${r.org}.');">Verify / Renew</button></td></tr>`).join('');
+      document.getElementById('superFlagsBody').innerHTML = adminState.superTenants.map((t, idx) => `<tr><td><strong>${t.name}</strong></td><td><button class="toggle-chip ${t.flags.retailer ? 'on' : ''}" onclick="adminState.superTenants[${idx}].flags.retailer=!adminState.superTenants[${idx}].flags.retailer; renderSuperTenants();">${t.flags.retailer ? 'ENABLED (Phase 2)' : 'OFF (Phase 1)'}</button></td><td><button class="toggle-chip ${t.flags.map ? 'on' : ''}" onclick="adminState.superTenants[${idx}].flags.map=!adminState.superTenants[${idx}].flags.map; renderSuperTenants();">${t.flags.map ? 'ENABLED' : 'OFF'}</button></td><td><button class="toggle-chip ${t.flags.ai ? 'on' : ''}" onclick="adminState.superTenants[${idx}].flags.ai=!adminState.superTenants[${idx}].flags.ai; renderSuperTenants();">${t.flags.ai ? 'ENABLED' : 'OFF'}</button></td><td><button class="toggle-chip ${t.flags.fefo ? 'on' : ''}" onclick="adminState.superTenants[${idx}].flags.fefo=!adminState.superTenants[${idx}].flags.fefo; renderSuperTenants();">${t.flags.fefo ? 'ENABLED' : 'OFF'}</button></td></tr>`).join('');
+    }
+    function renderCompanies() {
+      document.getElementById('companiesTableBody').innerHTML = adminState.companies.map(c => `<tr><td><strong>${c.name}</strong></td><td class="mono">${c.guid}<div style="font-size:11px; color:var(--muted);">GSTIN: ${c.gstin}</div></td><td class="mono">${c.fy}</td><td class="mono">${c.transport}</td><td><span class="badge badge-info">${c.numbering}</span></td><td><span class="badge ${c.status === 'LIVE' ? 'badge-ok' : 'badge-warn'}">${c.status}</span></td><td><button class="btn btn-outline" style="padding:5px 9px;" onclick="switchTenantTab('sync')">Mapping</button></td></tr>`).join('');
+    }
+    function renderTenantAnalytics() {
+      const metric = document.getElementById('taMetric').value, chart = document.getElementById('taChart').value;
+      const series = metric === 'sales' ? [{ k: 'Indiranagar', v: 920000, lbl: '₹9.20L' }, { k: 'Koramangala', v: 840000, lbl: '₹8.40L' }, { k: 'Whitefield', v: 690000, lbl: '₹6.90L' }] : metric === 'collections' ? [{ k: 'Indiranagar', v: 810000, lbl: '₹8.10L' }, { k: 'Koramangala', v: 760000, lbl: '₹7.60L' }, { k: 'Whitefield', v: 540000, lbl: '₹5.40L' }] : [{ k: 'Ramesh K.', v: 142, lbl: '142 cr' }, { k: 'Priya N.', v: 410, lbl: '410 cr' }, { k: 'Vikram R.', v: 0, lbl: '0 cr' }];
+      const max = Math.max(...series.map(s => s.v), 1), box = document.getElementById('taChartCanvas');
+      if (chart === 'line') {
+        const pts = series.map((s, i) => `${70 + i * 210},${165 - Math.round((s.v / max) * 125)}`).join(' ');
+        box.innerHTML = `<svg viewBox="0 0 600 200" style="width:100%; height:200px;"><polyline fill="none" stroke="#0d6e6e" stroke-width="3.5" points="${pts}"/>${series.map((s, i) => { const x = 70 + i * 210, y = 165 - Math.round((s.v / max) * 125); return `<circle cx="${x}" cy="${y}" r="5" fill="#0f2744"/><text x="${x}" y="${y - 10}" text-anchor="middle" font-size="11" font-weight="700" fill="#0f2744">${s.lbl}</text><text x="${x}" y="188" text-anchor="middle" font-size="11" fill="#64748b">${s.k}</text>`; }).join('')}</svg>`;
+      } else {
+        box.innerHTML = `<svg viewBox="0 0 600 200" style="width:100%; height:200px;">${series.map((s, i) => { const h = Math.max(8, Math.round((s.v / max) * 130)); const x = 60 + i * 180, y = 165 - h; return `<rect x="${x}" y="${y}" width="80" height="${h}" rx="8" fill="#0d6e6e"/><text x="${x + 40}" y="${y - 8}" text-anchor="middle" font-size="11" font-weight="700" fill="#0f2744">${s.lbl}</text><text x="${x + 40}" y="188" text-anchor="middle" font-size="11" fill="#64748b">${s.k}</text>`; }).join('')}</svg>`;
+      }
+    }
+    function buyAiPack() { adminState.aiCap += 1000; document.getElementById('aiCreditVal').textContent = `${adminState.aiUsed.toLocaleString()} / ${adminState.aiCap.toLocaleString()}`; showToast('Added +1,000 AI Credits (₹499).'); }
+    function buyWaUtilityPack() { adminState.waUtilCap += 1000; document.getElementById('waUtilVal').textContent = `${adminState.waUtilUsed.toLocaleString()} / ${adminState.waUtilCap.toLocaleString()}`; showToast('Added +1,000 WA Utility Msgs (₹499).'); }
+    function buyWaMarketingPack() { adminState.waMktCap += 1000; document.getElementById('waMktVal').textContent = `${adminState.waMktUsed.toLocaleString()} / ${adminState.waMktCap.toLocaleString()}`; showToast('Added +1,000 WA Marketing Pack (₹999).'); }
+    function openFyWizard() { document.getElementById('fyWizardModal').classList.remove('hidden'); }
+    function openLinkCompanyModal() { document.getElementById('linkCoModal').classList.remove('hidden'); }
+    function openInviteUserModal() { document.getElementById('inviteUserModal').classList.remove('hidden'); }
+    function closeModals() { ['fyWizardModal', 'linkCoModal', 'inviteUserModal'].forEach(id => document.getElementById(id).classList.add('hidden')); }
+    function completeFyRollover() { const fy = document.getElementById('fyLabelInput').value || '2027-28'; adminState.companies[0].status = 'READ_ONLY_ARCHIVE'; adminState.companies.unshift({ name: 'Acme Distribution (' + fy + ')', guid: document.getElementById('fyGuidInput').value, gstin: '29AABCA4412K1Z8', fy, transport: 'TDL_HTTPS', numbering: 'Automatic', status: 'LIVE' }); renderCompanies(); closeModals(); showToast('FY Rollover to ' + fy + ' complete.'); }
+    function addSisterCompany() { adminState.companies.unshift({ name: document.getElementById('newCoName').value, guid: document.getElementById('newCoGuid').value, gstin: '29AABCA4412K2Z7', fy: '2026-27', transport: document.getElementById('newCoTransport').value, numbering: 'Automatic', status: 'LIVE' }); renderCompanies(); closeModals(); showToast('Linked sister concern (+750 AI &amp; +750 WA).'); }
+    function inviteNewUser() { adminState.users.unshift({ name: document.getElementById('invUserName').value, phone: document.getElementById('invUserPhone').value, roles: 'FMCG (FIELD_REP)', status: 'ACTIVE', canSync: false, aiOn: !document.getElementById('invUserAiCap').value.includes('0'), aiCap: document.getElementById('invUserAiCap').value, device: 'Pending OTP', hasHistory: false }); renderUsers(); closeModals(); showToast('Invited user.'); }
+
+    renderSuperTenants();
+    renderCompanies();
+    renderMappingAndScope();
+    renderUsers();
+  </script>
+</body>
+</html>

@@ -1,0 +1,467 @@
+package auth
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/big"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/quicksilver/backend-api/backend/internal/config"
+	"github.com/quicksilver/backend-api/backend/internal/db"
+)
+
+var (
+	ErrUnauthorized   = errors.New("unauthorized")
+	ErrForbidden      = errors.New("forbidden")
+	ErrWALPendingWarn = errors.New("unsynced wal items exist; pass force=true to confirm logout")
+)
+
+type Claims struct {
+	UserID        string `json:"user_id"`
+	CompanyID     string `json:"company_id"`
+	Role          string `json:"role"`
+	CanManageSync bool   `json:"can_manage_sync"`
+	SessionID     string `json:"session_id"`
+	DeviceID      string `json:"device_id"`
+	jwt.RegisteredClaims
+}
+
+type SMSProvider interface {
+	SendOTP(ctx context.Context, phoneE164, code string) error
+}
+
+type WebhookSMSProvider struct {
+	WebhookURL string
+	Client     *http.Client
+}
+
+func (w *WebhookSMSProvider) SendOTP(ctx context.Context, phoneE164, code string) error {
+	if strings.TrimSpace(w.WebhookURL) == "" {
+		return nil
+	}
+	raw, _ := json.Marshal(map[string]string{"phone_e164": phoneE164, "otp_code": code})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.WebhookURL, bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := w.Client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return fmt.Errorf("sms webhook returned HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+type Service struct {
+	Store *db.Store
+	Cfg   config.Config
+	SMS   SMSProvider
+}
+
+func NewService(store *db.Store, cfg config.Config) *Service {
+	var sms SMSProvider
+	if cfg.SMSWebhookURL != "" {
+		sms = &WebhookSMSProvider{WebhookURL: cfg.SMSWebhookURL, Client: &http.Client{Timeout: 5 * time.Second}}
+	}
+	return &Service{Store: store, Cfg: cfg, SMS: sms}
+}
+
+func hashOTP(phone, code string) string {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(phone) + ":" + strings.TrimSpace(code)))
+	return hex.EncodeToString(sum[:])
+}
+
+func generate6DigitOTP() (string, error) {
+	n, err := rand.Int(rand.Reader, big.NewInt(900000))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%06d", n.Int64()+100000), nil
+}
+
+type OTPRequestResult struct {
+	ChallengeID string    `json:"challenge_id"`
+	ExpiresAt   time.Time `json:"expires_at"`
+	DevHintCode string    `json:"dev_hint_code,omitempty"`
+}
+
+func (s *Service) RequestOTP(ctx context.Context, phone string) (*OTPRequestResult, error) {
+	phone = strings.TrimSpace(phone)
+	if phone == "" {
+		return nil, errors.New("phone_e164 is required")
+	}
+	code := s.Cfg.DevOTPBypass
+	if s.Cfg.AppEnv != "dev" || code == "" {
+		var err error
+		code, err = generate6DigitOTP()
+		if err != nil {
+			return nil, err
+		}
+	}
+	challengeID := uuid.NewString()
+	expiresAt := time.Now().UTC().Add(10 * time.Minute)
+	_, err := s.Store.Pool.Exec(ctx, `
+		INSERT INTO otp_challenges (id, phone_e164, otp_hash, purpose, expires_at)
+		VALUES ($1, $2, $3, 'LOGIN', $4)
+	`, challengeID, phone, hashOTP(phone, code), expiresAt)
+	if err != nil {
+		return nil, fmt.Errorf("create otp challenge: %w", err)
+	}
+	if s.SMS != nil {
+		if err := s.SMS.SendOTP(ctx, phone, code); err != nil {
+			return nil, fmt.Errorf("deliver otp: %w", err)
+		}
+	}
+	res := &OTPRequestResult{
+		ChallengeID: challengeID,
+		ExpiresAt:   expiresAt,
+	}
+	if s.Cfg.AppEnv == "dev" {
+		res.DevHintCode = code
+	}
+	return res, nil
+}
+
+type VerifyOTPInput struct {
+	CompanyID         string `json:"company_id"`
+	WorkspaceCode     string `json:"workspace_code"`
+	PhoneE164         string `json:"phone_e164"`
+	OTPCode           string `json:"otp_code"`
+	DeviceFingerprint string `json:"device_fingerprint"`
+	DeviceLabel       string `json:"device_label"`
+}
+
+type LoginResponse struct {
+	AccessToken   string `json:"access_token"`
+	RefreshToken  string `json:"refresh_token"`
+	TokenType     string `json:"token_type"`
+	ExpiresInSec  int    `json:"expires_in_sec"`
+	SessionID     string `json:"session_id"`
+	DeviceID      string `json:"device_id"`
+	CompanyID     string `json:"company_id"`
+	UserID        string `json:"user_id"`
+	FullName      string `json:"full_name"`
+	Role          string `json:"role"`
+	CanManageSync bool   `json:"can_manage_sync"`
+}
+
+func (s *Service) VerifyOTPAndBind(ctx context.Context, in VerifyOTPInput) (*LoginResponse, error) {
+	in.PhoneE164 = strings.TrimSpace(in.PhoneE164)
+	in.OTPCode = strings.TrimSpace(in.OTPCode)
+	in.DeviceFingerprint = strings.TrimSpace(in.DeviceFingerprint)
+	if in.DeviceFingerprint == "" {
+		in.DeviceFingerprint = "web-browser-default"
+	}
+	if in.DeviceLabel == "" {
+		in.DeviceLabel = "Bound Device"
+	}
+
+	// Resolve company_id from workspace_code if company_id wasn't supplied directly.
+	companyID := strings.TrimSpace(in.CompanyID)
+	if companyID == "" && strings.TrimSpace(in.WorkspaceCode) != "" {
+		err := s.Store.Pool.QueryRow(ctx, `
+			SELECT id::text FROM companies WHERE UPPER(workspace_code) = UPPER($1)
+		`, strings.TrimSpace(in.WorkspaceCode)).Scan(&companyID)
+		if err != nil {
+			return nil, fmt.Errorf("%w: unknown workspace_code", ErrUnauthorized)
+		}
+	}
+	if companyID == "" {
+		return nil, fmt.Errorf("%w: company_id or workspace_code is required", ErrUnauthorized)
+	}
+
+	// Validate OTP challenge with attempt lockout (or dev bypass code in dev environment).
+	if !(s.Cfg.AppEnv == "dev" && in.OTPCode == s.Cfg.DevOTPBypass) {
+		var chID, storedHash string
+		var attempts int
+		err := s.Store.Pool.QueryRow(ctx, `
+			SELECT id::text, otp_hash, attempts
+			FROM otp_challenges
+			WHERE phone_e164 = $1
+			  AND consumed_at IS NULL
+			  AND expires_at > NOW()
+			ORDER BY created_at DESC
+			LIMIT 1
+		`, in.PhoneE164).Scan(&chID, &storedHash, &attempts)
+		if err != nil {
+			return nil, fmt.Errorf("%w: invalid or expired otp", ErrUnauthorized)
+		}
+		if attempts >= 5 {
+			return nil, fmt.Errorf("%w: otp locked after 5 failed attempts", ErrForbidden)
+		}
+		if storedHash != hashOTP(in.PhoneE164, in.OTPCode) {
+			_, _ = s.Store.Pool.Exec(ctx, `UPDATE otp_challenges SET attempts = attempts + 1 WHERE id = $1`, chID)
+			return nil, fmt.Errorf("%w: invalid otp code", ErrUnauthorized)
+		}
+		_, _ = s.Store.Pool.Exec(ctx, `UPDATE otp_challenges SET consumed_at = NOW() WHERE id = $1`, chID)
+	}
+
+	var out LoginResponse
+	err := s.Store.WithTenantTx(ctx, companyID, func(tx pgx.Tx) error {
+		var status string
+		err := tx.QueryRow(ctx, `
+			SELECT id::text, full_name, role, can_manage_sync, status
+			FROM users
+			WHERE company_id = $1 AND phone_e164 = $2
+		`, companyID, in.PhoneE164).Scan(&out.UserID, &out.FullName, &out.Role, &out.CanManageSync, &status)
+		if err != nil {
+			return fmt.Errorf("%w: user not found in company", ErrUnauthorized)
+		}
+		if status != "ACTIVE" {
+			return fmt.Errorf("%w: user status is %s", ErrForbidden, status)
+		}
+
+		// Upsert bound device inside tenant RLS context.
+		var devStatus string
+		err = tx.QueryRow(ctx, `
+			INSERT INTO user_devices (user_id, company_id, device_fingerprint, device_label, status, last_seen_at)
+			VALUES ($1, $2, $3, $4, 'ACTIVE', NOW())
+			ON CONFLICT (user_id, device_fingerprint)
+			DO UPDATE SET last_seen_at = NOW(), device_label = EXCLUDED.device_label
+			RETURNING id::text, status
+		`, out.UserID, companyID, in.DeviceFingerprint, in.DeviceLabel).Scan(&out.DeviceID, &devStatus)
+		if err != nil {
+			return fmt.Errorf("bind device: %w", err)
+		}
+		if devStatus != "ACTIVE" {
+			return fmt.Errorf("%w: device is %s", ErrForbidden, devStatus)
+		}
+
+		out.SessionID = uuid.NewString()
+		tokenJTI := uuid.NewString()
+		refreshJTI := uuid.NewString()
+		refreshExp := time.Now().UTC().Add(30 * 24 * time.Hour)
+		_, err = tx.Exec(ctx, `
+			INSERT INTO user_sessions (id, company_id, user_id, device_id, token_jti, refresh_token_jti, refresh_expires_at, state)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, 'LOGGED_IN')
+		`, out.SessionID, companyID, out.UserID, out.DeviceID, tokenJTI, refreshJTI, refreshExp)
+		if err != nil {
+			return fmt.Errorf("create session: %w", err)
+		}
+
+		_, err = tx.Exec(ctx, `
+			INSERT INTO auth_login_logs (company_id, user_id, device_id, session_id, action, detail)
+			VALUES ($1, $2, $3, $4, 'LOGIN_SUCCESS', $5)
+		`, companyID, out.UserID, out.DeviceID, out.SessionID, "Verified ACTIVE user & bound device "+in.DeviceLabel)
+		if err != nil {
+			return fmt.Errorf("log auth event: %w", err)
+		}
+
+		if err := db.LogAudit(ctx, tx, companyID, out.UserID, "LOGIN_SUCCESS", "USER_SESSION", out.SessionID, map[string]any{
+			"device_id":          out.DeviceID,
+			"device_fingerprint": in.DeviceFingerprint,
+		}); err != nil {
+			return err
+		}
+
+		signed, refreshSigned, expiresInSec, err := s.mintTokens(out.UserID, companyID, out.Role, out.CanManageSync, out.SessionID, out.DeviceID, tokenJTI, refreshJTI, refreshExp)
+		if err != nil {
+			return err
+		}
+		out.AccessToken = signed
+		out.RefreshToken = refreshSigned
+		out.TokenType = "Bearer"
+		out.ExpiresInSec = expiresInSec
+		out.CompanyID = companyID
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (s *Service) mintTokens(userID, companyID, role string, canSync bool, sessionID, deviceID, tokenJTI, refreshJTI string, refreshExp time.Time) (string, string, int, error) {
+	expiresIn := 12 * time.Hour
+	claims := Claims{
+		UserID:        userID,
+		CompanyID:     companyID,
+		Role:          role,
+		CanManageSync: canSync,
+		SessionID:     sessionID,
+		DeviceID:      deviceID,
+		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        tokenJTI,
+			Subject:   userID,
+			IssuedAt:  jwt.NewNumericDate(time.Now().UTC()),
+			ExpiresAt: jwt.NewNumericDate(time.Now().UTC().Add(expiresIn)),
+		},
+	}
+	accessStr, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(s.Cfg.JWTSecret))
+	if err != nil {
+		return "", "", 0, fmt.Errorf("sign access jwt: %w", err)
+	}
+	refClaims := Claims{
+		UserID:    userID,
+		CompanyID: companyID,
+		SessionID: sessionID,
+		DeviceID:  deviceID,
+		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        refreshJTI,
+			Subject:   userID,
+			IssuedAt:  jwt.NewNumericDate(time.Now().UTC()),
+			ExpiresAt: jwt.NewNumericDate(refreshExp),
+		},
+	}
+	refreshStr, err := jwt.NewWithClaims(jwt.SigningMethodHS256, refClaims).SignedString([]byte(s.Cfg.JWTSecret))
+	if err != nil {
+		return "", "", 0, fmt.Errorf("sign refresh jwt: %w", err)
+	}
+	return accessStr, refreshStr, int(expiresIn.Seconds()), nil
+}
+
+func (s *Service) RefreshSession(ctx context.Context, refreshToken string) (*LoginResponse, error) {
+	var claims Claims
+	parsed, err := jwt.ParseWithClaims(strings.TrimSpace(refreshToken), &claims, func(t *jwt.Token) (any, error) {
+		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, ErrUnauthorized
+		}
+		return []byte(s.Cfg.JWTSecret), nil
+	})
+	if err != nil || !parsed.Valid || claims.CompanyID == "" || claims.SessionID == "" {
+		return nil, ErrUnauthorized
+	}
+
+	var out LoginResponse
+	err = s.Store.WithTenantTx(ctx, claims.CompanyID, func(tx pgx.Tx) error {
+		var sessState, userStatus, devStatus string
+		var dbRefJTI string
+		var refExp time.Time
+		if err := tx.QueryRow(ctx, `
+			SELECT us.state, COALESCE(us.refresh_token_jti::text,''), COALESCE(us.refresh_expires_at, NOW() - INTERVAL '1 day'),
+			       u.full_name, u.role, u.can_manage_sync, u.status,
+			       COALESCE(ud.status, 'ACTIVE')
+			FROM user_sessions us
+			JOIN users u ON u.id = us.user_id
+			LEFT JOIN user_devices ud ON ud.id = us.device_id
+			WHERE us.id = $1
+		`, claims.SessionID).Scan(&sessState, &dbRefJTI, &refExp, &out.FullName, &out.Role, &out.CanManageSync, &userStatus, &devStatus); err != nil {
+			return ErrUnauthorized
+		}
+		if sessState != "LOGGED_IN" || dbRefJTI != claims.ID || time.Now().UTC().After(refExp) || userStatus != "ACTIVE" || devStatus != "ACTIVE" {
+			return ErrUnauthorized
+		}
+
+		newAccessJTI := uuid.NewString()
+		newRefreshJTI := uuid.NewString()
+		newRefreshExp := time.Now().UTC().Add(30 * 24 * time.Hour)
+		_, err := tx.Exec(ctx, `
+			UPDATE user_sessions
+			SET token_jti = $2, refresh_token_jti = $3, refresh_expires_at = $4
+			WHERE id = $1
+		`, claims.SessionID, newAccessJTI, newRefreshJTI, newRefreshExp)
+		if err != nil {
+			return err
+		}
+		aTok, rTok, expSec, err := s.mintTokens(claims.UserID, claims.CompanyID, out.Role, out.CanManageSync, claims.SessionID, claims.DeviceID, newAccessJTI, newRefreshJTI, newRefreshExp)
+		if err != nil {
+			return err
+		}
+		out.AccessToken = aTok
+		out.RefreshToken = rTok
+		out.TokenType = "Bearer"
+		out.ExpiresInSec = expSec
+		out.SessionID = claims.SessionID
+		out.DeviceID = claims.DeviceID
+		out.CompanyID = claims.CompanyID
+		out.UserID = claims.UserID
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// AuthenticateRequest parses the Bearer JWT and verifies session, user, and bound device are all ACTIVE under RLS.
+func (s *Service) AuthenticateRequest(r *http.Request) (*Claims, error) {
+	raw := strings.TrimSpace(r.Header.Get("Authorization"))
+	if !strings.HasPrefix(raw, "Bearer ") {
+		return nil, ErrUnauthorized
+	}
+	tokenStr := strings.TrimSpace(strings.TrimPrefix(raw, "Bearer "))
+	var claims Claims
+	parsed, err := jwt.ParseWithClaims(tokenStr, &claims, func(t *jwt.Token) (any, error) {
+		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, ErrUnauthorized
+		}
+		return []byte(s.Cfg.JWTSecret), nil
+	})
+	if err != nil || !parsed.Valid {
+		return nil, ErrUnauthorized
+	}
+
+	var sessionState, userStatus, devStatus string
+	err = s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		return tx.QueryRow(r.Context(), `
+			SELECT us.state, u.status, COALESCE(ud.status, 'ACTIVE')
+			FROM user_sessions us
+			JOIN users u ON u.id = us.user_id
+			LEFT JOIN user_devices ud ON ud.id = us.device_id
+			WHERE us.id = $1 AND us.token_jti = $2
+		`, claims.SessionID, claims.ID).Scan(&sessionState, &userStatus, &devStatus)
+	})
+	if err != nil || sessionState != "LOGGED_IN" || userStatus != "ACTIVE" || devStatus != "ACTIVE" {
+		return nil, ErrUnauthorized
+	}
+	return &claims, nil
+}
+
+// Logout revokes the active session, enforcing the WAL guard unless Force is true.
+func (s *Service) Logout(ctx context.Context, claims *Claims, pendingWAL int, force bool) error {
+	if pendingWAL > 0 && !force {
+		_ = s.Store.WithTenantTx(ctx, claims.CompanyID, func(tx pgx.Tx) error {
+			_, _ = tx.Exec(ctx, `
+				INSERT INTO auth_login_logs (company_id, user_id, device_id, session_id, action, pending_wal_count, detail)
+				VALUES ($1, $2, $3, $4, 'LOGOUT_WARNED_WAL', $5, 'Blocked logout due to pending local WAL items')
+			`, claims.CompanyID, claims.UserID, claims.DeviceID, claims.SessionID, pendingWAL)
+			return nil
+		})
+		return fmt.Errorf("%w (%d pending)", ErrWALPendingWarn, pendingWAL)
+	}
+
+	return s.Store.WithTenantTx(ctx, claims.CompanyID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `
+			UPDATE user_sessions
+			SET state = 'LOGGED_OUT', pending_wal_on_logout = $2, logged_out_at = NOW()
+			WHERE id = $1
+		`, claims.SessionID, pendingWAL)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `
+			UPDATE field_shifts
+			SET status = 'SHIFT_ENDED', ended_at = NOW()
+			WHERE company_id = $1 AND user_id = $2 AND status = 'SHIFT_ACTIVE'
+		`, claims.CompanyID, claims.UserID)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `
+			INSERT INTO auth_login_logs (company_id, user_id, device_id, session_id, action, pending_wal_count, detail)
+			VALUES ($1, $2, $3, $4, 'LOGOUT_EXPLICIT', $5, 'Session revoked & open shift closed')
+		`, claims.CompanyID, claims.UserID, claims.DeviceID, claims.SessionID, pendingWAL)
+		if err != nil {
+			return err
+		}
+		return db.LogAudit(ctx, tx, claims.CompanyID, claims.UserID, "LOGOUT_EXPLICIT", "USER_SESSION", claims.SessionID, map[string]any{
+			"pending_wal_on_logout": pendingWAL,
+			"forced":                force,
+		})
+	})
+}

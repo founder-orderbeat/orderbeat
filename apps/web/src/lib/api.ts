@@ -1,0 +1,225 @@
+export const API_BASE_URL =
+  process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8080";
+
+export interface SessionInfo {
+  access_token: string;
+  refresh_token: string;
+  session_id: string;
+  device_id: string;
+  company_id: string;
+  user_id: string;
+  full_name: string;
+  role: string;
+  can_manage_sync: boolean;
+  workspace_code: string;
+  legal_name: string;
+}
+
+export interface Party {
+  id: string;
+  party_code: string;
+  name: string;
+  city_name: string;
+  area_name: string;
+  credit_limit: number;
+  open_due: number;
+  days_since_order: number;
+  geo_lat?: number | null;
+  geo_lng?: number | null;
+  geo_radius_m: number;
+}
+
+export interface StockItem {
+  id: string;
+  sku: string;
+  name: string;
+  stock_group: string;
+  gst_rate: number;
+  box_qty: number;
+  wholesale_rate: number;
+}
+
+export interface StockBatch {
+  id: string;
+  item_id: string;
+  sku: string;
+  item_name: string;
+  godown_name: string;
+  batch_code: string;
+  expiry_date: string;
+  available_boxes: number;
+  reserved_boxes: number;
+}
+
+export interface Voucher {
+  id: string;
+  app_sync_txn_id: string;
+  voucher_type: string;
+  voucher_number: string;
+  voucher_date: string;
+  party_name: string;
+  workflow_state: string;
+  sync_status: string;
+  origin_mode: string;
+  net_amount: number;
+}
+
+export interface VoucherDetail extends Voucher {
+  company_legal_name?: string;
+  company_gstin?: string;
+  company_address?: string;
+  company_state_code?: string;
+  party_id: string;
+  party_code?: string;
+  party_gstin?: string;
+  party_city?: string;
+  party_area?: string;
+  party_phone?: string;
+  gross_amount: number;
+  tax_amount: number;
+  source_prompt: string;
+  irn_status: string;
+  irn_hash: string;
+  rule_reason_codes: string[];
+  lines: {
+    line_no: number;
+    sku: string;
+    item_name: string;
+    boxes: number;
+    loose_pcs: number;
+    free_boxes: number;
+    unit_rate: number;
+    gst_rate: number;
+    cgst_amount: number;
+    sgst_amount: number;
+    igst_amount: number;
+    scheme_hint: string;
+    line_total: number;
+  }[];
+  allocations: {
+    agst_ref_number: string;
+    allocated_amount: number;
+    payment_mode: string;
+  }[];
+}
+
+export interface SyncConflict {
+  id: string;
+  app_sync_txn_id: string;
+  tally_remote_id: string;
+  reason_summary: string;
+  app_snapshot: Record<string, unknown>;
+  tally_snapshot: Record<string, unknown>;
+  resolution_status: string;
+}
+
+export interface SyncDLQItem {
+  id: string;
+  app_sync_txn_id: string;
+  error_code: string;
+  error_detail: string;
+  suggested_alias: string;
+  retry_count: number;
+  status: string;
+}
+
+export interface Watermark {
+  stream_name: string;
+  last_alter_id: number;
+  filter_hash: string;
+  updated_at: string;
+}
+
+export interface RouteAnalyticsRow {
+  area_name: string;
+  city_name: string;
+  committed_sales: number;
+  collections: number;
+  open_due: number;
+  order_count: number;
+}
+
+export interface TimeseriesRow {
+  date: string;
+  sales: number;
+  collections: number;
+}
+
+export class ApiError extends Error {
+  status: number;
+  payload: unknown;
+  constructor(status: number, message: string, payload?: unknown) {
+    super(message);
+    this.status = status;
+    this.payload = payload;
+  }
+}
+
+let unauthorizedRefresher: (() => Promise<string | null>) | null = null;
+let inFlightRefresh: Promise<string | null> | null = null;
+
+export function registerUnauthorizedRefresher(
+  fn: (() => Promise<string | null>) | null
+) {
+  unauthorizedRefresher = fn;
+}
+
+export async function apiFetch<T>(
+  path: string,
+  options: RequestInit = {},
+  token?: string
+): Promise<T> {
+  const headers = new Headers(options.headers);
+  if (!headers.has("Content-Type") && options.body) {
+    headers.set("Content-Type", "application/json");
+  }
+  if (token) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+  let res = await fetch(`${API_BASE_URL}${path}`, {
+    ...options,
+    headers,
+    cache: "no-store",
+  });
+  if (
+    res.status === 401 &&
+    token &&
+    unauthorizedRefresher &&
+    !path.startsWith("/v1/auth/")
+  ) {
+    if (!inFlightRefresh) {
+      inFlightRefresh = unauthorizedRefresher().finally(() => {
+        inFlightRefresh = null;
+      });
+    }
+    const nextToken = await inFlightRefresh;
+    if (nextToken) {
+      headers.set("Authorization", `Bearer ${nextToken}`);
+      res = await fetch(`${API_BASE_URL}${path}`, {
+        ...options,
+        headers,
+        cache: "no-store",
+      });
+    }
+  }
+  const text = await res.text();
+  let data: unknown = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    data = { raw: text };
+  }
+  if (!res.ok) {
+    const errObj = data as { error?: string; message?: string };
+    throw new ApiError(
+      res.status,
+      errObj.message || errObj.error || `HTTP ${res.status}`,
+      data
+    );
+  }
+  return data as T;
+}
+
+export function fmtINR(n: number): string {
+  return "₹" + Math.round(n || 0).toLocaleString("en-IN");
+}

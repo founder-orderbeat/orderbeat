@@ -1,0 +1,496 @@
+"use client";
+
+import { useState } from "react";
+import { RefreshCw, Sparkles, AlertTriangle, Check, ShieldAlert, PlayCircle } from "lucide-react";
+import { apiFetch, fmtINR, SyncConflict, SyncDLQItem, Watermark } from "@/lib/api";
+
+export interface SyncHaltState {
+  sync_halted: boolean;
+  halt_code?: string;
+  halt_reason?: string;
+  halt_source?: string;
+  sync_halted_at?: string;
+  open_conflicts_count?: number;
+  failed_dlq_count?: number;
+}
+
+export function SyncCenterTab({
+  token,
+  conflicts,
+  dlq,
+  watermarks,
+  haltState,
+  onRefresh,
+  onToast,
+}: {
+  token: string;
+  conflicts: SyncConflict[];
+  dlq: SyncDLQItem[];
+  watermarks: Watermark[];
+  haltState?: SyncHaltState;
+  onRefresh: () => void;
+  onToast: (m: string) => void;
+}) {
+  async function resolve(id: string, resolution: "KEPT_APP" | "KEPT_TALLY") {
+    try {
+      await apiFetch(
+        `/v1/sync/conflicts/${id}/resolve`,
+        { method: "POST", body: JSON.stringify({ resolution }) },
+        token
+      );
+      onToast(`Resolved conflict (${resolution}).`);
+      onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Resolution failed");
+    }
+  }
+
+  async function retryDlq(id: string) {
+    try {
+      await apiFetch(`/v1/sync/dlq/${id}/retry`, { method: "POST" }, token);
+      onToast("Re-queued DLQ item to outbox.");
+      onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Retry failed");
+    }
+  }
+
+  async function runSyncDoctor() {
+    try {
+      const res = await apiFetch<{ proposals: unknown[] }>(
+        "/v1/ai/sync-triage",
+        { method: "POST" },
+        token
+      );
+      onToast(`AI Sync Doctor created ${res.proposals?.length || 0} alias proposal(s).`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Sync triage failed");
+    }
+  }
+
+  async function resumeSync() {
+    try {
+      await apiFetch("/v1/sync/resume", { method: "POST" }, token);
+      onToast("Sync circuit-breaker reset. Bidirectional sync resumed.");
+      onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Resolve open conflicts & DLQ items before resuming sync.");
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      {haltState?.sync_halted && (
+        <div className="rounded-xl border-2 border-rose-400 bg-rose-50 p-4 text-xs text-rose-950">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-sm font-black text-rose-800">
+                <ShieldAlert className="h-4 w-4 text-rose-700" />
+                SYNC HALTED ({haltState.halt_source || "SYNC_EXCEPTION"} · {haltState.halt_code || "HALTED"})
+              </div>
+              <p className="text-rose-900">
+                {haltState.halt_reason || "Sync is frozen to protect accounting integrity until conflicts/Tally errors are fixed."}
+              </p>
+              <div className="font-mono text-[11px] text-rose-700">
+                Remaining blockers: {haltState.open_conflicts_count ?? 0} open conflict(s) · {haltState.failed_dlq_count ?? 0} failed DLQ exception(s)
+              </div>
+            </div>
+            <button
+              onClick={() => void resumeSync()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-rose-700 px-3.5 py-2 font-semibold text-white hover:bg-rose-800"
+            >
+              <PlayCircle className="h-3.5 w-3.5" /> Verify Fixed &amp; Resume Sync
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-bold text-[#0f2744]">
+            Tally Sync Center — Conflict Quarantine, DLQ &amp; $AlterID Watermarks
+          </h3>
+          <p className="text-xs text-slate-500">
+            Requires ADMIN, ACCOUNTANT, or Can Manage Sync delegation
+          </p>
+        </div>
+        <button
+          onClick={runSyncDoctor}
+          className="flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700"
+        >
+          <Sparkles className="h-3.5 w-3.5" /> AI Sync Doctor Triage
+        </button>
+      </div>
+
+      <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-4">
+        <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-amber-900">
+          <AlertTriangle className="h-4 w-4" /> Financial Edit Collisions ({conflicts.length})
+        </div>
+        <div className="grid gap-3 md:grid-cols-2">
+          {conflicts.map((c) => (
+            <div key={c.id} className="rounded-xl border border-amber-200 bg-white p-3 text-xs">
+              <div className="flex justify-between font-mono text-[11px]">
+                <strong>{c.app_sync_txn_id}</strong>
+                <span className="font-semibold text-amber-700">{c.resolution_status}</span>
+              </div>
+              <p className="mt-1 text-slate-700">{c.reason_summary}</p>
+              {c.resolution_status === "OPEN" && (
+                <div className="mt-2 flex gap-2">
+                  <button
+                    onClick={() => resolve(c.id, "KEPT_APP")}
+                    className="rounded bg-[#0f2744] px-2.5 py-1 text-[11px] font-semibold text-white"
+                  >
+                    Keep App Version
+                  </button>
+                  <button
+                    onClick={() => resolve(c.id, "KEPT_TALLY")}
+                    className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-semibold"
+                  >
+                    Keep Tally Version
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="grid gap-4 md:grid-cols-2">
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <h4 className="mb-2 text-xs font-bold text-[#0f2744]">
+            Failed Outbox Quarantine (FAILED_DLQ · {dlq.length})
+          </h4>
+          <div className="space-y-2">
+            {dlq.map((d) => (
+              <div
+                key={d.id}
+                className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 p-2.5 text-xs"
+              >
+                <div>
+                  <div className="font-mono font-semibold">
+                    {d.app_sync_txn_id} · {d.error_code}
+                  </div>
+                  <div className="text-[11px] text-slate-500">{d.error_detail}</div>
+                </div>
+                {d.status === "FAILED_DLQ" ? (
+                  <button
+                    onClick={() => retryDlq(d.id)}
+                    className="flex items-center gap-1 rounded bg-teal-700 px-2.5 py-1 text-[11px] font-semibold text-white"
+                  >
+                    <RefreshCw className="h-3 w-3" /> Mark Fixed / Retry
+                  </button>
+                ) : (
+                  <span className="font-mono text-[11px] text-emerald-700">{d.status}</span>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <h4 className="mb-2 text-xs font-bold text-[#0f2744]">
+            Per-Stream $AlterID Watermarks ({watermarks.length})
+          </h4>
+          <table className="w-full text-left text-xs">
+            <thead className="text-slate-500">
+              <tr>
+                <th className="py-1">Stream</th>
+                <th className="py-1 text-right">Last $AlterID</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 font-mono">
+              {watermarks.map((w) => (
+                <tr key={w.stream_name}>
+                  <td className="py-1.5">{w.stream_name}</td>
+                  <td className="py-1.5 text-right">{w.last_alter_id}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function AiCopilotTab({
+  token,
+  proposals,
+  onRefresh,
+  onToast,
+}: {
+  token: string;
+  proposals: {
+    id: string;
+    proposal_type: string;
+    workflow_state: string;
+    source_prompt: string;
+    confidence_score: number;
+  }[];
+  onRefresh: () => void;
+  onToast: (m: string) => void;
+}) {
+  const [prompt, setPrompt] = useState("10 boxes premium tea for Sharma");
+  const [rcpPrompt, setRcpPrompt] = useState("Received 25000 UPI from Sharma Stores against oldest bill");
+  const [draftResult, setDraftResult] = useState<{
+    voucher_id?: string;
+    workflow_state: string;
+    model_used: string;
+    ai_credits_after: number;
+    lines: { item_name: string; boxes: number; scheme_hint: string; est_total_incl_gst: number }[];
+  } | null>(null);
+  const [rcpDraft, setRcpDraft] = useState<{
+    proposal_id: string;
+    party_name: string;
+    amount: number;
+    payment_mode: string;
+    agst_ref_number: string;
+  } | null>(null);
+  const [analyticsPrompt, setAnalyticsPrompt] = useState("Compare territory performance");
+  const [chartRes, setChartRes] = useState<{
+    title: string;
+    chart_type: string;
+    summary: string;
+    series: { label: string; value: number }[];
+  } | null>(null);
+  const [nudges, setNudges] = useState<
+    { title: string; detail: string; reason_code: string; action_label: string }[]
+  >([]);
+
+  async function draftOrder() {
+    try {
+      const res = await apiFetch<NonNullable<typeof draftResult>>(
+        "/v1/ai/drafts/sales-order",
+        { method: "POST", body: JSON.stringify({ prompt_text: prompt }) },
+        token
+      );
+      setDraftResult(res);
+      onToast(`Drafted (${res.workflow_state}) · Credits left: ${res.ai_credits_after}`);
+      onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "AI draft failed");
+    }
+  }
+
+  async function draftReceipt() {
+    try {
+      const res = await apiFetch<NonNullable<typeof rcpDraft>>(
+        "/v1/ai/drafts/receipt",
+        { method: "POST", body: JSON.stringify({ prompt_text: rcpPrompt }) },
+        token
+      );
+      setRcpDraft(res);
+      onToast(`Drafted Agst Ref receipt for ${res.party_name}.`);
+      onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "AI receipt draft failed");
+    }
+  }
+
+  async function commitProposal(id: string) {
+    try {
+      await apiFetch(`/v1/ai/proposals/${id}/commit`, { method: "POST" }, token);
+      onToast("Committed AI proposal.");
+      onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Commit failed");
+    }
+  }
+
+  async function approveDraft() {
+    if (!draftResult?.voucher_id) return;
+    try {
+      await apiFetch(`/v1/vouchers/${draftResult.voucher_id}/approve`, { method: "POST" }, token);
+      onToast("Approved AI draft -> COMMITTED & QUEUED_OUTBOX");
+      setDraftResult(null);
+      onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Approve failed");
+    }
+  }
+
+  async function runAnalytics() {
+    try {
+      const res = await apiFetch<NonNullable<typeof chartRes>>(
+        "/v1/ai/analytics/query",
+        { method: "POST", body: JSON.stringify({ prompt_text: analyticsPrompt }) },
+        token
+      );
+      setChartRes(res);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Analytics query failed");
+    }
+  }
+
+  async function loadNudges() {
+    try {
+      const res = await apiFetch<{ items: typeof nudges }>(
+        "/v1/ai/growth-suggestions",
+        {},
+        token
+      );
+      setNudges(res.items || []);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Growth radar failed");
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="grid gap-4 md:grid-cols-2">
+        <div className="space-y-3 rounded-xl border border-teal-200 bg-white p-4">
+          <div className="flex items-center justify-between">
+            <h4 className="text-xs font-bold text-[#0f2744]">
+              Conversational Order Drafter (DRAFT Only Until Approved)
+            </h4>
+            <span className="rounded bg-teal-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-teal-700">
+              AI_DRAFT
+            </span>
+          </div>
+          <div className="flex gap-2">
+            <input
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+            />
+            <button
+              onClick={draftOrder}
+              className="rounded-lg bg-[#0f2744] px-3 py-1.5 text-xs font-semibold text-white"
+            >
+              Draft Order
+            </button>
+          </div>
+          {draftResult && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
+              <div className="flex justify-between font-mono text-[11px]">
+                <span>State: {draftResult.workflow_state}</span>
+                <span>Model: {draftResult.model_used}</span>
+              </div>
+              {draftResult.lines.map((l, i) => (
+                <div key={i} className="mt-1.5">
+                  <strong>{l.item_name}</strong> · {l.boxes} Bx ·{" "}
+                  <span className="font-mono">{fmtINR(l.est_total_incl_gst)}</span>
+                  <div className="text-[11px] text-teal-700">{l.scheme_hint}</div>
+                </div>
+              ))}
+              {draftResult.voucher_id && (
+                <button
+                  onClick={approveDraft}
+                  className="mt-2 inline-flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white"
+                >
+                  <Check className="h-3 w-3" /> Confirm &amp; Commit to Tally Outbox
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-3 rounded-xl border border-indigo-200 bg-white p-4">
+          <h4 className="text-xs font-bold text-[#0f2744]">
+            Conversational Analytics &amp; Chart Builder
+          </h4>
+          <div className="flex gap-2">
+            <input
+              value={analyticsPrompt}
+              onChange={(e) => setAnalyticsPrompt(e.target.value)}
+              className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+            />
+            <button
+              onClick={runAnalytics}
+              className="rounded-lg bg-indigo-700 px-3 py-1.5 text-xs font-semibold text-white"
+            >
+              Query
+            </button>
+          </div>
+          {chartRes && (
+            <div className="space-y-2 rounded-lg border border-indigo-100 bg-indigo-50/40 p-3 text-xs">
+              <div className="font-bold text-indigo-950">{chartRes.title}</div>
+              <div className="font-mono text-[11px] text-slate-600">{chartRes.summary}</div>
+              <div className="space-y-1">
+                {chartRes.series.map((s) => (
+                  <div key={s.label} className="flex items-center gap-2">
+                    <span className="w-32 truncate text-[11px]">{s.label}</span>
+                    <div className="h-2.5 flex-1 rounded bg-indigo-100">
+                      <div
+                        className="h-2.5 rounded bg-indigo-600"
+                        style={{ width: s.value > 0 ? "75%" : "4%" }}
+                      />
+                    </div>
+                    <span className="font-mono text-[11px]">{fmtINR(s.value)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
+        <div className="mb-2 flex items-center justify-between">
+          <strong className="text-xs text-emerald-900">
+            Growth, Reorder-Gap &amp; Scheme Upsell Radar
+          </strong>
+          <button
+            onClick={loadNudges}
+            className="rounded bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white"
+          >
+            Load Grounded Suggestions
+          </button>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {nudges.map((n, idx) => (
+            <div key={idx} className="rounded-lg border border-emerald-200 bg-white p-3 text-xs">
+              <div className="font-bold text-[#0f2744]">{n.title}</div>
+              <p className="mt-1 text-slate-600">{n.detail}</p>
+              <div className="mt-1.5 font-mono text-[10px] text-emerald-700">{n.reason_code}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="grid gap-4 md:grid-cols-2">
+        <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-4 text-xs">
+          <h4 className="font-bold text-[#0f2744]">AI Receipt &amp; Agst Ref Knock-Off Drafter</h4>
+          <div className="flex gap-2">
+            <input
+              value={rcpPrompt}
+              onChange={(e) => setRcpPrompt(e.target.value)}
+              className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5"
+            />
+            <button onClick={draftReceipt} className="rounded-lg bg-teal-700 px-3 py-1.5 font-semibold text-white">
+              Draft Receipt
+            </button>
+          </div>
+          {rcpDraft && (
+            <div className="rounded-lg bg-slate-50 p-2.5 font-mono text-[11px]">
+              {rcpDraft.party_name} · {fmtINR(rcpDraft.amount)} ({rcpDraft.payment_mode}) · Agst Ref: {rcpDraft.agst_ref_number}
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-4 text-xs">
+          <h4 className="font-bold text-[#0f2744]">AI Proposals Queue ({proposals.length})</h4>
+          <div className="max-h-40 space-y-1.5 overflow-y-auto">
+            {proposals.map((p) => (
+              <div key={p.id} className="flex items-center justify-between rounded-lg bg-slate-50 p-2">
+                <div>
+                  <span className="font-mono font-semibold">{p.proposal_type}</span> · {p.source_prompt}
+                </div>
+                {p.workflow_state !== "COMMITTED" ? (
+                  <button
+                    onClick={() => commitProposal(p.id)}
+                    className="rounded bg-[#0f2744] px-2 py-0.5 text-[11px] font-semibold text-white"
+                  >
+                    Commit
+                  </button>
+                ) : (
+                  <span className="font-mono text-[10px] text-emerald-700">COMMITTED</span>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,470 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"time"
+)
+
+type Config struct {
+	TallyHTTPURL string
+	CloudBaseURL string
+	CompanyID    string
+	CompanyName  string
+	CompanyGUID  string
+	AgentToken   string
+	PollInterval time.Duration
+	HTTPClient   *http.Client
+}
+
+type OutboxLine struct {
+	LineNo     int     `json:"line_no"`
+	SKU        string  `json:"sku"`
+	ItemName   string  `json:"item_name"`
+	Boxes      int     `json:"boxes"`
+	LoosePcs   int     `json:"loose_pcs"`
+	FreeBoxes  int     `json:"free_boxes"`
+	UnitRate   float64 `json:"unit_rate"`
+	GSTRate    float64 `json:"gst_rate"`
+	CGSTAmount float64 `json:"cgst_amount"`
+	SGSTAmount float64 `json:"sgst_amount"`
+	IGSTAmount float64 `json:"igst_amount"`
+	LineTotal  float64 `json:"line_total"`
+}
+
+type OutboxVoucher struct {
+	AppSyncTxnID  string       `json:"app_sync_txn_id"`
+	VoucherType   string       `json:"voucher_type"`
+	VoucherNumber string       `json:"voucher_number"`
+	VoucherDate   string       `json:"voucher_date"`
+	PartyName     string       `json:"party_name"`
+	GrossAmount   float64      `json:"gross_amount"`
+	TaxAmount     float64      `json:"tax_amount"`
+	NetAmount     float64      `json:"net_amount"`
+	CGSTTotal     float64      `json:"cgst_total"`
+	SGSTTotal     float64      `json:"sgst_total"`
+	IGSTTotal     float64      `json:"igst_total"`
+	PaymentMode   string       `json:"payment_mode"`
+	AgstRefNumber string       `json:"agst_ref_number"`
+	Lines         []OutboxLine `json:"lines"`
+}
+
+func loadConfig() Config {
+	return Config{
+		TallyHTTPURL: getenvDefault("TALLY_HTTP_URL", "http://127.0.0.1:9000"),
+		CloudBaseURL: getenvDefault("CLOUD_API_URL", "http://127.0.0.1:8080"),
+		CompanyID:    getenvDefault("COMPANY_ID", "00000000-0000-0000-0000-000000000001"),
+		CompanyName:  getenvDefault("TALLY_COMPANY_NAME", "Acme Distribution Pvt Ltd"),
+		CompanyGUID:  getenvDefault("TALLY_COMPANY_GUID", "ACME-GUID-2627"),
+		AgentToken:   getenvDefault("AGENT_LAN_TOKEN", "dev-lan-token"),
+		PollInterval: 10 * time.Second,
+		HTTPClient:   &http.Client{Timeout: 15 * time.Second},
+	}
+}
+
+func getenvDefault(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func payloadHash(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])[:12]
+}
+
+func pingTally(cfg Config) error {
+	req, err := http.NewRequest(http.MethodPost, cfg.TallyHTTPURL, bytes.NewBufferString(BuildCompanyInfoXML()))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "text/xml")
+	resp, err := cfg.HTTPClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("tally unreachable at %s: %w", cfg.TallyHTTPURL, err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 400 {
+		return fmt.Errorf("tally returned HTTP %d", resp.StatusCode)
+	}
+	if mismatch := CheckCompanyInfo(raw, cfg.CompanyName, cfg.CompanyGUID); mismatch != "" {
+		reportSyncHalt(cfg, "COMPANY_GUID_MISMATCH", mismatch, "COMPANY_GUID_MISMATCH")
+		return fmt.Errorf("%s", mismatch)
+	}
+	return nil
+}
+
+func reportSyncHalt(cfg Config, code, detail, source string) {
+	body, _ := json.Marshal(map[string]any{
+		"company_id":   cfg.CompanyID,
+		"error_code":   code,
+		"error_detail": detail,
+		"source":       source,
+	})
+	req, err := http.NewRequest(http.MethodPost, cfg.CloudBaseURL+"/v1/sync/halt", bytes.NewReader(body))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+cfg.AgentToken)
+	req.Header.Set("X-Company-ID", cfg.CompanyID)
+	if resp, err := cfg.HTTPClient.Do(req); err == nil {
+		_ = resp.Body.Close()
+	}
+}
+
+func sendHeartbeat(cfg Config, alterID int64) {
+	bodyMap := map[string]any{
+		"company_id":    cfg.CompanyID,
+		"company_guid":  cfg.CompanyGUID,
+		"last_alter_id": alterID,
+		"timestamp":     time.Now().UTC().Format(time.RFC3339),
+	}
+	raw, _ := json.Marshal(bodyMap)
+	req, err := http.NewRequest(http.MethodPost, cfg.CloudBaseURL+"/v1/sync/heartbeat", bytes.NewReader(raw))
+	if err != nil {
+		log.Printf("heartbeat build error: %v", err)
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+cfg.AgentToken)
+	req.Header.Set("X-Company-ID", cfg.CompanyID)
+	req.Header.Set("X-Payload-Hash", payloadHash(raw))
+	resp, err := cfg.HTTPClient.Do(req)
+	if err != nil {
+		log.Printf("heartbeat failed (will retry next cycle): %v", err)
+		return
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+}
+
+type outboxFetchResult struct {
+	Items          []OutboxVoucher   `json:"items"`
+	LedgerMappings map[string]string `json:"ledger_mappings"`
+	SyncHalted     bool              `json:"sync_halted"`
+	HaltReason     string            `json:"halt_reason"`
+	HaltSource     string            `json:"halt_source"`
+}
+
+func fetchPendingOutbox(cfg Config) (outboxFetchResult, error) {
+	var res outboxFetchResult
+	u := fmt.Sprintf("%s/v1/sync/outbox/pending?company_id=%s", cfg.CloudBaseURL, url.QueryEscape(cfg.CompanyID))
+	req, err := http.NewRequest(http.MethodGet, u, nil)
+	if err != nil {
+		return res, err
+	}
+	req.Header.Set("Authorization", "Bearer "+cfg.AgentToken)
+	req.Header.Set("X-Company-ID", cfg.CompanyID)
+	resp, err := cfg.HTTPClient.Do(req)
+	if err != nil {
+		return res, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return res, fmt.Errorf("outbox fetch HTTP %d", resp.StatusCode)
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
+func fetchWatermarks(cfg Config) map[string]int64 {
+	u := fmt.Sprintf("%s/v1/sync/agent/watermarks?company_id=%s", cfg.CloudBaseURL, url.QueryEscape(cfg.CompanyID))
+	req, err := http.NewRequest(http.MethodGet, u, nil)
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("Authorization", "Bearer "+cfg.AgentToken)
+	req.Header.Set("X-Company-ID", cfg.CompanyID)
+	resp, err := cfg.HTTPClient.Do(req)
+	if err != nil || resp.StatusCode >= 400 {
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		return nil
+	}
+	defer resp.Body.Close()
+	var res struct {
+		Watermarks map[string]int64 `json:"watermarks"`
+	}
+	if json.NewDecoder(resp.Body).Decode(&res) != nil {
+		return nil
+	}
+	return res.Watermarks
+}
+
+func pushVoucherToTally(cfg Config, v OutboxVoucher, mappings map[string]string, nextAlterID int64) (remoteID string, alterID int64, lineErr string, err error) {
+	xmlPayload := BuildImportVoucherXML(v, cfg.CompanyName, mappings)
+	req, err := http.NewRequest(http.MethodPost, cfg.TallyHTTPURL, bytes.NewBufferString(xmlPayload))
+	if err != nil {
+		return "", 0, "", err
+	}
+	req.Header.Set("Content-Type", "text/xml")
+	resp, err := cfg.HTTPClient.Do(req)
+	if err != nil {
+		return "", 0, "", err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", 0, "", err
+	}
+	if resp.StatusCode >= 400 {
+		return "", 0, "", fmt.Errorf("tally HTTP %d", resp.StatusCode)
+	}
+	return ParseTallyImportResponse(raw, v.AppSyncTxnID, nextAlterID)
+}
+
+func ackOutbox(cfg Config, txnID, status, remoteID string, alterID int64, errCode, errDetail string) error {
+	body := map[string]any{
+		"company_id":   cfg.CompanyID,
+		"status":       status,
+		"remote_id":    remoteID,
+		"alter_id":     alterID,
+		"error_code":   errCode,
+		"error_detail": errDetail,
+	}
+	raw, _ := json.Marshal(body)
+	u := fmt.Sprintf("%s/v1/sync/outbox/%s/ack", cfg.CloudBaseURL, url.PathEscape(txnID))
+	req, err := http.NewRequest(http.MethodPost, u, bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+cfg.AgentToken)
+	req.Header.Set("X-Company-ID", cfg.CompanyID)
+	resp, err := cfg.HTTPClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	if resp.StatusCode >= 400 {
+		return fmt.Errorf("ack HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func runSyncCycle(cfg Config, alterID *int64) {
+	if err := pingTally(cfg); err != nil {
+		log.Printf("[AGENT_LAN] Tally poll skipped: %v", err)
+		sendHeartbeat(cfg, *alterID)
+		return
+	}
+	*alterID += 1
+	sendHeartbeat(cfg, *alterID)
+
+	outboxRes, err := fetchPendingOutbox(cfg)
+	if err != nil {
+		log.Printf("[AGENT_LAN] Outbox fetch failed: %v", err)
+		return
+	}
+	if outboxRes.SyncHalted {
+		log.Printf("[AGENT_LAN] SYNC HALTED (%s): %s — Resolve in Sync Center UI before voucher sync can resume", outboxRes.HaltSource, outboxRes.HaltReason)
+		// Only pull read-only master ledgers/items while halted so newly created Tally ledgers can self-heal
+		watermarks := fetchWatermarks(cfg)
+		pullTallyDeltas(cfg, watermarks, alterID, true)
+		return
+	}
+	for _, v := range outboxRes.Items {
+		*alterID += 1
+		remoteID, resAlter, lineErr, pushErr := pushVoucherToTally(cfg, v, outboxRes.LedgerMappings, *alterID)
+		if pushErr != nil {
+			log.Printf("[AGENT_LAN] Tally push transient error for %s: %v — halting outbox batch", v.AppSyncTxnID, pushErr)
+			return
+		}
+		if lineErr != "" {
+			_ = ackOutbox(cfg, v.AppSyncTxnID, "FAILED_DLQ", "", 0, "TALLY_LINEERROR", lineErr)
+			log.Printf("[AGENT_LAN] SYNC HALTED — Voucher %s rejected by Tally (%s). Customer must resolve in UI.", v.AppSyncTxnID, lineErr)
+			return
+		}
+		if err := ackOutbox(cfg, v.AppSyncTxnID, "SYNCED", remoteID, resAlter, "", ""); err != nil {
+			log.Printf("[AGENT_LAN] Outbox ack error for %s: %v", v.AppSyncTxnID, err)
+		} else {
+			log.Printf("[AGENT_LAN] Voucher %s -> SYNCED remote_id=%s alter_id=%d", v.AppSyncTxnID, remoteID, resAlter)
+		}
+	}
+
+	// Inbound Tally delta export (parties, items, vouchers) -> Cloud /v1/sync/pull
+	watermarks := fetchWatermarks(cfg)
+	pullTallyDeltas(cfg, watermarks, alterID, false)
+}
+
+func postSyncPullBatch(cfg Config, items []map[string]any) bool {
+	if len(items) == 0 {
+		return false
+	}
+	body, _ := json.Marshal(map[string]any{
+		"company_id": cfg.CompanyID,
+		"items":      items,
+	})
+	pReq, _ := http.NewRequest(http.MethodPost, cfg.CloudBaseURL+"/v1/sync/pull", bytes.NewReader(body))
+	pReq.Header.Set("Content-Type", "application/json")
+	pReq.Header.Set("Authorization", "Bearer "+cfg.AgentToken)
+	pReq.Header.Set("X-Company-ID", cfg.CompanyID)
+	pResp, pErr := cfg.HTTPClient.Do(pReq)
+	if pErr != nil {
+		return false
+	}
+	defer pResp.Body.Close()
+	var res struct {
+		SyncHalted bool   `json:"sync_halted"`
+		HaltReason string `json:"halt_reason"`
+	}
+	_ = json.NewDecoder(pResp.Body).Decode(&res)
+	if pResp.StatusCode == http.StatusConflict || res.SyncHalted {
+		log.Printf("[AGENT_LAN] PULL HALTED: %s", res.HaltReason)
+		return true
+	}
+	return false
+}
+
+func queryTallyXML(cfg Config, xmlBody string) ([]byte, error) {
+	req, err := http.NewRequest(http.MethodPost, cfg.TallyHTTPURL, bytes.NewBufferString(xmlBody))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "text/xml")
+	resp, err := cfg.HTTPClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	return io.ReadAll(resp.Body)
+}
+
+func streamStartAlterID(watermarks map[string]int64, stream string, fallback int64) int64 {
+	if watermarks != nil {
+		if v, ok := watermarks[stream]; ok && v > 0 {
+			return v
+		}
+	}
+	return fallback
+}
+
+func pullTallyDeltas(cfg Config, watermarks map[string]int64, alterID *int64, mastersOnly bool) {
+	// 1. LEDGER_PARTY deltas
+	if raw, err := queryTallyXML(cfg, BuildExportLedgerDeltaXML(streamStartAlterID(watermarks, "LEDGER_PARTY", *alterID), cfg.CompanyName)); err == nil {
+		if tErr := CheckTallyExportError(raw); tErr != "" {
+			reportSyncHalt(cfg, "TALLY_EXPORT_ERROR", tErr, "TALLY_TO_CLOUD")
+			return
+		}
+		if ledgers, pErr := ParseTallyLedgerExportResponse(raw); pErr == nil && len(ledgers) > 0 {
+			batch := make([]map[string]any, 0, len(ledgers))
+			for _, l := range ledgers {
+				if l.AlterID > *alterID {
+					*alterID = l.AlterID
+				}
+				batch = append(batch, map[string]any{
+					"company_id":      cfg.CompanyID,
+					"stream_name":     "LEDGER_PARTY",
+					"tally_remote_id": l.GUID,
+					"tally_alter_id":  l.AlterID,
+					"tally_snapshot": map[string]any{
+						"name":            l.Name,
+						"parent":          l.Parent,
+						"phone":           l.Phone,
+						"gstin":           l.GSTIN,
+						"credit_limit":    l.CreditLimit,
+						"closing_balance": l.ClosingBalance,
+					},
+				})
+			}
+			if postSyncPullBatch(cfg, batch) {
+				return
+			}
+		}
+	}
+
+	// 2. STOCK_ITEM deltas
+	if raw, err := queryTallyXML(cfg, BuildExportStockItemDeltaXML(streamStartAlterID(watermarks, "STOCK_ITEM", *alterID), cfg.CompanyName)); err == nil {
+		if tErr := CheckTallyExportError(raw); tErr != "" {
+			reportSyncHalt(cfg, "TALLY_EXPORT_ERROR", tErr, "TALLY_TO_CLOUD")
+			return
+		}
+		if stockItems, pErr := ParseTallyItemExportResponse(raw); pErr == nil && len(stockItems) > 0 {
+			batch := make([]map[string]any, 0, len(stockItems))
+			for _, it := range stockItems {
+				if it.AlterID > *alterID {
+					*alterID = it.AlterID
+				}
+				batch = append(batch, map[string]any{
+					"company_id":      cfg.CompanyID,
+					"stream_name":     "STOCK_ITEM",
+					"tally_remote_id": it.GUID,
+					"tally_alter_id":  it.AlterID,
+					"tally_snapshot": map[string]any{
+						"name":           it.Name,
+						"stock_group":    it.Parent,
+						"hsn_code":       it.HSNCode,
+						"gst_rate":       it.GSTRate,
+						"wholesale_rate": it.StandardPrice,
+					},
+				})
+			}
+			if postSyncPullBatch(cfg, batch) {
+				return
+			}
+		}
+	}
+
+	if mastersOnly {
+		return
+	}
+
+	// 3. VCH_SALES_ORDER / voucher deltas
+	if raw, err := queryTallyXML(cfg, BuildExportDeltaXML(streamStartAlterID(watermarks, "VCH_SALES_ORDER", *alterID), cfg.CompanyName)); err == nil {
+		if tErr := CheckTallyExportError(raw); tErr != "" {
+			reportSyncHalt(cfg, "TALLY_EXPORT_ERROR", tErr, "TALLY_TO_CLOUD")
+			return
+		}
+		if deltas, pErr := ParseTallyExportResponse(raw); pErr == nil && len(deltas) > 0 {
+			batch := make([]map[string]any, 0, len(deltas))
+			for _, d := range deltas {
+				if d.AlterID > *alterID {
+					*alterID = d.AlterID
+				}
+				batch = append(batch, map[string]any{
+					"company_id":       cfg.CompanyID,
+					"stream_name":      "VCH_SALES_ORDER",
+					"tally_remote_id":  d.RemoteID,
+					"tally_alter_id":   d.AlterID,
+					"tally_net_amount": d.NetAmount,
+					"tally_snapshot":   map[string]any{"voucher_number": d.Number, "net_amount": d.NetAmount},
+				})
+			}
+			postSyncPullBatch(cfg, batch)
+		}
+	}
+}
+
+func main() {
+	cfg := loadConfig()
+	var alterID int64 = 48963
+	if wm := fetchWatermarks(cfg); wm != nil {
+		for _, v := range wm {
+			if v > alterID {
+				alterID = v
+			}
+		}
+	}
+	log.Printf("[AGENT_LAN] Project Quicksilver outbound sync worker (company=%s alter_id=%d tally=%s cloud=%s)", cfg.CompanyID, alterID, cfg.TallyHTTPURL, cfg.CloudBaseURL)
+	runSyncCycle(cfg, &alterID)
+	ticker := time.NewTicker(cfg.PollInterval)
+	defer ticker.Stop()
+	for range ticker.C {
+		runSyncCycle(cfg, &alterID)
+	}
+}
