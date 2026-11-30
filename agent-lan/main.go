@@ -460,7 +460,7 @@ func main() {
 			}
 		}
 	}
-	log.Printf("[AGENT_LAN] Project Quicksilver outbound sync worker (company=%s alter_id=%d tally=%s cloud=%s)", cfg.CompanyID, alterID, cfg.TallyHTTPURL, cfg.CloudBaseURL)
+	log.Printf("[AGENT_LAN] OrderBeat outbound sync worker (company=%s alter_id=%d tally=%s cloud=%s)", cfg.CompanyID, alterID, cfg.TallyHTTPURL, cfg.CloudBaseURL)
 	runSyncCycle(cfg, &alterID)
 	ticker := time.NewTicker(cfg.PollInterval)
 	defer ticker.Stop()

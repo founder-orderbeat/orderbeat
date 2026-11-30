@@ -74,7 +74,7 @@ export function LoginScreen({
           phone_e164: phone.trim(),
           otp_code: otp.trim(),
           device_fingerprint: `expo-${phone.trim()}`,
-          device_label: "Quicksilver Field App",
+          device_label: "OrderBeat Field App",
         }),
       });
 
@@ -103,8 +103,8 @@ export function LoginScreen({
       <View style={styles.brandRow}>
         <View style={styles.logo}><Text style={styles.logoTxt}>Q</Text></View>
         <View>
-          <Text style={styles.brand}>Quicksilver</Text>
-          <Text style={styles.sub}>TallyFlow Field Operations</Text>
+          <Text style={styles.brand}>OrderBeat</Text>
+          <Text style={styles.sub}>Field Operations</Text>
         </View>
       </View>
 

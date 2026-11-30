@@ -195,7 +195,7 @@ export default function SuperAdminPage() {
 
   return (
     <AppShell
-      title="Quicksilver Platform Control Plane"
+      title="OrderBeat Platform Control Plane"
       subtitle="Vendor Super-Admin console to onboard distributor tenants, toggle read-only freeze, top up AI credits & issue Ed25519 licenses"
       actions={
         <button
@@ -209,7 +209,7 @@ export default function SuperAdminPage() {
       {session && session.role !== "SUPER_ADMIN" ? (
         <div className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-sm text-rose-900">
           <div className="flex items-center gap-2 font-bold">
-            <ShieldAlert className="h-5 w-5" /> Restricted to Quicksilver Platform Operators
+            <ShieldAlert className="h-5 w-5" /> Restricted to OrderBeat Platform Operators
           </div>
           <p className="mt-2 text-xs">
             Your account ({session.role} · {session.workspace_code}) is scoped to a single distributor tenant. Sign in with the platform operator workspace (<span className="font-mono font-bold">QS-PLATFORM</span>) to manage multi-tenant provisioning.

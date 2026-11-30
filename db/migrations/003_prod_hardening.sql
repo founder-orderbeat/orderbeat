@@ -1,4 +1,4 @@
--- Project Quicksilver — Production Hardening Migration 003
+-- OrderBeat — Production Hardening Migration 003
 -- Adds refresh-token rotation columns, per-tenant AGENT_LAN credentials, and media object registry.
 
 ALTER TABLE user_sessions
@@ -46,4 +46,4 @@ BEGIN
 END
 $$;
 
-GRANT SELECT, INSERT, UPDATE, DELETE ON agent_credentials, media_objects TO quicksilver_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON agent_credentials, media_objects TO orderbeat_app;

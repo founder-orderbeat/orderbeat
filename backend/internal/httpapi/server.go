@@ -15,11 +15,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/quicksilver/backend-api/backend/internal/ai"
-	"github.com/quicksilver/backend-api/backend/internal/auth"
-	"github.com/quicksilver/backend-api/backend/internal/config"
-	"github.com/quicksilver/backend-api/backend/internal/db"
-	"github.com/quicksilver/backend-api/backend/internal/licensing"
+	"github.com/orderbeat/backend-api/backend/internal/ai"
+	"github.com/orderbeat/backend-api/backend/internal/auth"
+	"github.com/orderbeat/backend-api/backend/internal/config"
+	"github.com/orderbeat/backend-api/backend/internal/db"
+	"github.com/orderbeat/backend-api/backend/internal/licensing"
 )
 
 type Server struct {
@@ -194,6 +194,7 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("GET /v1/admin/devices", s.requireAuth(s.handleAdminDevices))
 	s.Mux.HandleFunc("POST /v1/admin/devices/{id}/revoke", s.requireAuth(s.handleRevokeDevice))
 	s.Mux.HandleFunc("POST /v1/admin/fy-split", s.requireAuth(s.handleAdminFYSplit))
+	s.Mux.HandleFunc("GET /v1/admin/companies", s.requireAuth(s.handleAdminCompanies))
 
 	s.Mux.HandleFunc("POST /v1/sync/heartbeat", s.handleSyncHeartbeat)
 	s.Mux.HandleFunc("GET /v1/sync/agent/watermarks", s.handleAgentWatermarks)
@@ -241,7 +242,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":          "ok",
-		"service":         "quicksilver-backend-api",
+		"service":         "orderbeat-backend-api",
 		"latest_alter_id": latestAlterID,
 		"last_heartbeat":  lastUpdated,
 	})

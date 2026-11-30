@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/quicksilver/backend-api/backend/internal/licensing"
+	"github.com/orderbeat/backend-api/backend/internal/licensing"
 )
 
 func main() {

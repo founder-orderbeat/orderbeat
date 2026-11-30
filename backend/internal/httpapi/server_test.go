@@ -14,9 +14,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/quicksilver/backend-api/backend/internal/config"
-	"github.com/quicksilver/backend-api/backend/internal/db"
-	"github.com/quicksilver/backend-api/backend/internal/licensing"
+	"github.com/orderbeat/backend-api/backend/internal/config"
+	"github.com/orderbeat/backend-api/backend/internal/db"
+	"github.com/orderbeat/backend-api/backend/internal/licensing"
 )
 
 func setupTestServer(t *testing.T) (*Server, ed25519.PrivateKey) {
@@ -466,7 +466,7 @@ func TestPhase4CompletenessTerritoriesVansRoutesIRNPasskeysAndSuperAdmin(t *test
 		t.Fatalf("passkey/audit/logs/superadmin RBAC failed: pk=%d au=%d al=%d sa_denied=%d", pkRec.Code, auRec.Code, alRec.Code, deniedSARec.Code)
 	}
 
-	// Authenticate as Quicksilver Platform Owner (SUPER_ADMIN)
+	// Authenticate as OrderBeat Platform Owner (SUPER_ADMIN)
 	_ = doReq(t, h, http.MethodPost, "/v1/auth/otp/request", "", map[string]string{
 		"workspace_code": "QS-PLATFORM", "phone_e164": "+91-90000-00001",
 	})

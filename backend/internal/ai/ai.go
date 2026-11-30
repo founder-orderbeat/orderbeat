@@ -15,8 +15,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/quicksilver/backend-api/backend/internal/db"
-	"github.com/quicksilver/backend-api/backend/internal/rules"
+	"github.com/orderbeat/backend-api/backend/internal/db"
+	"github.com/orderbeat/backend-api/backend/internal/rules"
 )
 
 var ErrInsufficientCredits = errors.New("insufficient ai credits for tenant")

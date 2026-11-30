@@ -3,7 +3,7 @@ import "./globals.css";
 import { AuthProvider } from "@/lib/auth-context";
 
 export const metadata: Metadata = {
-  title: "Project Quicksilver · TallyFlow Agentic",
+  title: "OrderBeat",
   description: "Tally-Native AI-First B2B Distribution, Field Ops, Sync & Admin Platform",
 };
 

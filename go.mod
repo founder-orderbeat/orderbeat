@@ -1,4 +1,4 @@
-module github.com/quicksilver/backend-api
+module github.com/orderbeat/backend-api
 
 go 1.27.4
 

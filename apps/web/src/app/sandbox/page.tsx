@@ -8,7 +8,7 @@ const SANDBOX_ACCOUNTS = [
     group: "Platform Control Plane (SaaS Vendor)",
     items: [
       {
-        label: "Quicksilver Platform Owner (Super Admin)",
+        label: "OrderBeat Platform Owner (Super Admin)",
         role: "SUPER_ADMIN",
         workspace: "QS-PLATFORM",
         phone: "+91-90000-00001",
@@ -76,7 +76,7 @@ export default function SandboxDirectoryPage() {
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-teal-700">
-              Project Quicksilver · Demo Environment
+              OrderBeat · Demo Environment
             </div>
             <h1 className="mt-1 text-2xl font-bold text-[#0f2744]">
               Sandbox &amp; Demo Personas

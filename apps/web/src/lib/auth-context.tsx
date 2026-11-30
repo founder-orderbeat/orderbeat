@@ -20,7 +20,7 @@ interface AuthContextValue {
   logout: (pendingWalCount: number, force?: boolean) => Promise<void>;
 }
 
-const STORAGE_KEY = "quicksilver_web_session_v2";
+const STORAGE_KEY = "orderbeat_web_session_v2";
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {

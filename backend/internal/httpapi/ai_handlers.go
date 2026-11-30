@@ -6,8 +6,8 @@ import (
 	"net/http"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/quicksilver/backend-api/backend/internal/ai"
-	"github.com/quicksilver/backend-api/backend/internal/auth"
+	"github.com/orderbeat/backend-api/backend/internal/ai"
+	"github.com/orderbeat/backend-api/backend/internal/auth"
 )
 
 func (s *Server) handleAIDraftOrder(w http.ResponseWriter, r *http.Request) {

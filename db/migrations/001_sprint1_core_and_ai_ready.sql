@@ -1,4 +1,4 @@
--- Project Quicksilver — Sprint 1: PostgreSQL 16 Core Schema, AI-Ready Foundations, RLS & Audit Logs
+-- OrderBeat — Sprint 1: PostgreSQL 16 Core Schema, AI-Ready Foundations, RLS & Audit Logs
 -- Target: PostgreSQL 16+
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";

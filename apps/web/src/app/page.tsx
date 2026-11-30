@@ -70,8 +70,8 @@ export default function LoginPage() {
             Q
           </div>
           <div>
-            <div className="text-lg font-bold">Project Quicksilver</div>
-            <div className="text-xs text-teal-300">TallyFlow Agentic Distribution Platform</div>
+            <div className="text-lg font-bold">OrderBeat</div>
+            <div className="text-xs text-teal-300">AI Distribution Platform for Tally</div>
           </div>
         </div>
 

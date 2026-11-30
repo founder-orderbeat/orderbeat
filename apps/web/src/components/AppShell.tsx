@@ -119,8 +119,8 @@ export function AppShell({
               Q
             </div>
             <div>
-              <div className="text-sm font-bold leading-none">Quicksilver</div>
-              <div className="mt-0.5 text-[11px] text-teal-300">TallyFlow Agentic</div>
+              <div className="text-sm font-bold leading-none">OrderBeat</div>
+              <div className="mt-0.5 text-[11px] text-teal-300">AI Distribution for Tally</div>
             </div>
           </Link>
           <button

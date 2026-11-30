@@ -1,13 +1,8 @@
 {
-  "/_not-found/page": "app/_not-found/page.js",
-  "/ops/directory/page": "app/ops/directory/page.js",
-  "/ops/presence/page": "app/ops/presence/page.js",
-  "/ops/page": "app/ops/page.js",
-  "/page": "app/page.js",
-  "/admin/page": "app/admin/page.js",
-  "/ops/routes/page": "app/ops/routes/page.js",
   "/sandbox/page": "app/sandbox/page.js",
-  "/ops/sync/page": "app/ops/sync/page.js",
-  "/ops/ai/page": "app/ops/ai/page.js",
-  "/super-admin/page": "app/super-admin/page.js"
+  "/super-admin/page": "app/super-admin/page.js",
+  "/ops/presence/page": "app/ops/presence/page.js",
+  "/page": "app/page.js",
+  "/ops/page": "app/ops/page.js",
+  "/ops/sync/page": "app/ops/sync/page.js"
 }

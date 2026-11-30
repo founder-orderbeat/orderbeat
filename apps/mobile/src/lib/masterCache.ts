@@ -43,7 +43,7 @@ export interface BootstrapBundle {
 export class SQLiteMasterCache {
   private dbPromise: Promise<SQLite.SQLiteDatabase>;
 
-  constructor(dbName = "quicksilver_wal_v1.db") {
+  constructor(dbName = "orderbeat_wal_v1.db") {
     this.dbPromise = this.init(dbName);
   }
 

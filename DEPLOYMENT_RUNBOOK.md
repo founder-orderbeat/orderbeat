@@ -1,7 +1,7 @@
-# Project Quicksilver (TallyFlow Agentic) — Full-Stack Solution Runbook (`EDD-2026-001 v13.27`)
+# OrderBeat — Full-Stack Solution Runbook (`EDD-2026-001 v13.27`)
 
 ## Architecture & Modules
-- `db/migrations/` & `db/seeds/` — PostgreSQL 16+ **35-table schema** (`001` + `002`) with Row-Level Security (`app.current_company_id`) on 33 tenant tables, `quicksilver_app` non-superuser role, and 2-tenant dev seeds (`ACME26`, `SISTERS26`).
+- `db/migrations/` & `db/seeds/` — PostgreSQL 16+ **35-table schema** (`001` + `002`) with Row-Level Security (`app.current_company_id`) on 33 tenant tables, `orderbeat_app` non-superuser role, and 2-tenant dev seeds (`ACME26`, `SISTERS26`).
 - `backend/` — Modular Go API (`:8080`) organized for microservice extraction:
   - `internal/config` — Environment & Gemini/Licensing configuration
   - `internal/db` — `pgxpool` + `WithTenantTx` RLS wrapper + append-only `audit_events`
@@ -17,7 +17,7 @@
 ## Quick Start (macOS)
 1. **Apply DB migrations & seeds**:
    ```sh
-   createdb quicksilver_dev
+   createdb orderbeat_dev
    make migrate && make seed
    ```
 2. **Run all verification suites**:

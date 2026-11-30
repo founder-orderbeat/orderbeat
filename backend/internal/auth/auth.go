@@ -17,8 +17,8 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/quicksilver/backend-api/backend/internal/config"
-	"github.com/quicksilver/backend-api/backend/internal/db"
+	"github.com/orderbeat/backend-api/backend/internal/config"
+	"github.com/orderbeat/backend-api/backend/internal/db"
 )
 
 var (

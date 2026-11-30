@@ -10,9 +10,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/quicksilver/backend-api/backend/internal/auth"
-	"github.com/quicksilver/backend-api/backend/internal/db"
-	"github.com/quicksilver/backend-api/backend/internal/rules"
+	"github.com/orderbeat/backend-api/backend/internal/auth"
+	"github.com/orderbeat/backend-api/backend/internal/db"
+	"github.com/orderbeat/backend-api/backend/internal/rules"
 )
 
 func (s *Server) ensureWritableCompany(r *http.Request, tx pgx.Tx, companyID string) (string, error) {

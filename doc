@@ -1,6 +1,6 @@
-Project Quicksilver (TallyFlow Agentic) — Running Sprint 1 on macOS
+OrderBeat — Running Sprint 1 on macOS
 Overview
-This guide explains how to set up, run, and verify the Project Quicksilver (TallyFlow Agentic v13.27) Sprint 1 complete suite locally on macOS, including PostgreSQL 16, the Go AGENT_LAN outbound sync worker, the Go backend API, a local mock Tally listener on :9000, and all three interactive Web and Mobile HTML prototypes.
+This guide explains how to set up, run, and verify the OrderBeat (v13.27) Sprint 1 complete suite locally on macOS, including PostgreSQL 16, the Go AGENT_LAN outbound sync worker, the Go backend API, a local mock Tally listener on :9000, and all three interactive Web and Mobile HTML prototypes.
 
 
 1. Prerequisites on macOS
@@ -18,22 +18,22 @@ Verification: Run psql --version and go version to confirm both tools print vali
 
 
 2. Unpack & Apply the PostgreSQL 16 Schema
-Extract Project_Quicksilver_v13_27_Sprint1_Full_Suite.zip (or Project_Quicksilver_Sprint1_Complete_Bundle.zip) into your working directory (for example ~/Documents/Project_tallyflow or ~/quicksilver-sprint1) and change into it:
+Extract OrderBeat_v13_27_Sprint1_Full_Suite.zip (or OrderBeat_Sprint1_Complete_Bundle.zip) into your working directory (for example ~/Documents/orderbeat or ~/orderbeat-sprint1) and change into it:
 
 
-mkdir -p ~/quicksilver-sprint1
-unzip Project_Quicksilver_v13_27_Sprint1_Full_Suite.zip -d ~/quicksilver-sprint1
-cd ~/quicksilver-sprint1
+mkdir -p ~/orderbeat-sprint1
+unzip OrderBeat_v13_27_Sprint1_Full_Suite.zip -d ~/orderbeat-sprint1
+cd ~/orderbeat-sprint1
 
 Create a local development database and run the Sprint 1 migration script:
 
 
-createdb quicksilver_dev
-psql -d quicksilver_dev -f db/migrations/001_sprint1_core_and_ai_ready.sql
+createdb orderbeat_dev
+psql -d orderbeat_dev -f db/migrations/001_sprint1_core_and_ai_ready.sql
 
-(If createdb reports a role mismatch, run createdb -U $(whoami) quicksilver_dev or create a postgres superuser role first. If you already created tallyflow_dev, you can continue using it.)
+(If createdb reports a role mismatch, run createdb -U $(whoami) orderbeat_dev or create a postgres superuser role first. If you already created orderbeat_dev, you can continue using it.)
 
-Verification: Run psql -d quicksilver_dev -c "\dt" and verify that tables including companies, users (with can_manage_sync), user_devices, user_sessions, field_shifts, master_aliases, parties, stock_items, stock_batches, vouchers, sync_stream_watermarks, sync_conflicts, sync_dlq, and audit_events are listed.
+Verification: Run psql -d orderbeat_dev -c "\dt" and verify that tables including companies, users (with can_manage_sync), user_devices, user_sessions, field_shifts, master_aliases, parties, stock_items, stock_batches, vouchers, sync_stream_watermarks, sync_conflicts, sync_dlq, and audit_events are listed.
 
 
 3. Run the Go Backend, AGENT_LAN & Optional Mock Tally (:9000)
@@ -44,7 +44,7 @@ cd backend
 go mod tidy
 go run .
 
-Verification: Run curl -s http://localhost:8080/healthz and confirm it returns {"last_heartbeat":...,"latest_alter_id":48963,"service":"quicksilver-backend-api","status":"ok"}. The backend exposes:
+Verification: Run curl -s http://localhost:8080/healthz and confirm it returns {"last_heartbeat":...,"latest_alter_id":48963,"service":"orderbeat-backend-api","status":"ok"}. The backend exposes:
 GET /healthz
 POST /v1/sync/heartbeat
 POST /v1/sync/vouchers/idempotent

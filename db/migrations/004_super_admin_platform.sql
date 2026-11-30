@@ -1,4 +1,4 @@
--- Migration 004: Platform Super Admin role & Quicksilver Platform HQ workspace
+-- Migration 004: Platform Super Admin role & OrderBeat Platform HQ workspace
 
 BEGIN;
 
@@ -13,7 +13,7 @@ INSERT INTO companies (
     '00000000-0000-0000-0000-0000000000ff',
     'QS-PLATFORM',
     'QS-PLATFORM',
-    'Quicksilver Platform HQ',
+    'OrderBeat Platform HQ',
     'FY 2026-27',
     '29',
     TRUE,
@@ -32,7 +32,7 @@ INSERT INTO users (id, company_id, full_name, phone_e164, role, can_manage_sync,
 VALUES (
     '00000000-0000-0000-0000-0000000000fe',
     '00000000-0000-0000-0000-0000000000ff',
-    'Quicksilver Platform Owner',
+    'OrderBeat Platform Owner',
     '+91-90000-00001',
     'SUPER_ADMIN',
     TRUE,

@@ -7,7 +7,7 @@ import (
 )
 
 const (
-	defaultDevJWTSecret  = "quicksilver-dev-jwt-secret-change-in-prod"
+	defaultDevJWTSecret  = "orderbeat-dev-jwt-secret-change-in-prod"
 	defaultDevAgentToken = "dev-lan-token"
 )
 
@@ -43,7 +43,7 @@ func Load() Config {
 	}
 	return Config{
 		Port:                getenvDefault("PORT", "8080"),
-		DatabaseURL:         getenvDefault("DATABASE_URL", "postgres://quicksilver_app:quicksilver_dev_pw@127.0.0.1:5432/quicksilver_dev?sslmode=disable"),
+		DatabaseURL:         getenvDefault("DATABASE_URL", "postgres://orderbeat_app:orderbeat_dev_pw@127.0.0.1:5432/orderbeat_dev?sslmode=disable"),
 		JWTSecret:           getenvDefault("JWT_SECRET", defaultDevJWTSecret),
 		AgentLANToken:       getenvDefault("AGENT_LAN_TOKEN", defaultDevAgentToken),
 		AppEnv:              getenvDefault("APP_ENV", "dev"),
@@ -60,7 +60,7 @@ func Load() Config {
 		AnthropicModel:      getenvDefault("ANTHROPIC_MODEL", "claude-3-5-sonnet-latest"),
 		CORSAllowedOrigins:  origins,
 		SMSWebhookURL:       os.Getenv("SMS_WEBHOOK_URL"),
-		MediaDir:            getenvDefault("MEDIA_DIR", "/tmp/quicksilver_media"),
+		MediaDir:            getenvDefault("MEDIA_DIR", "/tmp/orderbeat_media"),
 	}
 }
 

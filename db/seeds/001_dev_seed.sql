@@ -1,4 +1,4 @@
--- Project Quicksilver — Synthetic Multi-Tenant Dev Seed Data (2 Tenants for RLS & E2E Testing)
+-- OrderBeat — Synthetic Multi-Tenant Dev Seed Data (2 Tenants for RLS & E2E Testing)
 
 INSERT INTO companies (id, code, workspace_code, legal_name, fy_label, tally_company_guid, state_code, is_read_only, retailer_portal_enabled, ai_credit_balance)
 VALUES

@@ -12,9 +12,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/quicksilver/backend-api/backend/internal/auth"
-	"github.com/quicksilver/backend-api/backend/internal/db"
-	"github.com/quicksilver/backend-api/backend/internal/licensing"
+	"github.com/orderbeat/backend-api/backend/internal/auth"
+	"github.com/orderbeat/backend-api/backend/internal/db"
+	"github.com/orderbeat/backend-api/backend/internal/licensing"
 )
 
 func canManageSync(c *auth.Claims) bool {
@@ -1518,4 +1518,42 @@ func (s *Server) handleAdminFYSplit(w http.ResponseWriter, r *http.Request, clai
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"split_id": splitID, "status": "COMPLETED"})
+}
+
+
+func (s *Server) handleAdminCompanies(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if claims.Role != "ADMIN" && claims.Role != "SUPER_ADMIN" {
+		writeError(w, http.StatusForbidden, "admin role required")
+		return
+	}
+	type companyDTO struct {
+		ID            string `json:"id"`
+		LegalName     string `json:"legal_name"`
+		WorkspaceCode string `json:"workspace_code"`
+		GSTIN         string `json:"company_gstin"`
+	}
+	out := make([]companyDTO, 0)
+	rows, err := s.Store.Pool.Query(r.Context(), `
+		SELECT id::text, COALESCE(legal_name,''), COALESCE(workspace_code,''), COALESCE(company_gstin,'')
+		FROM companies
+		ORDER BY legal_name
+	`)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var c companyDTO
+		if err := rows.Scan(&c.ID, &c.LegalName, &c.WorkspaceCode, &c.GSTIN); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		out = append(out, c)
+	}
+	if err := rows.Err(); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": out})
 }

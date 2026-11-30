@@ -149,7 +149,54 @@ const DEFAULT_LEDGER_MAPPINGS: LedgerMappings = {
 export default function AdminConsolePage() {
   const router = useRouter();
   const { session, loading } = useAuth();
-  const [tab, setTab] = useState<"policies" | "users" | "keys" | "licensing">("policies");
+  // Tenant tabs: companies, sync, users, field_pol, analytics, billing
+  // Super-admin tabs: tenants, usage, renewals, flags_sa, tcp
+  type TenantTab = "companies" | "sync" | "users" | "field_pol" | "analytics" | "billing";
+  type SuperTab = "tenants" | "usage" | "renewals" | "flags_sa" | "tcp";
+  type AdminTab = TenantTab | SuperTab;
+  const [tab, setTab] = useState<AdminTab>("companies");
+  const isSuper = session?.role === "SUPER_ADMIN";
+  const [companies, setCompanies] = useState<any[]>([]);
+  const [tenants, setTenants] = useState<any[]>([]);
+
+  // Sync tab with URL query param
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const q = params.get("tab");
+      if (q && ["companies","sync","users","field_pol","analytics","billing","tenants","usage","renewals","flags_sa","tcp"].includes(q)) {
+        setTab(q as any);
+      }
+    }
+  }, []);
+
+  const changeTab = (t: AdminTab) => {
+    setTab(t);
+    router.replace(`?tab=${t}`);
+  };
+
+  // Load role-based data (companies or tenants)
+  const loadRoleData = useCallback(async () => {
+    if (!session) return;
+    const tk = session.access_token;
+    if (session.role === "SUPER_ADMIN") {
+      try {
+        const res = await apiFetch<{ items: any[] }>("/v1/super-admin/tenants", {}, tk);
+        setTenants(res.items || []);
+      } catch { /* ignore */ }
+    } else {
+      try {
+        const res = await apiFetch<{ items: any[] }>("/v1/admin/companies", {}, tk);
+        setCompanies(res.items || []);
+      } catch { /* ignore */ }
+    }
+  }, [session]);
+
+  useEffect(() => {
+    if (!loading && session) {
+      void loadRoleData();
+    }
+  }, [loading, session, loadRoleData]);
   const [toast, setToast] = useState("");
   const [copiedEnv, setCopiedEnv] = useState(false);
 
@@ -334,17 +381,18 @@ export default function AdminConsolePage() {
     >
       <div className="space-y-6">
         <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2 text-xs font-semibold">
-          {(
-            [
+          {([
               ["policies", "1. Tally Sync Config, Policies & Aliases"],
               ["users", "2. Users, Roles, Sync Delegation & Devices"],
               ["keys", "3. AGENT_LAN Setup & API Keys"],
               ["licensing", "4. Hybrid Licensing"],
-            ] as const
-          ).map(([k, lbl]) => (
+              ...(isSuper
+                ? [["tenants", "5. Tenants"]]
+                : [["companies", "5. Companies"]]),
+            ] as [string, string][]).map(([k, lbl]) => (
             <button
               key={k}
-              onClick={() => setTab(k)}
+              onClick={() => changeTab(k as any)}
               className={`rounded-lg px-3.5 py-2 ${
                 tab === k ? "bg-[#0f2744] text-white" : "bg-white text-slate-600 hover:bg-slate-100"
               }`}
@@ -1123,7 +1171,7 @@ export default function AdminConsolePage() {
                 <Crown className="h-4 w-4 text-teal-700" /> Tenant Scope &amp; Platform Governance
               </div>
               <p className="text-slate-600">
-                Multi-tenant provisioning, AI credit top-ups, retailer portal activation, and Ed25519 license signing are isolated to the Quicksilver Platform Operator console (
+                Multi-tenant provisioning, AI credit top-ups, retailer portal activation, and Ed25519 license signing are isolated to the OrderBeat Platform Operator console (
                 <span className="font-mono font-semibold">QS-PLATFORM</span>).
               </p>
               <div className="rounded-xl bg-slate-50 p-3 text-[11px] text-slate-600">
@@ -1139,6 +1187,72 @@ export default function AdminConsolePage() {
                 </Link>
               )}
             </div>
+          </div>
+        )}
+
+        {tab === "companies" && (
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs">
+            <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744] mb-4">
+              <Users className="h-4 w-4 text-teal-700" /> Companies
+            </div>
+            {companies.length === 0 ? (
+              <p className="text-slate-500">No companies found.</p>
+            ) : (
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-500">
+                    <th className="pb-2 pr-4">Legal Name</th>
+                    <th className="pb-2 pr-4">Workspace</th>
+                    <th className="pb-2 pr-4">GSTIN</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {companies.map((c: any) => (
+                    <tr key={c.id} className="border-b border-slate-100">
+                      <td className="py-2 pr-4 font-medium">{c.legal_name}</td>
+                      <td className="py-2 pr-4 font-mono text-slate-600">{c.workspace_code}</td>
+                      <td className="py-2 pr-4 font-mono">{c.company_gstin || "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
+
+        {tab === "tenants" && (
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs">
+            <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744] mb-4">
+              <Crown className="h-4 w-4 text-teal-700" /> Tenants
+            </div>
+            {tenants.length === 0 ? (
+              <p className="text-slate-500">No tenants found.</p>
+            ) : (
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-500">
+                    <th className="pb-2 pr-4">Tenant Name</th>
+                    <th className="pb-2 pr-4">Workspace</th>
+                    <th className="pb-2 pr-4">Status</th>
+                    <th className="pb-2 pr-4">Plan</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tenants.map((t: any) => (
+                    <tr key={t.id} className="border-b border-slate-100">
+                      <td className="py-2 pr-4 font-medium">{t.legal_name || t.name}</td>
+                      <td className="py-2 pr-4 font-mono text-slate-600">{t.workspace_code}</td>
+                      <td className="py-2 pr-4">
+                        <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${t.status === "ACTIVE" ? "bg-green-100 text-green-700" : "bg-slate-100 text-slate-600"}`}>
+                          {t.status}
+                        </span>
+                      </td>
+                      <td className="py-2 pr-4">{t.plan_tier || "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
         )}
       </div>

@@ -15,7 +15,7 @@ import {
   RetailerFlagScreen,
 } from "./src/screens/PersonaScreens";
 
-const SESSION_KEY = "quicksilver_mobile_session_v2";
+const SESSION_KEY = "orderbeat_mobile_session_v2";
 
 export default function App() {
   const [session, setSession] = useState<MobileSession | null>(null);

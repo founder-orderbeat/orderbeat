@@ -1,5 +1,5 @@
 PSQL ?= /opt/homebrew/opt/postgresql@16/bin/psql
-DB_NAME ?= quicksilver_dev
+DB_NAME ?= orderbeat_dev
 
 .PHONY: migrate seed test-go test-web test-mobile test-all dev-api dev-agent dev-web dev-mobile dev-mock-tally
 

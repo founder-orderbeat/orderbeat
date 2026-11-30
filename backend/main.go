@@ -8,9 +8,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/quicksilver/backend-api/backend/internal/config"
-	"github.com/quicksilver/backend-api/backend/internal/db"
-	"github.com/quicksilver/backend-api/backend/internal/httpapi"
+	"github.com/orderbeat/backend-api/backend/internal/config"
+	"github.com/orderbeat/backend-api/backend/internal/db"
+	"github.com/orderbeat/backend-api/backend/internal/httpapi"
 )
 
 func main() {
@@ -35,7 +35,7 @@ func main() {
 	}
 
 	go func() {
-		log.Printf("[BACKEND_API] Project Quicksilver listening on :%s (env=%s)", cfg.Port, cfg.AppEnv)
+		log.Printf("[BACKEND_API] OrderBeat listening on :%s (env=%s)", cfg.Port, cfg.AppEnv)
 		if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("[BACKEND_API] listen error: %v", err)
 		}

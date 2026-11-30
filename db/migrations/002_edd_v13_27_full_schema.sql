@@ -1,4 +1,4 @@
--- Project Quicksilver (TallyFlow Agentic) — EDD-2026-001 v13.27 Full 35-Table Schema Completion
+-- OrderBeat — EDD-2026-001 v13.27 Full 35-Table Schema Completion
 -- Extends 001_sprint1_core_and_ai_ready.sql (14 tables) with 21 domain, licensing, route, POD, AI, and auth tables.
 -- Target: PostgreSQL 16+
 
@@ -397,14 +397,14 @@ $$;
 -- Create a non-superuser application role so PostgreSQL RLS is strictly enforced in app connections & tests
 DO $$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'quicksilver_app') THEN
-        CREATE ROLE quicksilver_app LOGIN PASSWORD 'quicksilver_dev_pw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'orderbeat_app') THEN
+        CREATE ROLE orderbeat_app LOGIN PASSWORD 'orderbeat_dev_pw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
     END IF;
 END
 $$;
 
-GRANT USAGE ON SCHEMA public TO quicksilver_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO quicksilver_app;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO quicksilver_app;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO quicksilver_app;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO quicksilver_app;
+GRANT USAGE ON SCHEMA public TO orderbeat_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO orderbeat_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO orderbeat_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO orderbeat_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO orderbeat_app;

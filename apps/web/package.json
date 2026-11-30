@@ -1,5 +1,5 @@
 {
-  "name": "@quicksilver/web",
+  "name": "@orderbeat/web",
   "version": "0.1.0",
   "private": true,
   "scripts": {

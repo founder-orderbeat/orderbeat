@@ -467,7 +467,7 @@ export default function OpsDirectoryPage() {
               </div>
 
               <div className="border-t border-slate-200 pt-3 text-[10px] text-slate-500">
-                Computer-generated document synced via Project Quicksilver TallyFlow. Authorised Signatory ({session.full_name}).
+                Computer-generated document synced via OrderBeat. Authorised Signatory ({session.full_name}).
               </div>
             </div>
           </div>

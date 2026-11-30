@@ -155,9 +155,9 @@ func TestBuildItemizedImportXMLAndMasterDeltaPull(t *testing.T) {
 		switch {
 		case strings.Contains(body, "CompanyInfo"):
 			_, _ = w.Write([]byte(`<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER></ENVELOPE>`))
-		case strings.Contains(body, "QuicksilverDeltaLedgers"):
+		case strings.Contains(body, "OrderBeatDeltaLedgers"):
 			_, _ = w.Write([]byte(`<ENVELOPE><BODY><DATA><COLLECTION><LEDGER><GUID>G-L1</GUID><ALTERID>49200</ALTERID><NAME>Deccan Traders</NAME><PARENT>Sundry Debtors</PARENT><CREDITLIMIT>80000</CREDITLIMIT></LEDGER></COLLECTION></DATA></BODY></ENVELOPE>`))
-		case strings.Contains(body, "QuicksilverDeltaItems"):
+		case strings.Contains(body, "OrderBeatDeltaItems"):
 			_, _ = w.Write([]byte(`<ENVELOPE><BODY><DATA><COLLECTION><STOCKITEM><GUID>G-I1</GUID><ALTERID>49201</ALTERID><NAME>Cardamom Pods 1kg</NAME><PARENT>Spices</PARENT><GSTRATE>5</GSTRATE><STANDARDPRICE>650</STANDARDPRICE></STOCKITEM></COLLECTION></DATA></BODY></ENVELOPE>`))
 		default:
 			_, _ = w.Write([]byte(`<ENVELOPE><BODY><DATA><COLLECTION></COLLECTION></DATA></BODY></ENVELOPE>`))

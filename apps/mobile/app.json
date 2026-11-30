@@ -1,7 +1,7 @@
 {
   "expo": {
-    "name": "Quicksilver TallyFlow",
-    "slug": "quicksilver-tallyflow",
+    "name": "OrderBeat",
+    "slug": "orderbeat",
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
