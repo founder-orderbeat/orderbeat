@@ -683,6 +683,7 @@ func (s *Server) handleSuperAdminTenants(w http.ResponseWriter, r *http.Request,
 			IsReadOnly            *bool   `json:"is_read_only"`
 			LicenseStatus         *string `json:"license_status"`
 			AddAICredits          int     `json:"add_ai_credits"`
+			AddWACredits          int     `json:"add_wa_credits"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.CompanyID == "" {
 			writeError(w, http.StatusBadRequest, "company_id required")
@@ -693,36 +694,58 @@ func (s *Server) handleSuperAdminTenants(w http.ResponseWriter, r *http.Request,
 			SET retailer_portal_enabled = COALESCE($2, retailer_portal_enabled),
 			    is_read_only = COALESCE($3, is_read_only),
 			    license_status = COALESCE(NULLIF($4,''), license_status),
-			    ai_credit_balance = ai_credit_balance + $5
+			    ai_credit_balance = ai_credit_balance + $5,
+			    wa_credit_balance = wa_credit_balance + $6
 			WHERE id = $1
-		`, in.CompanyID, in.RetailerPortalEnabled, in.IsReadOnly, strings.TrimSpace(derefStr(in.LicenseStatus)), in.AddAICredits)
+		`, in.CompanyID, in.RetailerPortalEnabled, in.IsReadOnly, strings.TrimSpace(derefStr(in.LicenseStatus)), in.AddAICredits, in.AddWACredits)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
+		}
+		if in.AddAICredits > 0 || in.AddWACredits > 0 {
+			_ = s.Store.WithTenantTx(r.Context(), in.CompanyID, func(tx pgx.Tx) error {
+				for typ, n := range map[string]int{"AI": in.AddAICredits, "WHATSAPP": in.AddWACredits} {
+					if n > 0 {
+						if _, err := tx.Exec(r.Context(), `
+							INSERT INTO credit_pack_ledger (company_id, credit_type, credits, source, created_by)
+							VALUES ($1,$2,$3,'PLATFORM_GRANT',$4)
+						`, in.CompanyID, typ, n, claims.UserID); err != nil {
+							return err
+						}
+					}
+				}
+				return nil
+			})
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"company_id": in.CompanyID, "updated": true})
 		return
 	}
 
 	type tenantDTO struct {
-		ID                      string `json:"id"`
-		WorkspaceCode           string `json:"workspace_code"`
-		LegalName               string `json:"legal_name"`
-		FYLabel                 string `json:"fy_label"`
-		IsReadOnly              bool   `json:"is_read_only"`
-		RetailerPortalEnabled   bool   `json:"retailer_portal_enabled"`
-		AICreditBalance         int    `json:"ai_credit_balance"`
-		LicenseStatus           string `json:"license_status"`
-		ActiveUsersCount        int    `json:"active_users_count"`
-		CommittedVouchersCount  int    `json:"committed_vouchers_count"`
-		PlanTier                string `json:"plan_tier"`
-		DeploymentMode          string `json:"deployment_mode"`
-		MaxActiveUsers          int    `json:"max_active_users"`
-		LicenseExpiresAt        string `json:"license_expires_at,omitempty"`
-		IsPlatformHQ            bool   `json:"is_platform_hq"`
+		ID                     string `json:"id"`
+		WorkspaceCode          string `json:"workspace_code"`
+		LegalName              string `json:"legal_name"`
+		FYLabel                string `json:"fy_label"`
+		IsReadOnly             bool   `json:"is_read_only"`
+		RetailerPortalEnabled  bool   `json:"retailer_portal_enabled"`
+		AICreditBalance        int    `json:"ai_credit_balance"`
+		LicenseStatus          string `json:"license_status"`
+		ActiveUsersCount       int    `json:"active_users_count"`
+		CommittedVouchersCount int    `json:"committed_vouchers_count"`
+		PlanTier               string `json:"plan_tier"`
+		DeploymentMode         string `json:"deployment_mode"`
+		MaxActiveUsers         int    `json:"max_active_users"`
+		LicenseExpiresAt       string `json:"license_expires_at,omitempty"`
+		IsPlatformHQ           bool   `json:"is_platform_hq"`
+		WACreditBalance        int    `json:"wa_credit_balance"`
+		TrialEndsAt            string `json:"trial_ends_at,omitempty"`
+		OTAChannel             string `json:"ota_channel"`
+		AgentLastSeenAt        string `json:"agent_last_seen_at,omitempty"`
+		SyncHalted             bool   `json:"sync_halted"`
 	}
 	rows, err := s.Store.Pool.Query(r.Context(), `
-		SELECT id::text, COALESCE(workspace_code, code), legal_name, fy_label, is_read_only, retailer_portal_enabled, ai_credit_balance, license_status
+		SELECT id::text, COALESCE(workspace_code, code), legal_name, fy_label, is_read_only, retailer_portal_enabled, ai_credit_balance, license_status,
+		       wa_credit_balance, COALESCE(trial_ends_at::text, ''), sync_halted
 		FROM companies ORDER BY (COALESCE(workspace_code, code) = 'QS-PLATFORM') ASC, legal_name ASC
 	`)
 	if err != nil {
@@ -733,7 +756,7 @@ func (s *Server) handleSuperAdminTenants(w http.ResponseWriter, r *http.Request,
 	out := make([]tenantDTO, 0)
 	for rows.Next() {
 		var t tenantDTO
-		if err := rows.Scan(&t.ID, &t.WorkspaceCode, &t.LegalName, &t.FYLabel, &t.IsReadOnly, &t.RetailerPortalEnabled, &t.AICreditBalance, &t.LicenseStatus); err != nil {
+		if err := rows.Scan(&t.ID, &t.WorkspaceCode, &t.LegalName, &t.FYLabel, &t.IsReadOnly, &t.RetailerPortalEnabled, &t.AICreditBalance, &t.LicenseStatus, &t.WACreditBalance, &t.TrialEndsAt, &t.SyncHalted); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -745,9 +768,10 @@ func (s *Server) handleSuperAdminTenants(w http.ResponseWriter, r *http.Request,
 			_ = tx.QueryRow(r.Context(), `SELECT count(*) FROM users WHERE status = 'ACTIVE'`).Scan(&out[i].ActiveUsersCount)
 			_ = tx.QueryRow(r.Context(), `SELECT count(*) FROM vouchers WHERE workflow_state = 'COMMITTED'`).Scan(&out[i].CommittedVouchersCount)
 			_ = tx.QueryRow(r.Context(), `
-				SELECT COALESCE(plan_tier, ''), COALESCE(deployment_mode, ''), COALESCE(max_active_users, 0), COALESCE(expires_at::text, '')
+				SELECT COALESCE(plan_tier, ''), COALESCE(deployment_mode, ''), COALESCE(max_active_users, 0), COALESCE(expires_at::text, ''), ota_channel
 				FROM tenant_licenses ORDER BY created_at DESC LIMIT 1
-			`).Scan(&out[i].PlanTier, &out[i].DeploymentMode, &out[i].MaxActiveUsers, &out[i].LicenseExpiresAt)
+			`).Scan(&out[i].PlanTier, &out[i].DeploymentMode, &out[i].MaxActiveUsers, &out[i].LicenseExpiresAt, &out[i].OTAChannel)
+			_ = tx.QueryRow(r.Context(), `SELECT COALESCE(max(last_seen_at)::text, '') FROM agent_credentials WHERE status = 'ACTIVE'`).Scan(&out[i].AgentLastSeenAt)
 			return nil
 		})
 	}

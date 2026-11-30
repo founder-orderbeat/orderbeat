@@ -58,7 +58,7 @@ func (s *Server) handleAIDraftReceipt(w http.ResponseWriter, r *http.Request, cl
 	}
 	res, err := s.AI.DraftReceiptProposal(r.Context(), claims.CompanyID, claims.UserID, req.PromptText)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeAIError(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
@@ -111,7 +111,7 @@ func (s *Server) handleAIGrowthSuggestions(w http.ResponseWriter, r *http.Reques
 func (s *Server) handleAISyncTriage(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
 	proposals, bal, err := s.AI.TriageSyncIssues(r.Context(), claims.CompanyID, claims.UserID)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeAIError(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"proposals": proposals, "ai_credits_after": bal})
@@ -127,7 +127,7 @@ func (s *Server) handleAIAnalyticsQuery(w http.ResponseWriter, r *http.Request, 
 	}
 	res, err := s.AI.QueryAnalyticsChart(r.Context(), claims.CompanyID, claims.UserID, req.PromptText)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeAIError(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
@@ -167,4 +167,13 @@ func (s *Server) handleAIUsage(w http.ResponseWriter, r *http.Request, claims *a
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ai_credit_balance": bal, "recent_usage": rowsOut})
+}
+
+// writeAIError maps credit exhaustion (tenant pool or per-user daily cap) to 402.
+func writeAIError(w http.ResponseWriter, fallback int, err error) {
+	if errors.Is(err, ai.ErrInsufficientCredits) {
+		writeError(w, http.StatusPaymentRequired, err.Error())
+		return
+	}
+	writeError(w, fallback, err.Error())
 }

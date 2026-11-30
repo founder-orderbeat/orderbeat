@@ -1374,11 +1374,17 @@ func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request, claims
 		Role          string `json:"role"`
 		CanManageSync bool   `json:"can_manage_sync"`
 		Status        string `json:"status"`
+		AIDailyCap    *int   `json:"ai_daily_credit_cap"`
+		AIUsedToday   int    `json:"ai_credits_used_today"`
 	}
 	out := make([]userDTO, 0)
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(r.Context(), `
-			SELECT id::text, full_name, phone_e164, COALESCE(email, ''), role, can_manage_sync, status FROM users ORDER BY full_name
+			SELECT u.id::text, u.full_name, u.phone_e164, COALESCE(u.email, ''), u.role, u.can_manage_sync, u.status,
+			       u.ai_daily_credit_cap,
+			       COALESCE((SELECT sum(l.credits_used) FROM ai_usage_ledger l WHERE l.user_id = u.id
+			                 AND l.created_at >= date_trunc('day', NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'), 0)
+			FROM users u ORDER BY u.full_name
 		`)
 		if err != nil {
 			return err
@@ -1386,7 +1392,7 @@ func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request, claims
 		defer rows.Close()
 		for rows.Next() {
 			var u userDTO
-			if err := rows.Scan(&u.ID, &u.FullName, &u.PhoneE164, &u.Email, &u.Role, &u.CanManageSync, &u.Status); err != nil {
+			if err := rows.Scan(&u.ID, &u.FullName, &u.PhoneE164, &u.Email, &u.Role, &u.CanManageSync, &u.Status, &u.AIDailyCap, &u.AIUsedToday); err != nil {
 				return err
 			}
 			out = append(out, u)
@@ -1414,6 +1420,8 @@ func (s *Server) handleAdminPatchUser(w http.ResponseWriter, r *http.Request, cl
 		Status        *string `json:"status"` // ACTIVE | SUSPENDED | INACTIVE
 		CanManageSync *bool   `json:"can_manage_sync"`
 		ForceLogout   bool    `json:"force_logout"`
+		AIDailyCap    *int    `json:"ai_daily_credit_cap"`
+		ClearAICap    bool    `json:"clear_ai_daily_credit_cap"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -1443,6 +1451,10 @@ func (s *Server) handleAdminPatchUser(w http.ResponseWriter, r *http.Request, cl
 			return
 		}
 	}
+	if in.AIDailyCap != nil && (*in.AIDailyCap < 0 || *in.AIDailyCap > 100000) {
+		writeError(w, http.StatusBadRequest, "ai_daily_credit_cap must be between 0 and 100000")
+		return
+	}
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		var prevStatus string
 		if err := tx.QueryRow(r.Context(), `SELECT status FROM users WHERE id = $1`, targetID).Scan(&prevStatus); err != nil {
@@ -1468,6 +1480,11 @@ func (s *Server) handleAdminPatchUser(w http.ResponseWriter, r *http.Request, cl
 			WHERE id = $1
 		`, targetID, derefTrim(in.FullName), derefTrim(in.PhoneE164), in.Email, derefTrim(in.Role), derefTrim(in.Status), in.CanManageSync); err != nil {
 			return err
+		}
+		if in.AIDailyCap != nil || in.ClearAICap {
+			if _, err := tx.Exec(r.Context(), `UPDATE users SET ai_daily_credit_cap = $2 WHERE id = $1`, targetID, in.AIDailyCap); err != nil {
+				return err
+			}
 		}
 		if (in.Status != nil && *in.Status != "ACTIVE") || in.ForceLogout {
 			_, _ = tx.Exec(r.Context(), `UPDATE user_sessions SET state = 'REVOKED', logged_out_at = NOW() WHERE user_id = $1 AND state = 'LOGGED_IN'`, targetID)
@@ -1519,7 +1536,6 @@ func (s *Server) handleAdminFYSplit(w http.ResponseWriter, r *http.Request, clai
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"split_id": splitID, "status": "COMPLETED"})
 }
-
 
 func (s *Server) handleAdminCompanies(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
 	if claims.Role != "ADMIN" && claims.Role != "SUPER_ADMIN" {

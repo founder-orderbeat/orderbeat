@@ -21,6 +21,9 @@ import (
 
 var ErrInsufficientCredits = errors.New("insufficient ai credits for tenant")
 
+// ErrUserAICapExceeded wraps ErrInsufficientCredits so existing handlers return 402.
+var ErrUserAICapExceeded = fmt.Errorf("%w: user's daily AI credit cap reached", ErrInsufficientCredits)
+
 // Provider abstracts LLM calls so internal/ai can be split into a standalone microservice cleanly.
 type Provider interface {
 	Name() string
@@ -319,6 +322,20 @@ func parseOrderFallback(prompt string) llmParsedOrder {
 }
 
 func consumeCreditTx(ctx context.Context, tx pgx.Tx, companyID, userID, opType, modelID string, cost int) (int, error) {
+	if userID != "" {
+		var dailyCap *int
+		_ = tx.QueryRow(ctx, `SELECT ai_daily_credit_cap FROM users WHERE id = $1`, userID).Scan(&dailyCap)
+		if dailyCap != nil {
+			var usedToday int
+			_ = tx.QueryRow(ctx, `
+				SELECT COALESCE(sum(credits_used), 0) FROM ai_usage_ledger
+				WHERE user_id = $1 AND created_at >= date_trunc('day', NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'
+			`, userID).Scan(&usedToday)
+			if usedToday+cost > *dailyCap {
+				return 0, ErrUserAICapExceeded
+			}
+		}
+	}
 	var bal int
 	err := tx.QueryRow(ctx, `
 		UPDATE companies
@@ -504,15 +521,15 @@ func (s *Service) DraftSalesOrder(ctx context.Context, companyID, userID, partyI
 }
 
 type ReceiptKnockOffProposal struct {
-	ProposalID     string  `json:"proposal_id"`
-	WorkflowState  string  `json:"workflow_state"`
-	PartyID        string  `json:"party_id"`
-	PartyName      string  `json:"party_name"`
-	Amount         float64 `json:"amount"`
-	PaymentMode    string  `json:"payment_mode"`
-	AgstRefInvoice string  `json:"agst_ref_number"`
+	ProposalID     string   `json:"proposal_id"`
+	WorkflowState  string   `json:"workflow_state"`
+	PartyID        string   `json:"party_id"`
+	PartyName      string   `json:"party_name"`
+	Amount         float64  `json:"amount"`
+	PaymentMode    string   `json:"payment_mode"`
+	AgstRefInvoice string   `json:"agst_ref_number"`
 	ReasonCodes    []string `json:"reason_codes"`
-	AICreditsAfter int     `json:"ai_credits_after"`
+	AICreditsAfter int      `json:"ai_credits_after"`
 }
 
 func (s *Service) DraftReceiptProposal(ctx context.Context, companyID, userID, prompt string) (*ReceiptKnockOffProposal, error) {

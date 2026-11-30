@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -37,6 +37,8 @@ interface AdminUser {
   role: string;
   can_manage_sync: boolean;
   status: string;
+  ai_daily_credit_cap?: number | null;
+  ai_credits_used_today?: number;
 }
 
 interface DeviceRow {
@@ -202,6 +204,115 @@ interface PlatformTenantRow {
   max_active_users: number;
   license_expires_at?: string;
   is_platform_hq?: boolean;
+  wa_credit_balance?: number;
+  trial_ends_at?: string;
+  ota_channel?: string;
+  agent_last_seen_at?: string;
+  sync_halted?: boolean;
+}
+
+interface PackRow {
+  pack_code: string;
+  credit_type: string;
+  credits: number;
+  price_inr: number;
+  active: boolean;
+}
+
+interface BillingState {
+  ai_credit_balance: number;
+  wa_credit_balance: number;
+  ai_credits_used_30d: number;
+  wa_messages_used_30d: number;
+  trial_ends_at: string;
+  packs: PackRow[];
+  pack_history: { credit_type: string; credits: number; amount_inr: number; source: string; created_at: string }[];
+}
+
+interface PaymentRow {
+  id: string;
+  company_id: string;
+  legal_name?: string;
+  purpose: string;
+  pack_code?: string;
+  renewal_days: number;
+  amount_inr: number;
+  utr_reference: string;
+  status: string;
+  review_note?: string;
+  submitted_at: string;
+  reviewed_at?: string;
+}
+
+interface FlagDef {
+  flag_key: string;
+  description: string;
+  default_enabled: boolean;
+}
+
+interface TenantFlagsRow {
+  company_id: string;
+  legal_name: string;
+  flags: Record<string, boolean>;
+  overrides: Record<string, boolean>;
+}
+
+interface UsageRow {
+  company_id: string;
+  workspace_code: string;
+  legal_name: string;
+  plan_tier: string;
+  active_seats: number;
+  ai_credits_used: number;
+  wa_messages_used: number;
+  storage_mb: number;
+  revenue_inr: number;
+  variable_cost_inr: number;
+  gross_margin_inr: number;
+  gross_margin_pct: number;
+}
+
+interface UsageState {
+  days: number;
+  items: UsageRow[];
+  totals: {
+    active_seats: number;
+    ai_credits_used: number;
+    wa_messages_used: number;
+    revenue_inr: number;
+    variable_cost_inr: number;
+    gross_margin_inr: number;
+    gross_margin_pct: number;
+  };
+}
+
+interface PricingState {
+  unit_costs: Record<string, number>;
+  plan_prices: { plan_tier: string; seat_price_inr_month: number }[];
+  packs: PackRow[];
+}
+
+interface TCPBuild {
+  id: string;
+  version: string;
+  sha256_hex: string;
+  size_bytes: number;
+  signature_b64: string;
+  release_notes: string;
+  channel: string;
+  rollout_percent: number;
+  created_at: string;
+}
+
+const inr = (n: number) => `₹${(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+
+async function fileToBase64(f: File): Promise<string> {
+  const bytes = new Uint8Array(await f.arrayBuffer());
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(bin);
 }
 
 function transportLabel(mode?: string) {
@@ -227,6 +338,27 @@ export default function AdminConsolePage() {
   const [companies, setCompanies] = useState<any[]>([]);
   const [tenants, setTenants] = useState<PlatformTenantRow[]>([]);
   const [aiUsage, setAiUsage] = useState<AIUsageState | null>(null);
+  const [billing, setBilling] = useState<BillingState | null>(null);
+  const [payments, setPayments] = useState<PaymentRow[]>([]);
+  const [tenantFlags, setTenantFlags] = useState<Record<string, boolean>>({});
+  const [payPurpose, setPayPurpose] = useState("AI_PACK");
+  const [payPack, setPayPack] = useState("AI_1K");
+  const [payDays, setPayDays] = useState(365);
+  const [payAmount, setPayAmount] = useState(0);
+  const [payUTR, setPayUTR] = useState("");
+  const [usage, setUsage] = useState<UsageState | null>(null);
+  const [usageDays, setUsageDays] = useState(30);
+  const [pricing, setPricing] = useState<PricingState | null>(null);
+  const [saPayments, setSaPayments] = useState<PaymentRow[]>([]);
+  const [flagDefs, setFlagDefs] = useState<FlagDef[]>([]);
+  const [flagRows, setFlagRows] = useState<TenantFlagsRow[]>([]);
+  const [newFlagKey, setNewFlagKey] = useState("");
+  const [newFlagDesc, setNewFlagDesc] = useState("");
+  const [tcpBuilds, setTcpBuilds] = useState<TCPBuild[]>([]);
+  const [tcpChannels, setTcpChannels] = useState<Record<string, number>>({});
+  const [tcpVersion, setTcpVersion] = useState("");
+  const [tcpNotes, setTcpNotes] = useState("");
+  const [tcpFile, setTcpFile] = useState<File | null>(null);
   const [fromFY, setFromFY] = useState("");
   const [splitDate, setSplitDate] = useState("");
 
@@ -269,11 +401,51 @@ export default function AdminConsolePage() {
     }
   }, [session]);
 
+  const loadSuper = useCallback(async () => {
+    if (!session || session.role !== "SUPER_ADMIN") return;
+    const tk = session.access_token;
+    const [us, pr, pa, fl, tb] = await Promise.allSettled([
+      apiFetch<UsageState>(`/v1/super-admin/usage?days=${usageDays}`, {}, tk),
+      apiFetch<PricingState>("/v1/super-admin/pricing", {}, tk),
+      apiFetch<{ items: PaymentRow[] }>("/v1/super-admin/payments", {}, tk),
+      apiFetch<{ definitions: FlagDef[]; items: TenantFlagsRow[] }>("/v1/super-admin/feature-flags", {}, tk),
+      apiFetch<{ items: TCPBuild[]; tenant_channels: Record<string, number> }>("/v1/super-admin/tcp-builds", {}, tk),
+    ]);
+    if (us.status === "fulfilled") setUsage(us.value);
+    if (pr.status === "fulfilled") setPricing(pr.value);
+    if (pa.status === "fulfilled") setSaPayments(pa.value.items || []);
+    if (fl.status === "fulfilled") {
+      setFlagDefs(fl.value.definitions || []);
+      setFlagRows(fl.value.items || []);
+    }
+    if (tb.status === "fulfilled") {
+      setTcpBuilds(tb.value.items || []);
+      setTcpChannels(tb.value.tenant_channels || {});
+    }
+  }, [session, usageDays]);
+
   useEffect(() => {
     if (!loading && session) {
       void loadRoleData();
+      void loadSuper();
     }
-  }, [loading, session, loadRoleData]);
+  }, [loading, session, loadRoleData, loadSuper]);
+
+  const superCall = useCallback(
+    async (path: string, method: string, body: unknown, okMsg: string) => {
+      if (!session) return;
+      try {
+        await apiFetch(path, { method, body: JSON.stringify(body) }, session.access_token);
+        showToastRef.current(okMsg);
+        void loadRoleData();
+        void loadSuper();
+      } catch (err) {
+        showToastRef.current(err instanceof Error ? err.message : "Request failed");
+      }
+    },
+    [session, loadRoleData, loadSuper]
+  );
+  const showToastRef = useRef<(m: string) => void>(() => {});
   const [toast, setToast] = useState("");
   const [copiedEnv, setCopiedEnv] = useState(false);
 
@@ -313,11 +485,12 @@ export default function AdminConsolePage() {
     setToast(m);
     setTimeout(() => setToast((cur) => (cur === m ? "" : cur)), 3800);
   }, []);
+  showToastRef.current = showToast;
 
   const loadAdmin = useCallback(async () => {
     if (!session) return;
     const tk = session.access_token;
-    const [u, dv, ak, p, l, al, ai] = await Promise.allSettled([
+    const [u, dv, ak, p, l, al, ai, bl, pm, ff] = await Promise.allSettled([
       apiFetch<{ items: AdminUser[] }>("/v1/admin/users", {}, tk),
       apiFetch<{ items: DeviceRow[] }>("/v1/admin/devices", {}, tk),
       apiFetch<{ items: AgentKeyRow[] }>("/v1/admin/agent-keys", {}, tk),
@@ -325,6 +498,9 @@ export default function AdminConsolePage() {
       apiFetch<LicenseState>("/v1/admin/license", {}, tk),
       apiFetch<{ items: AliasRow[] }>("/v1/master-aliases", {}, tk),
       apiFetch<AIUsageState>("/v1/ai/usage", {}, tk),
+      apiFetch<BillingState>("/v1/admin/billing", {}, tk),
+      apiFetch<{ items: PaymentRow[] }>("/v1/admin/payments", {}, tk),
+      apiFetch<{ flags: Record<string, boolean> }>("/v1/admin/feature-flags", {}, tk),
     ]);
     if (u.status === "fulfilled") setUsers(u.value.items || []);
     if (dv.status === "fulfilled") setDevices(dv.value.items || []);
@@ -346,6 +522,9 @@ export default function AdminConsolePage() {
     if (l.status === "fulfilled") setLicense(l.value);
     if (al.status === "fulfilled") setAliases(al.value.items || []);
     if (ai.status === "fulfilled") setAiUsage(ai.value);
+    if (bl.status === "fulfilled") setBilling(bl.value);
+    if (pm.status === "fulfilled") setPayments(pm.value.items || []);
+    if (ff.status === "fulfilled") setTenantFlags(ff.value.flags || {});
   }, [session]);
 
   useEffect(() => {
@@ -1040,12 +1219,28 @@ export default function AdminConsolePage() {
                           </button>
                         </td>
                         <td className="px-3 py-2">
-                          <span
-                            title="Per-user AI caps are not stored yet; this user draws from the tenant AI credit pool."
-                            className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600"
-                          >
-                            TENANT POOL
-                          </span>
+<div className="flex items-center gap-1.5">
+                            <input
+                              key={`${u.id}-${u.ai_daily_credit_cap ?? "none"}`}
+                              type="number"
+                              min={0}
+                              defaultValue={u.ai_daily_credit_cap ?? ""}
+                              placeholder="∞"
+                              title="Daily AI credit cap (blank = no cap, draws from tenant pool)"
+                              onBlur={(e) => {
+                                const raw = e.target.value.trim();
+                                const next = raw === "" ? null : Number(raw);
+                                if (next === (u.ai_daily_credit_cap ?? null)) return;
+                                void patchUser(
+                                  u.id,
+                                  next === null ? { clear_ai_daily_credit_cap: true } : { ai_daily_credit_cap: next },
+                                  next === null ? `Removed AI cap for ${u.full_name}.` : `AI cap for ${u.full_name}: ${next}/day.`
+                                );
+                              }}
+                              className="w-16 rounded border border-slate-300 px-1.5 py-0.5 font-mono text-[11px]"
+                            />
+                            <span className="font-mono text-[10px] text-slate-500">used {u.ai_credits_used_today ?? 0} today</span>
+                          </div>
                         </td>
                         <td className="px-3 py-2">
                           <span
@@ -1379,35 +1574,173 @@ export default function AdminConsolePage() {
         )}
 
         {tab === "billing" && (
-          <div className="grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-              <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
-                <Package className="h-3.5 w-3.5" /> Plan
+          <div className="space-y-6 text-xs">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+                <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                  <Package className="h-3.5 w-3.5" /> Plan
+                </div>
+                <div className="mt-1 font-mono text-lg font-bold text-[#0f2744]">{license?.plan_tier || "DEV"}</div>
+                <div className="text-[11px] text-slate-500">
+                  {license?.deployment_mode || "DEV"} · {license?.status || "UNCONFIGURED"}
+                  {billing?.trial_ends_at ? ` · Trial until ${billing.trial_ends_at.slice(0, 10)}` : ""}
+                </div>
               </div>
-              <div className="mt-1 font-mono text-lg font-bold text-[#0f2744]">{license?.plan_tier || "DEV"}</div>
-              <div className="text-[11px] text-slate-500">{license?.deployment_mode || "DEV"} · {license?.status || "UNCONFIGURED"}</div>
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+                <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                  <Users className="h-3.5 w-3.5" /> Seats
+                </div>
+                <div className="mt-1 font-mono text-lg font-bold text-[#0f2744]">
+                  {license?.active_users_count ?? activeUsersCount} / {license?.max_active_users ?? "∞"}
+                </div>
+              </div>
+              <div className="rounded-2xl border border-teal-200 bg-teal-50 p-4 shadow-xs">
+                <div className="flex items-center gap-1.5 text-[11px] text-teal-800">
+                  <Wallet className="h-3.5 w-3.5" /> AI Credits
+                </div>
+                <div className="mt-1 font-mono text-lg font-bold text-teal-900">{billing?.ai_credit_balance ?? aiUsage?.ai_credit_balance ?? "—"}</div>
+                <div className="text-[11px] text-teal-800">{billing?.ai_credits_used_30d ?? 0} used in last 30 days</div>
+              </div>
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 shadow-xs">
+                <div className="flex items-center gap-1.5 text-[11px] text-emerald-800">
+                  <MessageSquare className="h-3.5 w-3.5" /> WhatsApp Credits
+                </div>
+                <div className="mt-1 font-mono text-lg font-bold text-emerald-900">{billing?.wa_credit_balance ?? "—"}</div>
+                <div className="text-[11px] text-emerald-800">{billing?.wa_messages_used_30d ?? 0} messages in last 30 days</div>
+              </div>
             </div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-              <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
-                <Users className="h-3.5 w-3.5" /> Seats
+
+            <div className="grid gap-6 lg:grid-cols-3">
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!session) return;
+                  try {
+                    await apiFetch(
+                      "/v1/admin/payments",
+                      {
+                        method: "POST",
+                        body: JSON.stringify(
+                          payPurpose === "RENEWAL"
+                            ? { purpose: "RENEWAL", renewal_days: payDays, amount_inr: payAmount, utr_reference: payUTR }
+                            : { purpose: payPurpose, pack_code: payPack, utr_reference: payUTR }
+                        ),
+                      },
+                      session.access_token
+                    );
+                    showToast(`Submitted UTR ${payUTR} for platform approval.`);
+                    setPayUTR("");
+                    void loadAdmin();
+                  } catch (err) {
+                    showToast(err instanceof Error ? err.message : "Payment submission failed");
+                  }
+                }}
+                className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3"
+              >
+                <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
+                  <Wallet className="h-4 w-4 text-teal-700" /> Top-Up Packs &amp; Renewal via NEFT
+                </div>
+                <label className="block font-semibold">
+                  Purpose
+                  <select
+                    value={payPurpose}
+                    onChange={(e) => {
+                      setPayPurpose(e.target.value);
+                      const first = (billing?.packs || []).find(
+                        (p) => p.active && p.credit_type === (e.target.value === "WA_PACK" ? "WHATSAPP" : "AI")
+                      );
+                      if (first) setPayPack(first.pack_code);
+                    }}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 font-normal"
+                  >
+                    <option value="AI_PACK">AI credit pack</option>
+                    <option value="WA_PACK">WhatsApp credit pack</option>
+                    <option value="RENEWAL">Subscription renewal</option>
+                  </select>
+                </label>
+                {payPurpose === "RENEWAL" ? (
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="block font-semibold">
+                      Days
+                      <input type="number" min={1} value={payDays} onChange={(e) => setPayDays(Number(e.target.value))} className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 font-mono font-normal" />
+                    </label>
+                    <label className="block font-semibold">
+                      Amount (₹)
+                      <input type="number" min={1} value={payAmount} onChange={(e) => setPayAmount(Number(e.target.value))} className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 font-mono font-normal" />
+                    </label>
+                  </div>
+                ) : (
+                  <label className="block font-semibold">
+                    Pack
+                    <select value={payPack} onChange={(e) => setPayPack(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 font-normal">
+                      {(billing?.packs || [])
+                        .filter((p) => p.active && p.credit_type === (payPurpose === "WA_PACK" ? "WHATSAPP" : "AI"))
+                        .map((p) => (
+                          <option key={p.pack_code} value={p.pack_code}>
+                            {p.pack_code} · {p.credits.toLocaleString("en-IN")} credits · {inr(p.price_inr)}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                )}
+                <label className="block font-semibold">
+                  NEFT / UTR reference
+                  <input value={payUTR} onChange={(e) => setPayUTR(e.target.value)} placeholder="e.g. HDFCN52026113012345" className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 font-mono font-normal" />
+                </label>
+                <button type="submit" className="rounded-lg bg-[#0f2744] px-4 py-2 font-semibold text-white">
+                  Submit for Approval
+                </button>
+              </form>
+
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3 lg:col-span-2">
+                <div className="text-sm font-bold text-[#0f2744]">Payments &amp; Pack History</div>
+                {payments.length === 0 ? (
+                  <p className="text-slate-500">No NEFT/UTR submissions yet.</p>
+                ) : (
+                  <table className="w-full text-left">
+                    <thead className="text-slate-500">
+                      <tr>
+                        <th className="pb-2 pr-3">Submitted</th>
+                        <th className="pb-2 pr-3">Purpose</th>
+                        <th className="pb-2 pr-3">UTR</th>
+                        <th className="pb-2 pr-3 text-right">Amount</th>
+                        <th className="pb-2">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="font-mono text-[11px]">
+                      {payments.map((p) => (
+                        <tr key={p.id} className="border-t border-slate-100">
+                          <td className="py-1.5 pr-3">{p.submitted_at.slice(0, 10)}</td>
+                          <td className="py-1.5 pr-3">{p.purpose === "RENEWAL" ? `RENEWAL ${p.renewal_days}d` : p.pack_code}</td>
+                          <td className="py-1.5 pr-3">{p.utr_reference}</td>
+                          <td className="py-1.5 pr-3 text-right">{inr(p.amount_inr)}</td>
+                          <td className="py-1.5" title={p.review_note || ""}>{p.status}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+                {(billing?.pack_history || []).length > 0 && (
+                  <div className="space-y-1 font-mono text-[11px] text-slate-600">
+                    {billing!.pack_history.slice(0, 8).map((h, i) => (
+                      <div key={i}>
+                        {h.created_at.slice(0, 10)} · +{h.credits} {h.credit_type} · {h.source}
+                        {h.amount_inr ? ` · ${inr(h.amount_inr)}` : ""}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div className="border-t border-slate-100 pt-3">
+                  <div className="mb-2 font-semibold text-[#0f2744]">Provisioned Modules</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {Object.entries(tenantFlags).map(([k, v]) => (
+                      <span key={k} className={`rounded px-2 py-0.5 font-mono text-[10px] ${v ? "bg-teal-50 text-teal-700" : "bg-slate-100 text-slate-400 line-through"}`}>
+                        {k}
+                      </span>
+                    ))}
+                  </div>
+                </div>
               </div>
-              <div className="mt-1 font-mono text-lg font-bold text-[#0f2744]">
-                {license?.active_users_count ?? activeUsersCount} / {license?.max_active_users ?? "∞"}
-              </div>
-            </div>
-            <div className="rounded-2xl border border-teal-200 bg-teal-50 p-4 shadow-xs">
-              <div className="flex items-center gap-1.5 text-[11px] text-teal-800">
-                <Wallet className="h-3.5 w-3.5" /> AI Credits
-              </div>
-              <div className="mt-1 font-mono text-lg font-bold text-teal-900">{aiUsage ? aiUsage.ai_credit_balance : "—"}</div>
-              <div className="text-[11px] text-teal-800">Top-up packs are added by the platform operator.</div>
-            </div>
-            <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 shadow-xs">
-              <div className="flex items-center gap-1.5 text-[11px] text-emerald-800">
-                <MessageSquare className="h-3.5 w-3.5" /> WhatsApp Credits
-              </div>
-              <div className="mt-1 font-mono text-lg font-bold text-emerald-900">—</div>
-              <div className="text-[11px] text-emerald-800">WhatsApp packs are not provisioned yet.</div>
             </div>
           </div>
         )}
@@ -1493,7 +1826,7 @@ export default function AdminConsolePage() {
           <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs">
             <div className="mb-4 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
-                <Crown className="h-4 w-4 text-teal-700" /> Tenant Directory, Active Seats &amp; Fleet Health ({tenants.length})
+                <Crown className="h-4 w-4 text-teal-700" /> Tenant Directory, Active Seats &amp; Tally Fleet Health ({tenants.length})
               </div>
               <Link href="/super-admin" className="rounded-lg bg-teal-700 px-3 py-1.5 font-semibold text-white hover:bg-teal-800">
                 Onboard / Manage Tenants
@@ -1506,43 +1839,53 @@ export default function AdminConsolePage() {
                 <thead>
                   <tr className="border-b border-slate-200 text-slate-500">
                     <th className="pb-2 pr-4">Tenant</th>
-                    <th className="pb-2 pr-4">Workspace</th>
                     <th className="pb-2 pr-4">Plan</th>
                     <th className="pb-2 pr-4">Seats</th>
                     <th className="pb-2 pr-4">Transport</th>
+                    <th className="pb-2 pr-4">Tally Agent</th>
+                    <th className="pb-2 pr-4 text-right">AI / WA Credits</th>
                     <th className="pb-2 pr-4">Status</th>
+                    <th className="pb-2">Break-Glass</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {tenants.map((t) => (
-                    <tr key={t.id} className="border-b border-slate-100">
-                      <td className="py-2 pr-4 font-medium">
-                        {t.legal_name}
-                        {t.is_platform_hq && (
-                          <span className="ml-1.5 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] text-indigo-700">HQ</span>
-                        )}
-                      </td>
-                      <td className="py-2 pr-4 font-mono text-slate-600">{t.workspace_code}</td>
-                      <td className="py-2 pr-4 font-mono">{t.plan_tier || "—"}</td>
-                      <td className="py-2 pr-4 font-mono">
-                        {t.active_users_count} / {t.max_active_users || "∞"}
-                      </td>
-                      <td className="py-2 pr-4">{transportLabel(t.deployment_mode)}</td>
-                      <td className="py-2 pr-4">
-                        <span
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                            t.is_read_only
-                              ? "bg-rose-100 text-rose-700"
-                              : t.license_status === "ACTIVE"
-                                ? "bg-green-100 text-green-700"
-                                : "bg-amber-100 text-amber-700"
-                          }`}
-                        >
-                          {t.is_read_only ? "READ-ONLY" : t.license_status || "UNLICENSED"}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
+                  {tenants.map((t) => {
+                    const seenH = t.agent_last_seen_at ? (Date.now() - Date.parse(t.agent_last_seen_at)) / 3600000 : null;
+                    return (
+                      <tr key={t.id} className="border-b border-slate-100">
+                        <td className="py-2 pr-4 font-medium">
+                          {t.legal_name}
+                          {t.is_platform_hq && <span className="ml-1.5 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] text-indigo-700">HQ</span>}
+                          <div className="font-mono text-[10px] text-slate-500">{t.workspace_code}</div>
+                        </td>
+                        <td className="py-2 pr-4 font-mono">{t.plan_tier || "—"}</td>
+                        <td className="py-2 pr-4 font-mono">{t.active_users_count} / {t.max_active_users || "∞"}</td>
+                        <td className="py-2 pr-4">{transportLabel(t.deployment_mode)}</td>
+                        <td className="py-2 pr-4">
+                          <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${seenH === null ? "bg-slate-100 text-slate-500" : seenH < 1 ? "bg-green-100 text-green-700" : seenH < 24 ? "bg-amber-100 text-amber-700" : "bg-rose-100 text-rose-700"}`}>
+                            {seenH === null ? "NEVER SEEN" : seenH < 1 ? "ONLINE" : `${Math.round(seenH)}h ago`}
+                          </span>
+                          {t.sync_halted && <span className="ml-1 rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700">SYNC HALTED</span>}
+                        </td>
+                        <td className="py-2 pr-4 text-right font-mono">{t.ai_credit_balance} / {t.wa_credit_balance ?? 0}</td>
+                        <td className="py-2 pr-4">
+                          <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${t.is_read_only ? "bg-rose-100 text-rose-700" : t.license_status === "ACTIVE" ? "bg-green-100 text-green-700" : "bg-amber-100 text-amber-700"}`}>
+                            {t.is_read_only ? "READ-ONLY" : t.license_status || "UNLICENSED"}
+                          </span>
+                        </td>
+                        <td className="py-2">
+                          {!t.is_platform_hq && (
+                            <button
+                              onClick={() => void superCall("/v1/super-admin/tenants", "PATCH", { company_id: t.id, is_read_only: !t.is_read_only }, `${t.is_read_only ? "Unfroze" : "Froze"} ${t.legal_name}.`)}
+                              className="rounded border border-rose-300 px-2 py-0.5 text-[11px] font-semibold text-rose-700"
+                            >
+                              {t.is_read_only ? "Unfreeze" : "Freeze"}
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             )}
@@ -1550,95 +1893,147 @@ export default function AdminConsolePage() {
         )}
 
         {tab === "usage" && (
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-4">
-            <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
-              <BarChart3 className="h-4 w-4 text-teal-700" /> Per-Tenant Usage, Variable Cost &amp; Gross Margin
-            </div>
-            <div className="grid gap-3 sm:grid-cols-3">
-              {[
-                ["Active Seats", String(tenants.reduce((n, t) => n + (t.active_users_count || 0), 0))],
-                ["Committed Vouchers", String(tenants.reduce((n, t) => n + (t.committed_vouchers_count || 0), 0))],
-                ["AI Credits Outstanding", String(tenants.reduce((n, t) => n + (t.ai_credit_balance || 0), 0))],
-              ].map(([lbl, val]) => (
-                <div key={lbl} className="rounded-xl bg-slate-50 p-3">
-                  <div className="text-[11px] text-slate-500">{lbl}</div>
-                  <div className="mt-1 font-mono text-lg font-bold text-[#0f2744]">{val}</div>
+          <div className="space-y-6 text-xs">
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
+                  <BarChart3 className="h-4 w-4 text-teal-700" /> Per-Tenant Usage, Variable AI/WA/Storage Cost &amp; Gross Margin
                 </div>
-              ))}
-            </div>
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 text-slate-500">
-                  <th className="pb-2 pr-4">Tenant</th>
-                  <th className="pb-2 pr-4">Plan</th>
-                  <th className="pb-2 pr-4 text-right">Seats Used</th>
-                  <th className="pb-2 pr-4 text-right">Vouchers</th>
-                  <th className="pb-2 pr-4 text-right">AI Credits Left</th>
-                  <th className="pb-2 pr-4 text-right">Variable Cost</th>
-                  <th className="pb-2 text-right">Gross Margin</th>
-                </tr>
-              </thead>
-              <tbody className="font-mono">
-                {tenants.map((t) => (
-                  <tr key={t.id} className="border-b border-slate-100">
-                    <td className="py-2 pr-4 font-sans font-medium">{t.legal_name}</td>
-                    <td className="py-2 pr-4">{t.plan_tier || "—"}</td>
-                    <td className="py-2 pr-4 text-right">{t.active_users_count}</td>
-                    <td className="py-2 pr-4 text-right">{t.committed_vouchers_count}</td>
-                    <td className="py-2 pr-4 text-right">{t.ai_credit_balance}</td>
-                    <td className="py-2 pr-4 text-right text-slate-400">—</td>
-                    <td className="py-2 text-right text-slate-400">—</td>
-                  </tr>
+                <select value={usageDays} onChange={(e) => setUsageDays(Number(e.target.value))} className="rounded-lg border border-slate-300 px-2 py-1">
+                  {[7, 30, 90, 365].map((d) => (
+                    <option key={d} value={d}>Last {d} days</option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-4">
+                {[
+                  ["Revenue", inr(usage?.totals.revenue_inr ?? 0)],
+                  ["Variable Cost", inr(usage?.totals.variable_cost_inr ?? 0)],
+                  ["Gross Margin", inr(usage?.totals.gross_margin_inr ?? 0)],
+                  ["Margin %", `${(usage?.totals.gross_margin_pct ?? 0).toFixed(1)}%`],
+                ].map(([lbl, val]) => (
+                  <div key={lbl} className="rounded-xl bg-slate-50 p-3">
+                    <div className="text-[11px] text-slate-500">{lbl}</div>
+                    <div className="mt-1 font-mono text-lg font-bold text-[#0f2744]">{val}</div>
+                  </div>
                 ))}
-              </tbody>
-            </table>
-            <p className="text-[11px] text-slate-500">
-              Variable cost and margin need the AI/WhatsApp/storage cost feed, which is not connected yet.
-            </p>
+              </div>
+              <table className="w-full text-left">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-500">
+                    <th className="pb-2 pr-3">Tenant</th>
+                    <th className="pb-2 pr-3">Plan</th>
+                    <th className="pb-2 pr-3 text-right">Seats</th>
+                    <th className="pb-2 pr-3 text-right">AI Credits</th>
+                    <th className="pb-2 pr-3 text-right">WA Msgs</th>
+                    <th className="pb-2 pr-3 text-right">Storage MB</th>
+                    <th className="pb-2 pr-3 text-right">Revenue</th>
+                    <th className="pb-2 pr-3 text-right">Var. Cost</th>
+                    <th className="pb-2 text-right">Margin</th>
+                  </tr>
+                </thead>
+                <tbody className="font-mono">
+                  {(usage?.items || []).map((u) => (
+                    <tr key={u.company_id} className="border-b border-slate-100">
+                      <td className="py-2 pr-3 font-sans font-medium">{u.legal_name}</td>
+                      <td className="py-2 pr-3">{u.plan_tier || "—"}</td>
+                      <td className="py-2 pr-3 text-right">{u.active_seats}</td>
+                      <td className="py-2 pr-3 text-right">{u.ai_credits_used}</td>
+                      <td className="py-2 pr-3 text-right">{u.wa_messages_used}</td>
+                      <td className="py-2 pr-3 text-right">{u.storage_mb}</td>
+                      <td className="py-2 pr-3 text-right">{inr(u.revenue_inr)}</td>
+                      <td className="py-2 pr-3 text-right">{inr(u.variable_cost_inr)}</td>
+                      <td className={`py-2 text-right ${u.gross_margin_inr < 0 ? "text-rose-700" : "text-emerald-700"}`}>
+                        {inr(u.gross_margin_inr)} ({u.gross_margin_pct.toFixed(0)}%)
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {pricing && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void superCall("/v1/super-admin/pricing", "PUT", pricing, "Saved platform pricing.");
+                }}
+                className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3"
+              >
+                <div className="text-sm font-bold text-[#0f2744]">Unit Costs, Seat Prices &amp; Packs</div>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  {Object.entries(pricing.unit_costs).map(([k, v]) => (
+                    <label key={k} className="block font-semibold">
+                      {k} cost (₹)
+                      <input type="number" step="0.01" min={0} value={v} onChange={(e) => setPricing({ ...pricing, unit_costs: { ...pricing.unit_costs, [k]: Number(e.target.value) } })} className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 font-mono font-normal" />
+                    </label>
+                  ))}
+                </div>
+                <div className="grid gap-3 sm:grid-cols-4">
+                  {pricing.plan_prices.map((p, i) => (
+                    <label key={p.plan_tier} className="block font-semibold">
+                      {p.plan_tier} seat / month (₹)
+                      <input type="number" min={0} value={p.seat_price_inr_month} onChange={(e) => { const next = [...pricing.plan_prices]; next[i] = { ...p, seat_price_inr_month: Number(e.target.value) }; setPricing({ ...pricing, plan_prices: next }); }} className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 font-mono font-normal" />
+                    </label>
+                  ))}
+                </div>
+                <div className="grid gap-3 sm:grid-cols-4">
+                  {pricing.packs.map((p, i) => (
+                    <label key={p.pack_code} className="block font-semibold">
+                      {p.pack_code} ({p.credits} {p.credit_type}) ₹
+                      <input type="number" min={0} value={p.price_inr} onChange={(e) => { const next = [...pricing.packs]; next[i] = { ...p, price_inr: Number(e.target.value) }; setPricing({ ...pricing, packs: next }); }} className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 font-mono font-normal" />
+                    </label>
+                  ))}
+                </div>
+                <button type="submit" className="rounded-lg bg-[#0f2744] px-4 py-2 font-semibold text-white">Save Pricing</button>
+              </form>
+            )}
           </div>
         )}
 
         {tab === "renewals" && (
-          <div className="grid gap-6 lg:grid-cols-3">
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3 lg:col-span-2">
+          <div className="space-y-6 text-xs">
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3">
               <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
                 <CalendarClock className="h-4 w-4 text-teal-700" /> Subscription Renewals, Grace Alerts &amp; Trials
               </div>
-              <table className="w-full text-left text-xs">
+              <table className="w-full text-left">
                 <thead>
                   <tr className="border-b border-slate-200 text-slate-500">
                     <th className="pb-2 pr-4">Tenant</th>
                     <th className="pb-2 pr-4">Plan</th>
                     <th className="pb-2 pr-4">Expires</th>
                     <th className="pb-2 pr-4 text-right">Days Left</th>
-                    <th className="pb-2">Alert</th>
+                    <th className="pb-2 pr-4">Alert</th>
+                    <th className="pb-2 pr-4">Trial</th>
+                    <th className="pb-2">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {[...tenants]
+                    .filter((t) => !t.is_platform_hq)
                     .sort((a, b) => (daysUntil(a.license_expires_at) ?? 99999) - (daysUntil(b.license_expires_at) ?? 99999))
                     .map((t) => {
                       const d = daysUntil(t.license_expires_at);
-                      const alert =
-                        d === null ? "NO LICENSE" : d < 0 ? "EXPIRED / GRACE" : d <= 30 ? "RENEW SOON" : "OK";
+                      const trialD = daysUntil(t.trial_ends_at);
+                      const alert = d === null ? "NO LICENSE" : d < 0 ? "EXPIRED / GRACE" : d <= 30 ? "RENEW SOON" : "OK";
                       return (
                         <tr key={t.id} className="border-b border-slate-100">
                           <td className="py-2 pr-4 font-medium">{t.legal_name}</td>
                           <td className="py-2 pr-4 font-mono">{t.plan_tier || "—"}</td>
                           <td className="py-2 pr-4 font-mono">{t.license_expires_at?.slice(0, 10) || "—"}</td>
                           <td className="py-2 pr-4 text-right font-mono">{d ?? "—"}</td>
+                          <td className="py-2 pr-4">
+                            <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${alert === "OK" ? "bg-green-100 text-green-700" : alert === "RENEW SOON" ? "bg-amber-100 text-amber-700" : "bg-rose-100 text-rose-700"}`}>{alert}</span>
+                          </td>
+                          <td className="py-2 pr-4 font-mono">{trialD !== null && trialD > 0 ? `${trialD}d left` : "—"}</td>
                           <td className="py-2">
-                            <span
-                              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                                alert === "OK"
-                                  ? "bg-green-100 text-green-700"
-                                  : alert === "RENEW SOON"
-                                    ? "bg-amber-100 text-amber-700"
-                                    : "bg-rose-100 text-rose-700"
-                              }`}
-                            >
-                              {alert}
-                            </span>
+                            <div className="flex gap-1.5">
+                              <button onClick={() => void superCall(`/v1/super-admin/tenants/${t.id}/trial`, "POST", { days: 14 }, `Started 14-day trial for ${t.legal_name}.`)} className="rounded border border-slate-300 px-2 py-0.5 text-[11px] font-semibold">14d Trial</button>
+                              {trialD !== null && trialD > 0 && (
+                                <button onClick={() => void superCall(`/v1/super-admin/tenants/${t.id}/trial`, "POST", { days: 0 }, `Ended trial for ${t.legal_name}.`)} className="rounded border border-slate-300 px-2 py-0.5 text-[11px] font-semibold">End Trial</button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -1648,104 +2043,236 @@ export default function AdminConsolePage() {
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3">
               <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
-                <Wallet className="h-4 w-4 text-teal-700" /> Manual NEFT / UTR Approvals
+                <Wallet className="h-4 w-4 text-teal-700" /> Manual NEFT / UTR Approvals ({saPayments.filter((p) => p.status === "PENDING").length} pending)
               </div>
-              <p className="text-slate-500">No pending NEFT/UTR submissions.</p>
-              <p className="text-[11px] text-slate-500">
-                The approval queue needs a payments endpoint, which is not built yet. Issue or extend licenses from the
-                tenant console meanwhile.
-              </p>
-              <Link href="/super-admin" className="inline-flex rounded-lg bg-[#0f2744] px-3 py-1.5 font-semibold text-white">
-                Open License Console
-              </Link>
+              {saPayments.length === 0 ? (
+                <p className="text-slate-500">No NEFT/UTR submissions.</p>
+              ) : (
+                <table className="w-full text-left">
+                  <thead className="text-slate-500">
+                    <tr>
+                      <th className="pb-2 pr-3">Submitted</th>
+                      <th className="pb-2 pr-3">Tenant</th>
+                      <th className="pb-2 pr-3">Purpose</th>
+                      <th className="pb-2 pr-3">UTR</th>
+                      <th className="pb-2 pr-3 text-right">Amount</th>
+                      <th className="pb-2 pr-3">Status</th>
+                      <th className="pb-2">Review</th>
+                    </tr>
+                  </thead>
+                  <tbody className="font-mono text-[11px]">
+                    {saPayments.map((p) => (
+                      <tr key={p.id} className="border-t border-slate-100">
+                        <td className="py-1.5 pr-3">{p.submitted_at.slice(0, 10)}</td>
+                        <td className="py-1.5 pr-3 font-sans">{p.legal_name}</td>
+                        <td className="py-1.5 pr-3">{p.purpose === "RENEWAL" ? `RENEWAL ${p.renewal_days}d` : p.pack_code}</td>
+                        <td className="py-1.5 pr-3">{p.utr_reference}</td>
+                        <td className="py-1.5 pr-3 text-right">{inr(p.amount_inr)}</td>
+                        <td className="py-1.5 pr-3">{p.status}</td>
+                        <td className="py-1.5">
+                          {p.status === "PENDING" && (
+                            <div className="flex gap-1.5">
+                              <button onClick={() => void superCall(`/v1/super-admin/payments/${p.id}/review`, "POST", { company_id: p.company_id, decision: "APPROVED" }, `Approved UTR ${p.utr_reference}.`)} className="rounded bg-teal-700 px-2 py-0.5 font-sans font-semibold text-white">Approve</button>
+                              <button
+                                onClick={() => {
+                                  const note = window.prompt("Reason for rejection?") || "";
+                                  void superCall(`/v1/super-admin/payments/${p.id}/review`, "POST", { company_id: p.company_id, decision: "REJECTED", note }, `Rejected UTR ${p.utr_reference}.`);
+                                }}
+                                className="rounded border border-rose-300 px-2 py-0.5 font-sans font-semibold text-rose-700"
+                              >
+                                Reject
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
             </div>
           </div>
         )}
 
         {tab === "flags_sa" && (
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3">
-            <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
-              <Flag className="h-4 w-4 text-teal-700" /> Platform Feature Flag Governance
-            </div>
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 text-slate-500">
-                  <th className="pb-2 pr-4">Tenant</th>
-                  <th className="pb-2 pr-4">Retailer Portal</th>
-                  <th className="pb-2">Read-Only Freeze</th>
-                </tr>
-              </thead>
-              <tbody>
-                {tenants.map((t) => (
-                  <tr key={t.id} className="border-b border-slate-100">
-                    <td className="py-2 pr-4 font-medium">{t.legal_name}</td>
-                    {(
-                      [
-                        ["retailer_portal_enabled", "Retailer portal"],
-                        ["is_read_only", "Read-only freeze"],
-                      ] as const
-                    ).map(([flag, lbl]) => (
-                      <td key={flag} className="py-2 pr-4">
-                        <button
-                          onClick={async () => {
-                            if (!session) return;
-                            try {
-                              await apiFetch(
-                                "/v1/super-admin/tenants",
-                                {
-                                  method: "PATCH",
-                                  body: JSON.stringify({ company_id: t.id, [flag]: !t[flag] }),
-                                },
-                                session.access_token
-                              );
-                              showToast(`${lbl} ${t[flag] ? "off" : "on"} for ${t.legal_name}.`);
-                              void loadRoleData();
-                            } catch (err) {
-                              showToast(err instanceof Error ? err.message : "Flag update failed");
-                            }
-                          }}
-                          className={`rounded px-2 py-0.5 font-mono text-[11px] ${
-                            t[flag] ? "bg-teal-50 text-teal-700" : "bg-slate-100 text-slate-500"
-                          }`}
-                        >
-                          {t[flag] ? "ON" : "OFF"}
-                        </button>
-                      </td>
+          <div className="space-y-6 text-xs">
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3 overflow-x-auto">
+              <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
+                <Flag className="h-4 w-4 text-teal-700" /> Platform Feature Flag Governance
+              </div>
+              <table className="w-full text-left">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-500">
+                    <th className="pb-2 pr-3">Tenant</th>
+                    <th className="pb-2 pr-3">retailer_portal</th>
+                    {flagDefs.map((f) => (
+                      <th key={f.flag_key} className="pb-2 pr-3" title={f.description}>{f.flag_key}</th>
                     ))}
                   </tr>
-                ))}
-              </tbody>
-            </table>
-            <p className="text-[11px] text-slate-500">
-              Other entitlements (AI, FY split, sync delegation) are set in each tenant&apos;s signed license.
-            </p>
+                </thead>
+                <tbody>
+                  {flagRows.map((row) => {
+                    const t = tenants.find((x) => x.id === row.company_id);
+                    return (
+                      <tr key={row.company_id} className="border-b border-slate-100">
+                        <td className="py-2 pr-3 font-medium">{row.legal_name}</td>
+                        <td className="py-2 pr-3">
+                          {t && (
+                            <button onClick={() => void superCall("/v1/super-admin/tenants", "PATCH", { company_id: t.id, retailer_portal_enabled: !t.retailer_portal_enabled }, `Retailer portal ${t.retailer_portal_enabled ? "off" : "on"} for ${t.legal_name}.`)} className={`rounded px-2 py-0.5 font-mono text-[11px] ${t.retailer_portal_enabled ? "bg-teal-50 text-teal-700" : "bg-slate-100 text-slate-500"}`}>
+                              {t.retailer_portal_enabled ? "ON" : "OFF"}
+                            </button>
+                          )}
+                        </td>
+                        {flagDefs.map((f) => {
+                          const on = row.flags[f.flag_key];
+                          const overridden = f.flag_key in row.overrides;
+                          return (
+                            <td key={f.flag_key} className="py-2 pr-3">
+                              <div className="flex items-center gap-1">
+                                <button onClick={() => void superCall("/v1/super-admin/feature-flags", "PUT", { company_id: row.company_id, flag_key: f.flag_key, enabled: !on }, `${f.flag_key} ${on ? "off" : "on"} for ${row.legal_name}.`)} className={`rounded px-2 py-0.5 font-mono text-[11px] ${on ? "bg-teal-50 text-teal-700" : "bg-slate-100 text-slate-500"} ${overridden ? "ring-1 ring-indigo-300" : ""}`}>
+                                  {on ? "ON" : "OFF"}
+                                </button>
+                                {overridden && (
+                                  <button title="Reset to platform default" onClick={() => void superCall("/v1/super-admin/feature-flags", "PUT", { company_id: row.company_id, flag_key: f.flag_key }, `${f.flag_key} reset to default for ${row.legal_name}.`)} className="text-[10px] text-indigo-600">↺</button>
+                                )}
+                              </div>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              <p className="text-[11px] text-slate-500">Outlined values override the platform default; ↺ resets them.</p>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void superCall("/v1/super-admin/feature-flags", "POST", { flag_key: newFlagKey, description: newFlagDesc, default_enabled: false }, `Created flag ${newFlagKey}.`);
+                setNewFlagKey("");
+                setNewFlagDesc("");
+              }}
+              className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs flex flex-wrap items-end gap-2"
+            >
+              <label className="block font-semibold">
+                New flag key
+                <input value={newFlagKey} onChange={(e) => setNewFlagKey(e.target.value)} placeholder="snake_case_key" className="mt-1 rounded-lg border border-slate-300 px-2 py-1.5 font-mono font-normal" />
+              </label>
+              <label className="block flex-1 font-semibold">
+                Description
+                <input value={newFlagDesc} onChange={(e) => setNewFlagDesc(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 font-normal" />
+              </label>
+              <button type="submit" className="rounded-lg bg-[#0f2744] px-4 py-2 font-semibold text-white">Add Flag (default off)</button>
+            </form>
           </div>
         )}
 
         {tab === "tcp" && (
-          <div className="grid gap-6 lg:grid-cols-2">
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3">
-              <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
-                <ShieldCheck className="h-4 w-4 text-teal-700" /> Compiled .tcp TDL Build Signing
+          <div className="space-y-6 text-xs">
+            <div className="grid gap-6 lg:grid-cols-3">
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!tcpFile) {
+                    showToast("Choose a compiled .tcp file first.");
+                    return;
+                  }
+                  const artifact_b64 = await fileToBase64(tcpFile);
+                  await superCall("/v1/super-admin/tcp-builds", "POST", { version: tcpVersion, release_notes: tcpNotes, artifact_b64 }, `Signed .tcp build ${tcpVersion} (BETA, 0% rollout).`);
+                  setTcpVersion("");
+                  setTcpNotes("");
+                  setTcpFile(null);
+                }}
+                className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3"
+              >
+                <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
+                  <ShieldCheck className="h-4 w-4 text-teal-700" /> Sign Compiled .tcp Build
+                </div>
+                <label className="block font-semibold">
+                  Version
+                  <input value={tcpVersion} onChange={(e) => setTcpVersion(e.target.value)} placeholder="13.18.2" className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 font-mono font-normal" />
+                </label>
+                <label className="block font-semibold">
+                  Release notes
+                  <textarea rows={2} value={tcpNotes} onChange={(e) => setTcpNotes(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 font-normal" />
+                </label>
+                <input type="file" accept=".tcp" onChange={(e) => setTcpFile(e.target.files?.[0] || null)} className="block w-full text-[11px]" />
+                <button type="submit" className="rounded-lg bg-[#0f2744] px-4 py-2 font-semibold text-white">Upload &amp; Ed25519 Sign</button>
+              </form>
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3 lg:col-span-2">
+                <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
+                  <RefreshCw className="h-4 w-4 text-teal-700" /> Canary OTA Rollout
+                </div>
+                <div className="flex gap-2 font-mono text-[11px]">
+                  {["STABLE", "BETA", "LOCKED"].map((ch) => (
+                    <span key={ch} className="rounded bg-slate-100 px-2 py-1">{ch}: {tcpChannels[ch] || 0} tenants</span>
+                  ))}
+                </div>
+                {tcpBuilds.length === 0 ? (
+                  <p className="text-slate-500">No signed builds yet.</p>
+                ) : (
+                  <table className="w-full text-left">
+                    <thead className="text-slate-500">
+                      <tr>
+                        <th className="pb-2 pr-3">Version</th>
+                        <th className="pb-2 pr-3">SHA-256</th>
+                        <th className="pb-2 pr-3 text-right">Size</th>
+                        <th className="pb-2 pr-3">Channel</th>
+                        <th className="pb-2">Rollout %</th>
+                      </tr>
+                    </thead>
+                    <tbody className="font-mono text-[11px]">
+                      {tcpBuilds.map((b) => (
+                        <tr key={b.id} className="border-t border-slate-100" title={b.release_notes}>
+                          <td className="py-1.5 pr-3 font-semibold">{b.version}</td>
+                          <td className="py-1.5 pr-3" title={b.signature_b64}>{b.sha256_hex.slice(0, 12)}…</td>
+                          <td className="py-1.5 pr-3 text-right">{(b.size_bytes / 1024).toFixed(1)} KB</td>
+                          <td className="py-1.5 pr-3">
+                            <select value={b.channel} onChange={(e) => void superCall(`/v1/super-admin/tcp-builds/${b.id}/rollout`, "POST", { channel: e.target.value }, `${b.version} moved to ${e.target.value}.`)} className="rounded border border-slate-300 px-1 py-0.5">
+                              {["BETA", "STABLE", "REVOKED"].map((c) => (
+                                <option key={c} value={c}>{c}</option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="py-1.5">
+                            <input
+                              key={`${b.id}-${b.rollout_percent}`}
+                              type="number"
+                              min={0}
+                              max={100}
+                              defaultValue={b.rollout_percent}
+                              disabled={b.channel !== "STABLE"}
+                              onBlur={(e) => {
+                                const v = Number(e.target.value);
+                                if (v !== b.rollout_percent) void superCall(`/v1/super-admin/tcp-builds/${b.id}/rollout`, "POST", { rollout_percent: v }, `${b.version} rollout set to ${v}%.`);
+                              }}
+                              className="w-16 rounded border border-slate-300 px-1.5 py-0.5 disabled:bg-slate-50"
+                            />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
               </div>
-              <p className="text-slate-500">No signed .tcp builds yet.</p>
-              <p className="text-[11px] text-slate-500">
-                Build upload, signing and verification need a TDL build pipeline endpoint, which is not built yet.
-              </p>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3">
-              <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
-                <RefreshCw className="h-4 w-4 text-teal-700" /> Canary OTA Rollout
-              </div>
-              <div className="grid grid-cols-3 gap-2 font-mono text-[11px]">
-                {["STABLE", "BETA", "LOCKED"].map((ch) => (
-                  <div key={ch} className="rounded-xl bg-slate-50 p-3 text-center font-semibold">
-                    {ch}
+              <div className="text-sm font-bold text-[#0f2744]">Tenant OTA Channels</div>
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {tenants.filter((t) => !t.is_platform_hq).map((t) => (
+                  <div key={t.id} className="flex items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2">
+                    <span className="truncate font-medium">{t.legal_name}</span>
+                    <select value={t.ota_channel || "STABLE"} onChange={(e) => void superCall(`/v1/super-admin/tenants/${t.id}/ota-channel`, "POST", { channel: e.target.value }, `${t.legal_name} OTA channel: ${e.target.value}.`)} className="rounded border border-slate-300 px-1 py-0.5 font-mono text-[11px]">
+                      {["STABLE", "BETA", "LOCKED"].map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
                   </div>
                 ))}
               </div>
               <p className="text-[11px] text-slate-500">
-                Each tenant license carries an OTA channel. Rollout controls arrive with the build pipeline.
+                AGENT_LAN polls <span className="font-mono">GET /v1/agent/tdl/latest</span>, downloads the artifact and verifies the Ed25519 signature over <span className="font-mono">orderbeat-tcp:v1:&lt;version&gt;:&lt;sha256&gt;</span> before loading it into Tally.
               </p>
             </div>
           </div>
