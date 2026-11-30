@@ -376,7 +376,10 @@ export default function AdminConsolePage() {
   useEffect(() => {
     if (!session) return;
     const allowed: AdminTab[] = (isSuper ? SUPER_TABS : TENANT_TABS).map(([k]) => k);
-    if (!allowed.includes(tab)) setTab(allowed[0]);
+    if (!allowed.includes(tab)) {
+      const q = new URLSearchParams(window.location.search).get("tab") as AdminTab | null;
+      setTab(q && allowed.includes(q) ? q : allowed[0]);
+    }
   }, [session, isSuper, tab]);
 
   const changeTab = (t: AdminTab) => {

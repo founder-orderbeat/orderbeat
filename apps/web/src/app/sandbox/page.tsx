@@ -3,7 +3,35 @@
 import Link from "next/link";
 import { ArrowLeft, ArrowRight, Building2, Crown, ShieldCheck, Smartphone, Truck, Users } from "lucide-react";
 
-const SANDBOX_ACCOUNTS = [
+const SUPER_TAB_LINKS = [
+  { label: "Tenants & Health", href: "/admin?tab=tenants" },
+  { label: "Usage, Cost & Margins", href: "/admin?tab=usage" },
+  { label: "Renewals, Trials & NEFT", href: "/admin?tab=renewals" },
+  { label: "Feature Flags", href: "/admin?tab=flags_sa" },
+  { label: ".tcp Signing & OTA", href: "/admin?tab=tcp" },
+  { label: "Onboarding & Licenses", href: "/super-admin" },
+];
+
+const TENANT_ADMIN_TAB_LINKS = [
+  { label: "Companies & FY", href: "/admin?tab=companies" },
+  { label: "Tally Mapping", href: "/admin?tab=sync" },
+  { label: "Users & AI Caps", href: "/admin?tab=users" },
+  { label: "Geofence & Presence", href: "/admin?tab=field_pol" },
+  { label: "Analytics", href: "/admin?tab=analytics" },
+  { label: "Plan & Packs", href: "/admin?tab=billing" },
+];
+
+type SandboxAccount = {
+  label: string;
+  role: string;
+  workspace: string;
+  phone: string;
+  desc: string;
+  icon: typeof Crown;
+  links?: { label: string; href: string }[];
+};
+
+const SANDBOX_ACCOUNTS: { group: string; items: SandboxAccount[] }[] = [
   {
     group: "Platform Control Plane (SaaS Vendor)",
     items: [
@@ -12,8 +40,9 @@ const SANDBOX_ACCOUNTS = [
         role: "SUPER_ADMIN",
         workspace: "QS-PLATFORM",
         phone: "+91-90000-00001",
-        desc: "Multi-tenant onboarding, Ed25519 license signing, tenant freeze/reactivation & AI credit quotas.",
+        desc: "Tenant health, usage & margins, renewals/trials/NEFT approvals, feature flags, .tcp signing & OTA, onboarding & licenses.",
         icon: Crown,
+        links: SUPER_TAB_LINKS,
       },
     ],
   },
@@ -25,8 +54,9 @@ const SANDBOX_ACCOUNTS = [
         role: "ADMIN",
         workspace: "ACME26",
         phone: "+91-98450-44003",
-        desc: "Full tenant ERP + Orders/Invoices/Receipts + Print + Sync Center + Policy & User Admin.",
+        desc: "Full tenant ERP + Orders/Invoices/Receipts + Print + Sync Center + Admin (companies & FY, Tally mapping, users & AI caps, field policies, analytics, packs).",
         icon: ShieldCheck,
+        links: TENANT_ADMIN_TAB_LINKS,
       },
       {
         label: "Vikram Rao (Sales Manager)",
@@ -64,6 +94,7 @@ const SANDBOX_ACCOUNTS = [
         phone: "+91-98451-99001",
         desc: "Verify PostgreSQL 16 Row-Level Security isolation against ACME26.",
         icon: Building2,
+        links: TENANT_ADMIN_TAB_LINKS,
       },
     ],
   },
@@ -128,6 +159,19 @@ export default function SandboxDirectoryPage() {
                           <strong className="text-[#0f2744]">{acc.phone}</strong>
                         </div>
                       </div>
+                      {acc.links && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {acc.links.map((l) => (
+                            <Link
+                              key={l.href}
+                              href={`/?workspace=${encodeURIComponent(acc.workspace)}&phone=${encodeURIComponent(acc.phone)}&next=${encodeURIComponent(l.href)}`}
+                              className="rounded-md border border-teal-200 bg-white px-2 py-1 text-[10px] font-semibold text-teal-800 hover:bg-teal-50"
+                            >
+                              {l.label}
+                            </Link>
+                          ))}
+                        </div>
+                      )}
                       <Link
                         href={`/?workspace=${encodeURIComponent(acc.workspace)}&phone=${encodeURIComponent(acc.phone)}`}
                         className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0f2744] px-3 py-2 text-xs font-semibold text-white hover:bg-teal-700"

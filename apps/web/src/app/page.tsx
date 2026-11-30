@@ -16,22 +16,27 @@ export default function LoginPage() {
   const [devHint, setDevHint] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [nextPath, setNextPath] = useState("");
+  const [prefilled, setPrefilled] = useState(false);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
       const qs = new URLSearchParams(window.location.search);
       const ws = qs.get("workspace");
       const ph = qs.get("phone");
+      const nx = qs.get("next") || "";
       if (ws) setWorkspaceCode(ws.toUpperCase());
       if (ph) setPhone(ph);
+      if (ws || ph) setPrefilled(true);
+      if (nx.startsWith("/") && !nx.startsWith("//")) setNextPath(nx);
     }
   }, []);
 
   useEffect(() => {
-    if (!loading && session) {
+    if (!loading && session && !prefilled) {
       router.replace(session.role === "SUPER_ADMIN" ? "/super-admin" : "/ops");
     }
-  }, [loading, session, router]);
+  }, [loading, session, router, prefilled]);
 
   async function handleRequestOtp(e: React.FormEvent) {
     e.preventDefault();
@@ -54,7 +59,7 @@ export default function LoginPage() {
     setError("");
     try {
       const verified = await verifyOTPAndLogin({ workspaceCode, phone, otp });
-      router.push(verified.role === "SUPER_ADMIN" ? "/super-admin" : "/ops");
+      router.push(nextPath || (verified.role === "SUPER_ADMIN" ? "/super-admin" : "/ops"));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Invalid OTP or workspace");
     } finally {
