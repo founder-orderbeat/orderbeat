@@ -23,7 +23,7 @@ import { ApiError } from "@/lib/api";
 
 const PLATFORM_NAV_ITEMS = [
   { href: "/super-admin", label: "Tenants & Onboarding", icon: Crown },
-  { href: "/super-admin#licensing", label: "Licensing, Quotas & Flags", icon: Key },
+  { href: "/admin", label: "Health, Usage, Renewals, Flags & OTA", icon: Key },
 ];
 
 const OPS_NAV_ITEMS = [
