@@ -16,6 +16,14 @@ import {
   Pencil,
   LogOut,
   Terminal,
+  Activity,
+  BarChart3,
+  Flag,
+  MapPin,
+  MessageSquare,
+  Package,
+  ShieldCheck,
+  Wallet,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/lib/auth-context";
@@ -146,29 +154,98 @@ const DEFAULT_LEDGER_MAPPINGS: LedgerMappings = {
   igst_ledger: "Output IGST",
 };
 
+type TenantTab = "companies" | "sync" | "users" | "field_pol" | "analytics" | "billing";
+type SuperTab = "tenants" | "usage" | "renewals" | "flags_sa" | "tcp";
+type AdminTab = TenantTab | SuperTab;
+
+const TENANT_TABS: [TenantTab, string][] = [
+  ["companies", "1. Companies & FY"],
+  ["sync", "2. Tally Mapping & Conflict Rules"],
+  ["users", "3. Users, Sync Delegation & AI Caps"],
+  ["field_pol", "4. Geofence, Photos & Presence"],
+  ["analytics", "5. Admin Analytics"],
+  ["billing", "6. Plan Entitlements & Packs"],
+];
+
+const SUPER_TABS: [SuperTab, string][] = [
+  ["tenants", "1. Tenants & Health"],
+  ["usage", "2. Usage, Cost & Margins"],
+  ["renewals", "3. Renewals, Trials & NEFT"],
+  ["flags_sa", "4. Tenant Feature Flags"],
+  ["tcp", "5. .tcp Signing & OTA"],
+];
+
+interface AIUsageState {
+  ai_credit_balance: number;
+  recent_usage: {
+    operation_type: string;
+    model_id: string;
+    credits_used: number;
+    balance_after: number;
+    created_at: string;
+  }[];
+}
+
+interface PlatformTenantRow {
+  id: string;
+  workspace_code: string;
+  legal_name: string;
+  fy_label: string;
+  is_read_only: boolean;
+  retailer_portal_enabled: boolean;
+  ai_credit_balance: number;
+  license_status: string;
+  active_users_count: number;
+  committed_vouchers_count: number;
+  plan_tier: string;
+  deployment_mode: string;
+  max_active_users: number;
+  license_expires_at?: string;
+  is_platform_hq?: boolean;
+}
+
+function transportLabel(mode?: string) {
+  if (mode === "ONPREM_AIRGAPPED") return "Air-gapped (offline license)";
+  if (mode === "ONPREM_CONNECTED") return "On-prem + AGENT_LAN";
+  return "SaaS + AGENT_LAN";
+}
+
+function daysUntil(iso?: string) {
+  if (!iso) return null;
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return null;
+  return Math.ceil((t - Date.now()) / 86400000);
+}
+
 export default function AdminConsolePage() {
   const router = useRouter();
   const { session, loading } = useAuth();
   // Tenant tabs: companies, sync, users, field_pol, analytics, billing
   // Super-admin tabs: tenants, usage, renewals, flags_sa, tcp
-  type TenantTab = "companies" | "sync" | "users" | "field_pol" | "analytics" | "billing";
-  type SuperTab = "tenants" | "usage" | "renewals" | "flags_sa" | "tcp";
-  type AdminTab = TenantTab | SuperTab;
   const [tab, setTab] = useState<AdminTab>("companies");
   const isSuper = session?.role === "SUPER_ADMIN";
   const [companies, setCompanies] = useState<any[]>([]);
-  const [tenants, setTenants] = useState<any[]>([]);
+  const [tenants, setTenants] = useState<PlatformTenantRow[]>([]);
+  const [aiUsage, setAiUsage] = useState<AIUsageState | null>(null);
+  const [fromFY, setFromFY] = useState("");
+  const [splitDate, setSplitDate] = useState("");
 
   // Sync tab with URL query param
   useEffect(() => {
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
       const q = params.get("tab");
-      if (q && ["companies","sync","users","field_pol","analytics","billing","tenants","usage","renewals","flags_sa","tcp"].includes(q)) {
-        setTab(q as any);
+      if (q && [...TENANT_TABS, ...SUPER_TABS].some(([k]) => k === q)) {
+        setTab(q as AdminTab);
       }
     }
   }, []);
+
+  useEffect(() => {
+    if (!session) return;
+    const allowed: AdminTab[] = (isSuper ? SUPER_TABS : TENANT_TABS).map(([k]) => k);
+    if (!allowed.includes(tab)) setTab(allowed[0]);
+  }, [session, isSuper, tab]);
 
   const changeTab = (t: AdminTab) => {
     setTab(t);
@@ -181,7 +258,7 @@ export default function AdminConsolePage() {
     const tk = session.access_token;
     if (session.role === "SUPER_ADMIN") {
       try {
-        const res = await apiFetch<{ items: any[] }>("/v1/super-admin/tenants", {}, tk);
+        const res = await apiFetch<{ items: PlatformTenantRow[] }>("/v1/super-admin/tenants", {}, tk);
         setTenants(res.items || []);
       } catch { /* ignore */ }
     } else {
@@ -240,13 +317,14 @@ export default function AdminConsolePage() {
   const loadAdmin = useCallback(async () => {
     if (!session) return;
     const tk = session.access_token;
-    const [u, dv, ak, p, l, al] = await Promise.allSettled([
+    const [u, dv, ak, p, l, al, ai] = await Promise.allSettled([
       apiFetch<{ items: AdminUser[] }>("/v1/admin/users", {}, tk),
       apiFetch<{ items: DeviceRow[] }>("/v1/admin/devices", {}, tk),
       apiFetch<{ items: AgentKeyRow[] }>("/v1/admin/agent-keys", {}, tk),
       apiFetch<PolicyState>("/v1/admin/policies", {}, tk),
       apiFetch<LicenseState>("/v1/admin/license", {}, tk),
       apiFetch<{ items: AliasRow[] }>("/v1/master-aliases", {}, tk),
+      apiFetch<AIUsageState>("/v1/ai/usage", {}, tk),
     ]);
     if (u.status === "fulfilled") setUsers(u.value.items || []);
     if (dv.status === "fulfilled") setDevices(dv.value.items || []);
@@ -267,6 +345,7 @@ export default function AdminConsolePage() {
     }
     if (l.status === "fulfilled") setLicense(l.value);
     if (al.status === "fulfilled") setAliases(al.value.items || []);
+    if (ai.status === "fulfilled") setAiUsage(ai.value);
   }, [session]);
 
   useEffect(() => {
@@ -306,7 +385,7 @@ export default function AdminConsolePage() {
         { method: "PUT", body: JSON.stringify(policies) },
         session.access_token
       );
-      showToast("Saved Tally Sync, ledger mappings, conflict rules & field policies.");
+      showToast("Saved Tally mapping, conflict rules & field policies.");
       void loadAdmin();
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Failed to save policies");
@@ -349,50 +428,19 @@ export default function AdminConsolePage() {
 
   return (
     <AppShell
-      title="Admin, Tally Sync Config & Security"
-      subtitle="Configure Tally Company GUID, 6-ledger mappings, 6-rule conflict priority matrix, users/roles & AGENT_LAN keys"
-      actions={
-        <div className="flex items-center gap-2 text-xs">
-          <input
-            value={toFY}
-            onChange={(e) => setToFY(e.target.value)}
-            className="w-28 rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono"
-          />
-          <button
-            onClick={async () => {
-              if (!session) return;
-              try {
-                const res = await apiFetch<{ split_id: string }>(
-                  "/v1/admin/fy-split",
-                  { method: "POST", body: JSON.stringify({ to_fy_label: toFY }) },
-                  session.access_token
-                );
-                showToast(`Recorded April 1 FY Split -> ${toFY} (${res.split_id.slice(0, 8)}).`);
-              } catch (err) {
-                showToast(err instanceof Error ? err.message : "FY Split failed");
-              }
-            }}
-            className="inline-flex items-center gap-1 rounded-lg bg-[#0f2744] px-3 py-1.5 font-semibold text-white"
-          >
-            <CalendarClock className="h-3.5 w-3.5" /> April 1 FY Split
-          </button>
-        </div>
+      title={isSuper ? "OrderBeat Platform Super-Admin" : "Organization Admin"}
+      subtitle={
+        isSuper
+          ? "Tenants, fleet health, usage & margins, renewals, feature flags and .tcp OTA"
+          : "Companies & FY, Tally mapping, users & AI caps, field policies, analytics and plan entitlements"
       }
     >
       <div className="space-y-6">
         <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2 text-xs font-semibold">
-          {([
-              ["policies", "1. Tally Sync Config, Policies & Aliases"],
-              ["users", "2. Users, Roles, Sync Delegation & Devices"],
-              ["keys", "3. AGENT_LAN Setup & API Keys"],
-              ["licensing", "4. Hybrid Licensing"],
-              ...(isSuper
-                ? [["tenants", "5. Tenants"]]
-                : [["companies", "5. Companies"]]),
-            ] as [string, string][]).map(([k, lbl]) => (
+          {(isSuper ? SUPER_TABS : TENANT_TABS).map(([k, lbl]) => (
             <button
               key={k}
-              onClick={() => changeTab(k as any)}
+              onClick={() => changeTab(k)}
               className={`rounded-lg px-3.5 py-2 ${
                 tab === k ? "bg-[#0f2744] text-white" : "bg-white text-slate-600 hover:bg-slate-100"
               }`}
@@ -402,7 +450,213 @@ export default function AdminConsolePage() {
           ))}
         </div>
 
-        {tab === "policies" && (
+        {tab === "companies" && (
+          <div className="grid gap-6 lg:grid-cols-3">
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs lg:col-span-2">
+              <div className="mb-4 flex items-center gap-2 text-sm font-bold text-[#0f2744]">
+                <Users className="h-4 w-4 text-teal-700" /> Multi-Company Binding ({companies.length})
+              </div>
+              {companies.length === 0 ? (
+                <p className="text-slate-500">No companies found.</p>
+              ) : (
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-slate-500">
+                      <th className="pb-2 pr-4">Legal Name</th>
+                      <th className="pb-2 pr-4">Workspace</th>
+                      <th className="pb-2 pr-4">GSTIN</th>
+                      <th className="pb-2 pr-4">FY</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {companies.map((c: any) => (
+                      <tr key={c.id} className="border-b border-slate-100">
+                        <td className="py-2 pr-4 font-medium">{c.legal_name}</td>
+                        <td className="py-2 pr-4 font-mono text-slate-600">{c.workspace_code}</td>
+                        <td className="py-2 pr-4 font-mono">{c.company_gstin || "—"}</td>
+                        <td className="py-2 pr-4 font-mono">{c.fy_label || "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!session) return;
+                try {
+                  const res = await apiFetch<{ split_id: string }>(
+                    "/v1/admin/fy-split",
+                    {
+                      method: "POST",
+                      body: JSON.stringify({
+                        from_fy_label: fromFY || undefined,
+                        to_fy_label: toFY,
+                        split_effective_date: splitDate || undefined,
+                      }),
+                    },
+                    session.access_token
+                  );
+                  showToast(`Recorded April 1 FY Split -> ${toFY} (${res.split_id.slice(0, 8)}).`);
+                  void loadRoleData();
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : "FY Split failed");
+                }
+              }}
+              className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3"
+            >
+              <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
+                <CalendarClock className="h-4 w-4 text-teal-700" /> April 1 FY Split Wizard
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Close the current financial year and roll masters and open balances into the next Tally FY.
+              </p>
+              <label className="block font-semibold">
+                From FY (optional)
+                <input
+                  value={fromFY}
+                  onChange={(e) => setFromFY(e.target.value)}
+                  placeholder={companies[0]?.fy_label || "FY 2026-27"}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono font-normal"
+                />
+              </label>
+              <label className="block font-semibold">
+                To FY
+                <input
+                  value={toFY}
+                  onChange={(e) => setToFY(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono font-normal"
+                />
+              </label>
+              <label className="block font-semibold">
+                Effective date (optional)
+                <input
+                  type="date"
+                  value={splitDate}
+                  onChange={(e) => setSplitDate(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono font-normal"
+                />
+              </label>
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1 rounded-lg bg-[#0f2744] px-4 py-2 font-semibold text-white"
+              >
+                <CalendarClock className="h-3.5 w-3.5" /> Run April 1 FY Split
+              </button>
+            </form>
+          </div>
+        )}
+
+        {tab === "companies" && (
+          <div className="grid gap-6 lg:grid-cols-2 text-xs">
+            <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+              <div className="text-sm font-bold text-[#0f2744]">
+                Per-Tenant AGENT_LAN API Credentials
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!session) return;
+                  try {
+                    const res = await apiFetch<{ token: string }>(
+                      "/v1/admin/agent-keys",
+                      { method: "POST", body: JSON.stringify({ label: newKeyLabel }) },
+                      session.access_token
+                    );
+                    setMintedSecret(res.token);
+                    showToast("Generated new AGENT_LAN bearer token.");
+                    void loadAdmin();
+                  } catch (err) {
+                    showToast(err instanceof Error ? err.message : "Failed to mint agent key");
+                  }
+                }}
+                className="flex gap-2"
+              >
+                <input
+                  value={newKeyLabel}
+                  onChange={(e) => setNewKeyLabel(e.target.value)}
+                  className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5"
+                />
+                <button
+                  type="submit"
+                  className="rounded-lg bg-[#0f2744] px-4 py-1.5 font-semibold text-white"
+                >
+                  + Generate Agent Key
+                </button>
+              </form>
+              {mintedSecret && (
+                <div className="break-all rounded-xl border border-amber-300 bg-amber-50 p-3 font-mono text-[11px] text-amber-900">
+                  Copy now (shown once): <strong>{mintedSecret}</strong>
+                </div>
+              )}
+              <div className="space-y-2">
+                {agentKeys.map((k) => (
+                  <div
+                    key={k.id}
+                    className="flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50 p-3"
+                  >
+                    <div>
+                      <strong>{k.label}</strong> · <span className="font-mono">{k.token_prefix}…</span>
+                      <div className="font-mono text-[11px] text-slate-500">
+                        Status: {k.status} · Last heartbeat: {k.last_seen_at?.slice(0, 19) || "Never"}
+                      </div>
+                    </div>
+                    {k.status === "ACTIVE" && (
+                      <button
+                        onClick={async () => {
+                          if (!session) return;
+                          try {
+                            await apiFetch(
+                              `/v1/admin/agent-keys/${k.id}/revoke`,
+                              { method: "POST" },
+                              session.access_token
+                            );
+                            showToast("Revoked AGENT_LAN key.");
+                            void loadAdmin();
+                          } catch (err) {
+                            showToast(err instanceof Error ? err.message : "Failed to revoke key");
+                          }
+                        }}
+                        className="rounded-lg border border-rose-300 px-3 py-1 font-semibold text-rose-700"
+                      >
+                        Revoke
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
+                  <Terminal className="h-4 w-4 text-teal-700" /> AGENT_LAN Windows / Mac Configuration
+                </div>
+                <button
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(agentEnvSnippet);
+                    setCopiedEnv(true);
+                    setTimeout(() => setCopiedEnv(false), 2000);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-semibold hover:bg-slate-50"
+                >
+                  {copiedEnv ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                  {copiedEnv ? "Copied" : "Copy .env"}
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-600">
+                Run this connector on the LAN PC where TallyPrime Gateway HTTP server runs (`port 9000`). Company Name &amp; GUID are enforced to prevent cross-company posting.
+              </p>
+              <pre className="overflow-x-auto rounded-xl bg-slate-900 p-4 font-mono text-[11px] text-teal-200">
+                {agentEnvSnippet}
+              </pre>
+            </div>
+          </div>
+        )}
+
+        {tab === "sync" && (
           <div className="grid gap-6 xl:grid-cols-3">
             <form
               onSubmit={savePolicies}
@@ -410,7 +664,7 @@ export default function AdminConsolePage() {
             >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
-                  <RefreshCw className="h-4 w-4 text-teal-700" /> TallyPrime Binding &amp; Sync Configuration
+                  <RefreshCw className="h-4 w-4 text-teal-700" /> Tally Sync Mapping &amp; Conflict Priority Rules
                 </div>
                 <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px] text-slate-600">
                   {policies.workspace_code || session?.workspace_code}
@@ -530,61 +784,11 @@ export default function AdminConsolePage() {
                 </div>
               </div>
 
-              <div className="border-t border-slate-100 pt-4">
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <label className="block font-semibold">
-                    Geofence Radius (m)
-                    <input
-                      type="number"
-                      value={policies.geofence_radius_m}
-                      onChange={(e) =>
-                        setPolicies({ ...policies, geofence_radius_m: Number(e.target.value) })
-                      }
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono font-normal"
-                    />
-                  </label>
-                  <label className="block font-semibold">
-                    Offline WAL Retention (hours)
-                    <input
-                      type="number"
-                      min={12}
-                      value={policies.wal_retention_hours || 72}
-                      onChange={(e) =>
-                        setPolicies({ ...policies, wal_retention_hours: Number(e.target.value) })
-                      }
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono font-normal"
-                    />
-                  </label>
-                </div>
-                <div className="mt-3 flex flex-wrap gap-4">
-                  <label className="flex items-center gap-2 font-medium">
-                    <input
-                      type="checkbox"
-                      checked={policies.enforce_geofence_block}
-                      onChange={(e) =>
-                        setPolicies({ ...policies, enforce_geofence_block: e.target.checked })
-                      }
-                    />
-                    Hard-block orders outside perimeter
-                  </label>
-                  <label className="flex items-center gap-2 font-medium">
-                    <input
-                      type="checkbox"
-                      checked={policies.require_shop_closed_photo}
-                      onChange={(e) =>
-                        setPolicies({ ...policies, require_shop_closed_photo: e.target.checked })
-                      }
-                    />
-                    Require photo proof for Shop Closed
-                  </label>
-                </div>
-              </div>
-
               <button
                 type="submit"
                 className="rounded-lg bg-teal-700 px-4 py-2 font-semibold text-white hover:bg-teal-800"
               >
-                Save Tally Sync &amp; Field Policies
+                Save Tally Mapping &amp; Conflict Rules
               </button>
             </form>
 
@@ -676,7 +880,7 @@ export default function AdminConsolePage() {
             <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
-                  <Users className="h-4 w-4 text-teal-700" /> Users, Roles, Sync Delegation &amp; Seat Cap
+                  <Users className="h-4 w-4 text-teal-700" /> Users, Sync Delegation, Seat Cap &amp; AI Caps
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="rounded-full bg-teal-50 px-2.5 py-1 font-mono text-[11px] font-bold text-teal-800">
@@ -777,6 +981,7 @@ export default function AdminConsolePage() {
                       <th className="px-3 py-2">Phone &amp; Email</th>
                       <th className="px-3 py-2">Role</th>
                       <th className="px-3 py-2">Sync Access</th>
+                      <th className="px-3 py-2">AI Cap</th>
                       <th className="px-3 py-2">Status</th>
                       <th className="px-3 py-2 text-right">Actions</th>
                     </tr>
@@ -833,6 +1038,14 @@ export default function AdminConsolePage() {
                           >
                             {u.can_manage_sync ? "DELEGATED" : "OFF"}
                           </button>
+                        </td>
+                        <td className="px-3 py-2">
+                          <span
+                            title="Per-user AI caps are not stored yet; this user draws from the tenant AI credit pool."
+                            className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600"
+                          >
+                            TENANT POOL
+                          </span>
                         </td>
                         <td className="px-3 py-2">
                           <span
@@ -1006,114 +1219,200 @@ export default function AdminConsolePage() {
           </div>
         )}
 
-        {tab === "keys" && (
-          <div className="grid gap-6 lg:grid-cols-2 text-xs">
-            <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-              <div className="text-sm font-bold text-[#0f2744]">
-                Per-Tenant AGENT_LAN API Credentials
+        {tab === "field_pol" && (
+          <div className="grid gap-6 xl:grid-cols-3">
+            <form onSubmit={savePolicies} className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-5 xl:col-span-2">
+              <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
+                <MapPin className="h-4 w-4 text-teal-700" /> Geofence Order Gate, Shop Closed Photos &amp; Presence
               </div>
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (!session) return;
-                  try {
-                    const res = await apiFetch<{ token: string }>(
-                      "/v1/admin/agent-keys",
-                      { method: "POST", body: JSON.stringify({ label: newKeyLabel }) },
-                      session.access_token
-                    );
-                    setMintedSecret(res.token);
-                    showToast("Generated new AGENT_LAN bearer token.");
-                    void loadAdmin();
-                  } catch (err) {
-                    showToast(err instanceof Error ? err.message : "Failed to mint agent key");
-                  }
-                }}
-                className="flex gap-2"
+              <div className="">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block font-semibold">
+                    Geofence Radius (m)
+                    <input
+                      type="number"
+                      value={policies.geofence_radius_m}
+                      onChange={(e) =>
+                        setPolicies({ ...policies, geofence_radius_m: Number(e.target.value) })
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono font-normal"
+                    />
+                  </label>
+                  <label className="block font-semibold">
+                    Offline WAL Retention (hours)
+                    <input
+                      type="number"
+                      min={12}
+                      value={policies.wal_retention_hours || 72}
+                      onChange={(e) =>
+                        setPolicies({ ...policies, wal_retention_hours: Number(e.target.value) })
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono font-normal"
+                    />
+                  </label>
+                </div>
+                <div className="mt-3 flex flex-wrap gap-4">
+                  <label className="flex items-center gap-2 font-medium">
+                    <input
+                      type="checkbox"
+                      checked={policies.enforce_geofence_block}
+                      onChange={(e) =>
+                        setPolicies({ ...policies, enforce_geofence_block: e.target.checked })
+                      }
+                    />
+                    Hard-block orders outside perimeter
+                  </label>
+                  <label className="flex items-center gap-2 font-medium">
+                    <input
+                      type="checkbox"
+                      checked={policies.require_shop_closed_photo}
+                      onChange={(e) =>
+                        setPolicies({ ...policies, require_shop_closed_photo: e.target.checked })
+                      }
+                    />
+                    Require photo proof for Shop Closed
+                  </label>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="rounded-lg bg-teal-700 px-4 py-2 font-semibold text-white hover:bg-teal-800"
               >
-                <input
-                  value={newKeyLabel}
-                  onChange={(e) => setNewKeyLabel(e.target.value)}
-                  className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5"
-                />
-                <button
-                  type="submit"
-                  className="rounded-lg bg-[#0f2744] px-4 py-1.5 font-semibold text-white"
-                >
-                  + Generate Agent Key
-                </button>
-              </form>
-              {mintedSecret && (
-                <div className="break-all rounded-xl border border-amber-300 bg-amber-50 p-3 font-mono text-[11px] text-amber-900">
-                  Copy now (shown once): <strong>{mintedSecret}</strong>
+                Save Field Policies
+              </button>
+            </form>
+
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3">
+              <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
+                <Activity className="h-4 w-4 text-teal-700" /> Field Presence ({devices.filter((d) => d.status === "ACTIVE").length} active devices)
+              </div>
+              {devices.length === 0 ? (
+                <p className="text-slate-500">No bound devices yet.</p>
+              ) : (
+                <div className="space-y-1.5">
+                  {[...devices]
+                    .sort((a, b) => (b.last_seen_at || "").localeCompare(a.last_seen_at || ""))
+                    .map((d) => (
+                      <div key={d.id} className="flex items-center justify-between gap-2 rounded bg-slate-50 px-2.5 py-1.5">
+                        <span className="truncate">
+                          <strong>{d.user_name}</strong> · {d.device_label}
+                        </span>
+                        <span className="shrink-0 font-mono text-[11px] text-slate-500">
+                          {d.last_seen_at?.slice(0, 16).replace("T", " ") || "—"}
+                        </span>
+                      </div>
+                    ))}
                 </div>
               )}
-              <div className="space-y-2">
-                {agentKeys.map((k) => (
-                  <div
-                    key={k.id}
-                    className="flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50 p-3"
-                  >
-                    <div>
-                      <strong>{k.label}</strong> · <span className="font-mono">{k.token_prefix}…</span>
-                      <div className="font-mono text-[11px] text-slate-500">
-                        Status: {k.status} · Last heartbeat: {k.last_seen_at?.slice(0, 19) || "Never"}
-                      </div>
-                    </div>
-                    {k.status === "ACTIVE" && (
-                      <button
-                        onClick={async () => {
-                          if (!session) return;
-                          try {
-                            await apiFetch(
-                              `/v1/admin/agent-keys/${k.id}/revoke`,
-                              { method: "POST" },
-                              session.access_token
-                            );
-                            showToast("Revoked AGENT_LAN key.");
-                            void loadAdmin();
-                          } catch (err) {
-                            showToast(err instanceof Error ? err.message : "Failed to revoke key");
-                          }
-                        }}
-                        className="rounded-lg border border-rose-300 px-3 py-1 font-semibold text-rose-700"
-                      >
-                        Revoke
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
-                  <Terminal className="h-4 w-4 text-teal-700" /> AGENT_LAN Windows / Mac Configuration
-                </div>
-                <button
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(agentEnvSnippet);
-                    setCopiedEnv(true);
-                    setTimeout(() => setCopiedEnv(false), 2000);
-                  }}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-semibold hover:bg-slate-50"
-                >
-                  {copiedEnv ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-                  {copiedEnv ? "Copied" : "Copy .env"}
-                </button>
-              </div>
-              <p className="text-[11px] text-slate-600">
-                Run this connector on the LAN PC where TallyPrime Gateway HTTP server runs (`port 9000`). Company Name &amp; GUID are enforced to prevent cross-company posting.
-              </p>
-              <pre className="overflow-x-auto rounded-xl bg-slate-900 p-4 font-mono text-[11px] text-teal-200">
-                {agentEnvSnippet}
-              </pre>
             </div>
           </div>
         )}
 
-        {tab === "licensing" && (
+        {tab === "analytics" && (
+          <div className="space-y-6 text-xs">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {[
+                ["Active Users", `${activeUsersCount} / ${license?.max_active_users ?? "∞"}`],
+                ["Sync Delegates", String(users.filter((u) => u.can_manage_sync).length)],
+                ["Active Devices", String(devices.filter((d) => d.status === "ACTIVE").length)],
+                ["AI Credit Balance", aiUsage ? String(aiUsage.ai_credit_balance) : "—"],
+              ].map(([lbl, val]) => (
+                <div key={lbl} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+                  <div className="text-[11px] text-slate-500">{lbl}</div>
+                  <div className="mt-1 font-mono text-lg font-bold text-[#0f2744]">{val}</div>
+                </div>
+              ))}
+            </div>
+            <div className="grid gap-6 lg:grid-cols-2">
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3">
+                <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
+                  <BarChart3 className="h-4 w-4 text-teal-700" /> Users by Role
+                </div>
+                {TENANT_ROLES.map((r) => {
+                  const n = users.filter((u) => u.role === r).length;
+                  const pct = users.length ? Math.round((n / users.length) * 100) : 0;
+                  return (
+                    <div key={r}>
+                      <div className="flex justify-between font-mono text-[11px]">
+                        <span>{r}</span>
+                        <span>{n}</span>
+                      </div>
+                      <div className="mt-1 h-2 rounded bg-slate-100">
+                        <div className="h-2 rounded bg-teal-600" style={{ width: `${pct}%` }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3">
+                <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
+                  <Activity className="h-4 w-4 text-teal-700" /> Recent AI Usage
+                </div>
+                {!aiUsage || aiUsage.recent_usage.length === 0 ? (
+                  <p className="text-slate-500">No AI usage recorded yet.</p>
+                ) : (
+                  <table className="w-full text-left">
+                    <thead className="text-slate-500">
+                      <tr>
+                        <th className="pb-2 pr-3">Operation</th>
+                        <th className="pb-2 pr-3">Model</th>
+                        <th className="pb-2 pr-3 text-right">Credits</th>
+                        <th className="pb-2 text-right">When</th>
+                      </tr>
+                    </thead>
+                    <tbody className="font-mono text-[11px]">
+                      {aiUsage.recent_usage.slice(0, 10).map((r, i) => (
+                        <tr key={i} className="border-t border-slate-100">
+                          <td className="py-1.5 pr-3">{r.operation_type}</td>
+                          <td className="py-1.5 pr-3">{r.model_id}</td>
+                          <td className="py-1.5 pr-3 text-right">{r.credits_used}</td>
+                          <td className="py-1.5 text-right">{r.created_at?.slice(0, 10)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === "billing" && (
+          <div className="grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+              <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                <Package className="h-3.5 w-3.5" /> Plan
+              </div>
+              <div className="mt-1 font-mono text-lg font-bold text-[#0f2744]">{license?.plan_tier || "DEV"}</div>
+              <div className="text-[11px] text-slate-500">{license?.deployment_mode || "DEV"} · {license?.status || "UNCONFIGURED"}</div>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+              <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                <Users className="h-3.5 w-3.5" /> Seats
+              </div>
+              <div className="mt-1 font-mono text-lg font-bold text-[#0f2744]">
+                {license?.active_users_count ?? activeUsersCount} / {license?.max_active_users ?? "∞"}
+              </div>
+            </div>
+            <div className="rounded-2xl border border-teal-200 bg-teal-50 p-4 shadow-xs">
+              <div className="flex items-center gap-1.5 text-[11px] text-teal-800">
+                <Wallet className="h-3.5 w-3.5" /> AI Credits
+              </div>
+              <div className="mt-1 font-mono text-lg font-bold text-teal-900">{aiUsage ? aiUsage.ai_credit_balance : "—"}</div>
+              <div className="text-[11px] text-teal-800">Top-up packs are added by the platform operator.</div>
+            </div>
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 shadow-xs">
+              <div className="flex items-center gap-1.5 text-[11px] text-emerald-800">
+                <MessageSquare className="h-3.5 w-3.5" /> WhatsApp Credits
+              </div>
+              <div className="mt-1 font-mono text-lg font-bold text-emerald-900">—</div>
+              <div className="text-[11px] text-emerald-800">WhatsApp packs are not provisioned yet.</div>
+            </div>
+          </div>
+        )}
+
+        {tab === "billing" && (
           <div className="grid gap-6 lg:grid-cols-2">
             <form
               onSubmit={async (e) => {
@@ -1178,7 +1477,7 @@ export default function AdminConsolePage() {
                 Current Tenant: <strong className="text-[#0f2744]">{session?.legal_name}</strong> (
                 {session?.workspace_code}) · Role: <span className="font-mono">{session?.role}</span>
               </div>
-              {session?.role === "SUPER_ADMIN" && (
+              {isSuper && (
                 <Link
                   href="/super-admin"
                   className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 font-semibold text-white hover:bg-teal-800"
@@ -1190,28 +1489,58 @@ export default function AdminConsolePage() {
           </div>
         )}
 
-        {tab === "companies" && (
+        {tab === "tenants" && (
           <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs">
-            <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744] mb-4">
-              <Users className="h-4 w-4 text-teal-700" /> Companies
+            <div className="mb-4 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
+                <Crown className="h-4 w-4 text-teal-700" /> Tenant Directory, Active Seats &amp; Fleet Health ({tenants.length})
+              </div>
+              <Link href="/super-admin" className="rounded-lg bg-teal-700 px-3 py-1.5 font-semibold text-white hover:bg-teal-800">
+                Onboard / Manage Tenants
+              </Link>
             </div>
-            {companies.length === 0 ? (
-              <p className="text-slate-500">No companies found.</p>
+            {tenants.length === 0 ? (
+              <p className="text-slate-500">No tenants found.</p>
             ) : (
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 text-slate-500">
-                    <th className="pb-2 pr-4">Legal Name</th>
+                    <th className="pb-2 pr-4">Tenant</th>
                     <th className="pb-2 pr-4">Workspace</th>
-                    <th className="pb-2 pr-4">GSTIN</th>
+                    <th className="pb-2 pr-4">Plan</th>
+                    <th className="pb-2 pr-4">Seats</th>
+                    <th className="pb-2 pr-4">Transport</th>
+                    <th className="pb-2 pr-4">Status</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {companies.map((c: any) => (
-                    <tr key={c.id} className="border-b border-slate-100">
-                      <td className="py-2 pr-4 font-medium">{c.legal_name}</td>
-                      <td className="py-2 pr-4 font-mono text-slate-600">{c.workspace_code}</td>
-                      <td className="py-2 pr-4 font-mono">{c.company_gstin || "—"}</td>
+                  {tenants.map((t) => (
+                    <tr key={t.id} className="border-b border-slate-100">
+                      <td className="py-2 pr-4 font-medium">
+                        {t.legal_name}
+                        {t.is_platform_hq && (
+                          <span className="ml-1.5 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] text-indigo-700">HQ</span>
+                        )}
+                      </td>
+                      <td className="py-2 pr-4 font-mono text-slate-600">{t.workspace_code}</td>
+                      <td className="py-2 pr-4 font-mono">{t.plan_tier || "—"}</td>
+                      <td className="py-2 pr-4 font-mono">
+                        {t.active_users_count} / {t.max_active_users || "∞"}
+                      </td>
+                      <td className="py-2 pr-4">{transportLabel(t.deployment_mode)}</td>
+                      <td className="py-2 pr-4">
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                            t.is_read_only
+                              ? "bg-rose-100 text-rose-700"
+                              : t.license_status === "ACTIVE"
+                                ? "bg-green-100 text-green-700"
+                                : "bg-amber-100 text-amber-700"
+                          }`}
+                        >
+                          {t.is_read_only ? "READ-ONLY" : t.license_status || "UNLICENSED"}
+                        </span>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -1220,41 +1549,208 @@ export default function AdminConsolePage() {
           </div>
         )}
 
-        {tab === "tenants" && (
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs">
-            <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744] mb-4">
-              <Crown className="h-4 w-4 text-teal-700" /> Tenants
+        {tab === "usage" && (
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-4">
+            <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
+              <BarChart3 className="h-4 w-4 text-teal-700" /> Per-Tenant Usage, Variable Cost &amp; Gross Margin
             </div>
-            {tenants.length === 0 ? (
-              <p className="text-slate-500">No tenants found.</p>
-            ) : (
+            <div className="grid gap-3 sm:grid-cols-3">
+              {[
+                ["Active Seats", String(tenants.reduce((n, t) => n + (t.active_users_count || 0), 0))],
+                ["Committed Vouchers", String(tenants.reduce((n, t) => n + (t.committed_vouchers_count || 0), 0))],
+                ["AI Credits Outstanding", String(tenants.reduce((n, t) => n + (t.ai_credit_balance || 0), 0))],
+              ].map(([lbl, val]) => (
+                <div key={lbl} className="rounded-xl bg-slate-50 p-3">
+                  <div className="text-[11px] text-slate-500">{lbl}</div>
+                  <div className="mt-1 font-mono text-lg font-bold text-[#0f2744]">{val}</div>
+                </div>
+              ))}
+            </div>
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 text-slate-500">
+                  <th className="pb-2 pr-4">Tenant</th>
+                  <th className="pb-2 pr-4">Plan</th>
+                  <th className="pb-2 pr-4 text-right">Seats Used</th>
+                  <th className="pb-2 pr-4 text-right">Vouchers</th>
+                  <th className="pb-2 pr-4 text-right">AI Credits Left</th>
+                  <th className="pb-2 pr-4 text-right">Variable Cost</th>
+                  <th className="pb-2 text-right">Gross Margin</th>
+                </tr>
+              </thead>
+              <tbody className="font-mono">
+                {tenants.map((t) => (
+                  <tr key={t.id} className="border-b border-slate-100">
+                    <td className="py-2 pr-4 font-sans font-medium">{t.legal_name}</td>
+                    <td className="py-2 pr-4">{t.plan_tier || "—"}</td>
+                    <td className="py-2 pr-4 text-right">{t.active_users_count}</td>
+                    <td className="py-2 pr-4 text-right">{t.committed_vouchers_count}</td>
+                    <td className="py-2 pr-4 text-right">{t.ai_credit_balance}</td>
+                    <td className="py-2 pr-4 text-right text-slate-400">—</td>
+                    <td className="py-2 text-right text-slate-400">—</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="text-[11px] text-slate-500">
+              Variable cost and margin need the AI/WhatsApp/storage cost feed, which is not connected yet.
+            </p>
+          </div>
+        )}
+
+        {tab === "renewals" && (
+          <div className="grid gap-6 lg:grid-cols-3">
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3 lg:col-span-2">
+              <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
+                <CalendarClock className="h-4 w-4 text-teal-700" /> Subscription Renewals, Grace Alerts &amp; Trials
+              </div>
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 text-slate-500">
-                    <th className="pb-2 pr-4">Tenant Name</th>
-                    <th className="pb-2 pr-4">Workspace</th>
-                    <th className="pb-2 pr-4">Status</th>
+                    <th className="pb-2 pr-4">Tenant</th>
                     <th className="pb-2 pr-4">Plan</th>
+                    <th className="pb-2 pr-4">Expires</th>
+                    <th className="pb-2 pr-4 text-right">Days Left</th>
+                    <th className="pb-2">Alert</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {tenants.map((t: any) => (
-                    <tr key={t.id} className="border-b border-slate-100">
-                      <td className="py-2 pr-4 font-medium">{t.legal_name || t.name}</td>
-                      <td className="py-2 pr-4 font-mono text-slate-600">{t.workspace_code}</td>
-                      <td className="py-2 pr-4">
-                        <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${t.status === "ACTIVE" ? "bg-green-100 text-green-700" : "bg-slate-100 text-slate-600"}`}>
-                          {t.status}
-                        </span>
-                      </td>
-                      <td className="py-2 pr-4">{t.plan_tier || "—"}</td>
-                    </tr>
-                  ))}
+                  {[...tenants]
+                    .sort((a, b) => (daysUntil(a.license_expires_at) ?? 99999) - (daysUntil(b.license_expires_at) ?? 99999))
+                    .map((t) => {
+                      const d = daysUntil(t.license_expires_at);
+                      const alert =
+                        d === null ? "NO LICENSE" : d < 0 ? "EXPIRED / GRACE" : d <= 30 ? "RENEW SOON" : "OK";
+                      return (
+                        <tr key={t.id} className="border-b border-slate-100">
+                          <td className="py-2 pr-4 font-medium">{t.legal_name}</td>
+                          <td className="py-2 pr-4 font-mono">{t.plan_tier || "—"}</td>
+                          <td className="py-2 pr-4 font-mono">{t.license_expires_at?.slice(0, 10) || "—"}</td>
+                          <td className="py-2 pr-4 text-right font-mono">{d ?? "—"}</td>
+                          <td className="py-2">
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                alert === "OK"
+                                  ? "bg-green-100 text-green-700"
+                                  : alert === "RENEW SOON"
+                                    ? "bg-amber-100 text-amber-700"
+                                    : "bg-rose-100 text-rose-700"
+                              }`}
+                            >
+                              {alert}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
                 </tbody>
               </table>
-            )}
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3">
+              <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
+                <Wallet className="h-4 w-4 text-teal-700" /> Manual NEFT / UTR Approvals
+              </div>
+              <p className="text-slate-500">No pending NEFT/UTR submissions.</p>
+              <p className="text-[11px] text-slate-500">
+                The approval queue needs a payments endpoint, which is not built yet. Issue or extend licenses from the
+                tenant console meanwhile.
+              </p>
+              <Link href="/super-admin" className="inline-flex rounded-lg bg-[#0f2744] px-3 py-1.5 font-semibold text-white">
+                Open License Console
+              </Link>
+            </div>
           </div>
         )}
+
+        {tab === "flags_sa" && (
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3">
+            <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
+              <Flag className="h-4 w-4 text-teal-700" /> Platform Feature Flag Governance
+            </div>
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 text-slate-500">
+                  <th className="pb-2 pr-4">Tenant</th>
+                  <th className="pb-2 pr-4">Retailer Portal</th>
+                  <th className="pb-2">Read-Only Freeze</th>
+                </tr>
+              </thead>
+              <tbody>
+                {tenants.map((t) => (
+                  <tr key={t.id} className="border-b border-slate-100">
+                    <td className="py-2 pr-4 font-medium">{t.legal_name}</td>
+                    {(
+                      [
+                        ["retailer_portal_enabled", "Retailer portal"],
+                        ["is_read_only", "Read-only freeze"],
+                      ] as const
+                    ).map(([flag, lbl]) => (
+                      <td key={flag} className="py-2 pr-4">
+                        <button
+                          onClick={async () => {
+                            if (!session) return;
+                            try {
+                              await apiFetch(
+                                "/v1/super-admin/tenants",
+                                {
+                                  method: "PATCH",
+                                  body: JSON.stringify({ company_id: t.id, [flag]: !t[flag] }),
+                                },
+                                session.access_token
+                              );
+                              showToast(`${lbl} ${t[flag] ? "off" : "on"} for ${t.legal_name}.`);
+                              void loadRoleData();
+                            } catch (err) {
+                              showToast(err instanceof Error ? err.message : "Flag update failed");
+                            }
+                          }}
+                          className={`rounded px-2 py-0.5 font-mono text-[11px] ${
+                            t[flag] ? "bg-teal-50 text-teal-700" : "bg-slate-100 text-slate-500"
+                          }`}
+                        >
+                          {t[flag] ? "ON" : "OFF"}
+                        </button>
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="text-[11px] text-slate-500">
+              Other entitlements (AI, FY split, sync delegation) are set in each tenant&apos;s signed license.
+            </p>
+          </div>
+        )}
+
+        {tab === "tcp" && (
+          <div className="grid gap-6 lg:grid-cols-2">
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3">
+              <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
+                <ShieldCheck className="h-4 w-4 text-teal-700" /> Compiled .tcp TDL Build Signing
+              </div>
+              <p className="text-slate-500">No signed .tcp builds yet.</p>
+              <p className="text-[11px] text-slate-500">
+                Build upload, signing and verification need a TDL build pipeline endpoint, which is not built yet.
+              </p>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3">
+              <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
+                <RefreshCw className="h-4 w-4 text-teal-700" /> Canary OTA Rollout
+              </div>
+              <div className="grid grid-cols-3 gap-2 font-mono text-[11px]">
+                {["STABLE", "BETA", "LOCKED"].map((ch) => (
+                  <div key={ch} className="rounded-xl bg-slate-50 p-3 text-center font-semibold">
+                    {ch}
+                  </div>
+                ))}
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Each tenant license carries an OTA channel. Rollout controls arrive with the build pipeline.
+              </p>
+            </div>
+          </div>
+        )}
+
       </div>
 
       {toast && (
