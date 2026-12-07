@@ -33,12 +33,18 @@ export default function LoginPage() {
   }, []);
 
   useEffect(() => {
-    if (!loading && session && !prefilled) {
+    const hasQsPrefill =
+      typeof window !== "undefined" &&
+      (new URLSearchParams(window.location.search).has("workspace") ||
+        new URLSearchParams(window.location.search).has("phone"));
+    if (!loading && session && !prefilled && !hasQsPrefill) {
       router.replace(
         session.role === "SUPER_ADMIN"
           ? "/super-admin"
           : session.role === "PLATFORM_SUPPORT"
           ? "/admin?tab=tenants"
+          : session.role === "PLATFORM_SALES"
+          ? "/admin?tab=leads"
           : "/ops"
       );
     }
