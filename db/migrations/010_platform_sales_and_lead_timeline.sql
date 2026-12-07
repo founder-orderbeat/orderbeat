@@ -27,7 +27,7 @@ CREATE INDEX IF NOT EXISTS idx_demo_lead_activities_lead ON demo_lead_activities
 -- Seed a Platform Sales user on the QS-PLATFORM control-plane tenant
 INSERT INTO users (id, company_id, full_name, phone_e164, role, can_manage_sync, status)
 VALUES (
-    '00000000-0000-0000-0000-0000000000fe',
+    gen_random_uuid(),
     '00000000-0000-0000-0000-0000000000ff',
     'Rohan Kapoor (Sales)',
     '+91-90000-00003',
