@@ -704,13 +704,13 @@ func (s *Server) loadFlagDefs(r *http.Request) ([]flagDefDTO, error) {
 	return out, rows.Err()
 }
 
-func effectiveFlagsTx(r *http.Request, tx pgx.Tx, defs []flagDefDTO) (map[string]bool, map[string]bool, error) {
+func effectiveFlagsTx(r *http.Request, tx pgx.Tx, companyID string, defs []flagDefDTO) (map[string]bool, map[string]bool, error) {
 	eff := map[string]bool{}
 	for _, d := range defs {
 		eff[d.FlagKey] = d.DefaultEnabled
 	}
 	overrides := map[string]bool{}
-	rows, err := tx.Query(r.Context(), `SELECT flag_key, enabled FROM tenant_feature_flags`)
+	rows, err := tx.Query(r.Context(), `SELECT flag_key, enabled FROM tenant_feature_flags WHERE company_id = $1`, companyID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -787,7 +787,7 @@ func (s *Server) handleAdminFeatureFlags(w http.ResponseWriter, r *http.Request,
 	var eff map[string]bool
 	err = s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		var err error
-		eff, _, err = effectiveFlagsTx(r, tx, defs)
+		eff, _, err = effectiveFlagsTx(r, tx, claims.CompanyID, defs)
 		return err
 	})
 	if err != nil {
@@ -871,7 +871,7 @@ func (s *Server) handleSuperAdminFeatureFlags(w http.ResponseWriter, r *http.Req
 		tf := tenantFlags{CompanyID: t.ID, LegalName: t.LegalName}
 		if err := s.Store.WithTenantTx(r.Context(), t.ID, func(tx pgx.Tx) error {
 			var err error
-			tf.Flags, tf.Overrides, err = effectiveFlagsTx(r, tx, defs)
+			tf.Flags, tf.Overrides, err = effectiveFlagsTx(r, tx, t.ID, defs)
 			if err != nil {
 				return err
 			}

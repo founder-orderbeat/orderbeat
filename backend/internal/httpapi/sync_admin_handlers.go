@@ -1336,7 +1336,7 @@ func (s *Server) handleAdminPolicies(w http.ResponseWriter, r *http.Request, cla
 		err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 			if claims.Role != "ADMIN" {
 				// Delegated tally sync users can only save when tally_sync flag is enabled and license not expired.
-				flagOn := isTallySyncFlagEnabledTx(r.Context(), tx)
+				flagOn := isTallySyncFlagEnabledTx(r.Context(), tx, claims.CompanyID)
 				lic := loadTallySyncLicenseTx(r.Context(), tx, claims.CompanyID, flagOn)
 				if !lic.Enabled || lic.Expired {
 					return fmt.Errorf("tally sync is disabled or license expired for this tenant")
@@ -1744,11 +1744,11 @@ type tallySyncLicenseDTO struct {
 	LockedCompanyIDs []string `json:"locked_company_ids"`
 }
 
-func isTallySyncFlagEnabledTx(ctx context.Context, tx pgx.Tx) bool {
+func isTallySyncFlagEnabledTx(ctx context.Context, tx pgx.Tx, companyID string) bool {
 	defVal := true
 	_ = tx.QueryRow(ctx, `SELECT default_enabled FROM platform_feature_flags WHERE flag_key = 'tally_sync'`).Scan(&defVal)
 	var override bool
-	if err := tx.QueryRow(ctx, `SELECT enabled FROM tenant_feature_flags WHERE flag_key = 'tally_sync'`).Scan(&override); err == nil {
+	if err := tx.QueryRow(ctx, `SELECT enabled FROM tenant_feature_flags WHERE company_id = $1 AND flag_key = 'tally_sync'`, companyID).Scan(&override); err == nil {
 		return override
 	}
 	return defVal
@@ -1816,7 +1816,7 @@ func loadTenantBoundCompanies(ctx context.Context, tx pgx.Tx, companyID string) 
 		_ = json.Unmarshal(ledgerRaw, &ledgerMap)
 	}
 
-	lic := loadTallySyncLicenseTx(ctx, tx, companyID, isTallySyncFlagEnabledTx(ctx, tx))
+	lic := loadTallySyncLicenseTx(ctx, tx, companyID, isTallySyncFlagEnabledTx(ctx, tx, companyID))
 	lockedSet := map[string]bool{}
 	for _, id := range lic.LockedCompanyIDs {
 		lockedSet[id] = true
@@ -1912,7 +1912,7 @@ func (s *Server) handleAdminCompanies(w http.ResponseWriter, r *http.Request, cl
 			return err
 		}
 		out = items
-		lic = loadTallySyncLicenseTx(r.Context(), tx, claims.CompanyID, isTallySyncFlagEnabledTx(r.Context(), tx))
+		lic = loadTallySyncLicenseTx(r.Context(), tx, claims.CompanyID, isTallySyncFlagEnabledTx(r.Context(), tx, claims.CompanyID))
 		return nil
 	})
 	if err != nil {
@@ -1948,7 +1948,7 @@ func (s *Server) handleAdminEnableCompanyTallySync(w http.ResponseWriter, r *htt
 		if !found {
 			return fmt.Errorf("company %s not found under tenant", targetID)
 		}
-		lic := loadTallySyncLicenseTx(r.Context(), tx, claims.CompanyID, isTallySyncFlagEnabledTx(r.Context(), tx))
+		lic := loadTallySyncLicenseTx(r.Context(), tx, claims.CompanyID, isTallySyncFlagEnabledTx(r.Context(), tx, claims.CompanyID))
 		if !lic.Enabled {
 			return fmt.Errorf("tally_sync feature is disabled by platform operator")
 		}
@@ -2015,7 +2015,7 @@ func (s *Server) handleSuperAdminTallySyncLicense(w http.ResponseWriter, r *http
 		if err != nil {
 			return err
 		}
-		lic := loadTallySyncLicenseTx(r.Context(), tx, tenantID, isTallySyncFlagEnabledTx(r.Context(), tx))
+		lic := loadTallySyncLicenseTx(r.Context(), tx, tenantID, isTallySyncFlagEnabledTx(r.Context(), tx, tenantID))
 		if in.MaxCompanies > 0 {
 			lic.MaxCompanies = in.MaxCompanies
 		}
@@ -2037,7 +2037,7 @@ func (s *Server) handleSuperAdminTallySyncLicense(w http.ResponseWriter, r *http
 		if _, err := tx.Exec(r.Context(), `UPDATE company_policies SET ledger_mappings = $2::jsonb, updated_at = NOW() WHERE company_id = $1`, tenantID, string(raw)); err != nil {
 			return err
 		}
-		updatedLic = loadTallySyncLicenseTx(r.Context(), tx, tenantID, isTallySyncFlagEnabledTx(r.Context(), tx))
+		updatedLic = loadTallySyncLicenseTx(r.Context(), tx, tenantID, isTallySyncFlagEnabledTx(r.Context(), tx, tenantID))
 		return db.LogAudit(r.Context(), tx, tenantID, "", "TALLY_SYNC_LICENSE_UPDATED", "TALLY_SYNC_LICENSE", tenantID, updatedLic)
 	})
 	if err != nil {

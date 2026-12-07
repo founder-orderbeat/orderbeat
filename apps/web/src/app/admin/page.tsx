@@ -911,6 +911,8 @@ function AdminConsolePageInner() {
     `AGENT_LAN_TOKEN=${mintedSecret || "<paste_generated_qsa_token>"}`,
   ].join("\n");
 
+  const tallySyncEnabled = tenantFlags.tally_sync !== false;
+
   const visibleTabs: [AdminTab, string][] = isSuper
     ? SUPER_TABS
     : isPlatformAdmin
@@ -920,8 +922,10 @@ function AdminConsolePageInner() {
     : isSales
     ? SALES_TABS
     : canSyncDelegated
-    ? [["sync", "2. Tally Mapping & Conflict Rules"]]
-    : TENANT_TABS;
+    ? tallySyncEnabled
+      ? [["sync", "2. Tally Mapping & Conflict Rules"]]
+      : []
+    : TENANT_TABS.filter(([k]) => k !== "sync" || tallySyncEnabled);
 
   return (
     <AppShell
@@ -1630,7 +1634,16 @@ function AdminConsolePageInner() {
           </div>
         )}
 
-        {tab === "sync" && (
+        {tab === "sync" && !tallySyncEnabled && (
+          <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-xs text-amber-900">
+            <div className="text-sm font-bold">Tally Sync is disabled for this workspace</div>
+            <p className="mt-1">
+              The <span className="font-mono">tally_sync</span> feature flag is turned off for your organization. Contact your Platform Super Admin to enable TallyPrime sync and mapping rules.
+            </p>
+          </div>
+        )}
+
+        {tab === "sync" && tallySyncEnabled && (
           <div className="space-y-4">
             <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs">
               <div className="flex flex-wrap items-start justify-between gap-3">
