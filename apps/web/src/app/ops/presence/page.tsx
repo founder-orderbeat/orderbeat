@@ -24,6 +24,7 @@ export default function OpsPresencePage() {
   const [mapReps, setMapReps] = useState<MapRepPin[]>([]);
   const [mapOutlets, setMapOutlets] = useState<MapOutletPin[]>([]);
   const [mapTrail, setMapTrail] = useState<MapTrailPoint[]>([]);
+  const [flags, setFlags] = useState<Record<string, boolean>>({});
   const [toast, setToast] = useState("");
 
   const showToast = useCallback((m: string) => {
@@ -34,11 +35,12 @@ export default function OpsPresencePage() {
   const load = useCallback(async () => {
     if (!session) return;
     const tk = session.access_token;
-    const [pr, au, al, mp] = await Promise.allSettled([
+    const [pr, au, al, mp, fl] = await Promise.allSettled([
       apiFetch<{ items: PresenceRow[] }>("/v1/presence", {}, tk),
       apiFetch<{ items: AuditEventRow[] }>("/v1/audit-events", {}, tk),
       apiFetch<{ items: AuthLogRow[] }>("/v1/auth/logs", {}, tk),
       apiFetch<{ reps: MapRepPin[]; outlets: MapOutletPin[]; trail: MapTrailPoint[] }>("/v1/presence/map", {}, tk),
+      apiFetch<{ flags: Record<string, boolean> }>("/v1/admin/feature-flags", {}, tk),
     ]);
     if (pr.status === "fulfilled") setPresence(pr.value.items || []);
     if (au.status === "fulfilled") setAuditEvents(au.value.items || []);
@@ -48,6 +50,7 @@ export default function OpsPresencePage() {
       setMapOutlets(mp.value.outlets || []);
       setMapTrail(mp.value.trail || []);
     }
+    if (fl.status === "fulfilled") setFlags(fl.value.flags || {});
   }, [session]);
 
   useEffect(() => {
@@ -75,6 +78,8 @@ export default function OpsPresencePage() {
       {session && (
         <div className="space-y-6">
           {/* GPS & App Compliance Alerts */}
+          {flags.live_map_compliance !== false && (
+          <>
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -127,6 +132,8 @@ export default function OpsPresencePage() {
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
             <LiveFieldMap reps={mapReps} outlets={mapOutlets} trail={mapTrail} />
           </section>
+          </>
+          )}
 
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
             <PresenceTab rows={presence} auditEvents={auditEvents} />

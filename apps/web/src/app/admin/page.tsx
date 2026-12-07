@@ -257,8 +257,9 @@ const SUPER_TABS: [SuperTab, string][] = [
 const PLATFORM_ADMIN_TABS: [SuperTab, string][] = [
   ["tenants", "1. Tenants & Health"],
   ["licenses", "2. License Approvals"],
-  ["leads", "3. Demo Leads"],
-  ["team", "4. Platform Team"],
+  ["flags_sa", "3. Tenant Feature Flags"],
+  ["leads", "4. Demo Leads"],
+  ["team", "5. Platform Team"],
 ];
 
 const SUPPORT_TABS: [SuperTab, string][] = [
@@ -624,8 +625,16 @@ function AdminConsolePageInner() {
   }, [session]);
 
   const loadSuper = useCallback(async () => {
-    if (!session || session.role !== "SUPER_ADMIN") return;
+    if (!session || (session.role !== "SUPER_ADMIN" && session.role !== "PLATFORM_ADMIN")) return;
     const tk = session.access_token;
+    if (session.role === "PLATFORM_ADMIN") {
+      try {
+        const fl = await apiFetch<{ definitions: FlagDef[]; items: TenantFlagsRow[] }>("/v1/super-admin/feature-flags", {}, tk);
+        setFlagDefs(fl.definitions || []);
+        setFlagRows(fl.items || []);
+      } catch { /* ignore */ }
+      return;
+    }
     const [us, pr, pa, fl, tb, ig] = await Promise.allSettled([
       apiFetch<UsageState>(`/v1/super-admin/usage?days=${usageDays}`, {}, tk),
       apiFetch<PricingState>("/v1/super-admin/pricing", {}, tk),
@@ -2932,12 +2941,38 @@ function AdminConsolePageInner() {
                   </div>
                 )}
                 <div className="border-t border-slate-100 pt-3">
-                  <div className="mb-2 font-semibold text-[#0f2744]">Provisioned Modules</div>
+                  <div className="mb-1 font-semibold text-[#0f2744]">Module Feature Toggles (Click to Enable / Disable)</div>
+                  <p className="mb-2 text-[11px] text-slate-500">
+                    Controls which modules are active for your company portal and field team.
+                  </p>
                   <div className="flex flex-wrap gap-1.5">
                     {Object.entries(tenantFlags).map(([k, v]) => (
-                      <span key={k} className={`rounded px-2 py-0.5 font-mono text-[10px] ${v ? "bg-teal-50 text-teal-700" : "bg-slate-100 text-slate-400 line-through"}`}>
-                        {k}
-                      </span>
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={async () => {
+                          if (!session) return;
+                          try {
+                            await apiFetch(
+                              "/v1/admin/feature-flags",
+                              { method: "PUT", body: JSON.stringify({ flag_key: k, enabled: !v }) },
+                              session.access_token
+                            );
+                            setTenantFlags((prev) => ({ ...prev, [k]: !v }));
+                            window.dispatchEvent(new Event("orderbeat:flags-updated"));
+                            showToast(`Module ${k} ${!v ? "enabled" : "disabled"}`);
+                          } catch (err) {
+                            showToast(err instanceof Error ? err.message : "Failed to toggle module");
+                          }
+                        }}
+                        className={`rounded px-2.5 py-1 font-mono text-[10px] font-semibold transition ${
+                          v
+                            ? "bg-teal-50 text-teal-700 ring-1 ring-teal-200 hover:bg-teal-100"
+                            : "bg-slate-100 text-slate-400 line-through hover:bg-slate-200"
+                        }`}
+                      >
+                        {k}: {v ? "ON" : "OFF"}
+                      </button>
                     ))}
                   </div>
                 </div>

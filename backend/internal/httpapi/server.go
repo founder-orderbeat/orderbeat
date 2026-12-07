@@ -235,6 +235,7 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("GET /v1/admin/payments", s.requireAuth(s.handleAdminPayments))
 	s.Mux.HandleFunc("POST /v1/admin/payments", s.requireAuth(s.handleAdminPayments))
 	s.Mux.HandleFunc("GET /v1/admin/feature-flags", s.requireAuth(s.handleAdminFeatureFlags))
+	s.Mux.HandleFunc("PUT /v1/admin/feature-flags", s.requireAuth(s.handleAdminFeatureFlags))
 	s.Mux.HandleFunc("GET /v1/agent/tdl/latest", s.handleAgentTDLLatest)
 	s.Mux.HandleFunc("GET /v1/agent/tdl/builds/{id}/artifact", s.handleAgentTDLArtifact)
 	s.Mux.HandleFunc("GET /v1/admin/tdl/latest", s.requireAuth(s.handleAdminTDLLatest))

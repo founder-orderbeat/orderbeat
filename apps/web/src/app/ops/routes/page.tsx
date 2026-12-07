@@ -22,6 +22,7 @@ export default function OpsRoutesPage() {
   const [pjpDate, setPjpDate] = useState("");
   const [pjpArea, setPjpArea] = useState("");
   const [pjpReason, setPjpReason] = useState("");
+  const [flags, setFlags] = useState<Record<string, boolean>>({});
   const [toast, setToast] = useState("");
 
   const showToast = useCallback((m: string) => {
@@ -32,7 +33,7 @@ export default function OpsRoutesPage() {
   const load = useCallback(async () => {
     if (!session) return;
     const tk = session.access_token;
-    const [us, vn, rt, tr, pt, ad, pj] = await Promise.allSettled([
+    const [us, vn, rt, tr, pt, ad, pj, fl] = await Promise.allSettled([
       apiFetch<{ items: TeamUser[] }>("/v1/admin/users", {}, tk),
       apiFetch<{ items: VanItem[] }>("/v1/vans", {}, tk),
       apiFetch<{ items: RouteItem[] }>("/v1/routes", {}, tk),
@@ -40,6 +41,7 @@ export default function OpsRoutesPage() {
       apiFetch<{ items: Party[] }>("/v1/parties", {}, tk),
       apiFetch<{ items: any[] }>("/v1/pjp/adherence", {}, tk),
       apiFetch<{ items: any[] }>("/v1/pjp/requests", {}, tk),
+      apiFetch<{ flags: Record<string, boolean> }>("/v1/admin/feature-flags", {}, tk),
     ]);
     if (us.status === "fulfilled") setUsers(us.value.items || []);
     if (vn.status === "fulfilled") setVans(vn.value.items || []);
@@ -48,6 +50,7 @@ export default function OpsRoutesPage() {
     if (pt.status === "fulfilled") setParties(pt.value.items || []);
     if (ad.status === "fulfilled") setAdherence(ad.value.items || []);
     if (pj.status === "fulfilled") setPjpReqs(pj.value.items || []);
+    if (fl.status === "fulfilled") setFlags(fl.value.flags || {});
   }, [session]);
 
   useEffect(() => {
@@ -84,6 +87,8 @@ export default function OpsRoutesPage() {
           </section>
 
           {/* Beat Adherence Today */}
+          {flags.pjp_adherence !== false && (
+          <>
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
             <h2 className="text-sm font-bold text-[#0f2744]">Today&apos;s Beat Adherence (Planned vs. Visited)</h2>
             <p className="mb-3 text-xs text-slate-500">
@@ -275,6 +280,8 @@ export default function OpsRoutesPage() {
               </div>
             )}
           </section>
+          </>
+          )}
         </div>
       )}
       {toast && (

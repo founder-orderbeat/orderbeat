@@ -727,7 +727,58 @@ func effectiveFlagsTx(r *http.Request, tx pgx.Tx, defs []flagDefDTO) (map[string
 	return eff, overrides, rows.Err()
 }
 
+func (s *Server) requireTenantFlag(w http.ResponseWriter, r *http.Request, companyID, flagKey string) bool {
+	var enabled bool
+	var found bool
+	_ = s.Store.WithTenantTx(r.Context(), companyID, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(r.Context(), `SELECT enabled FROM tenant_feature_flags WHERE company_id = $1 AND flag_key = $2`, companyID, flagKey).Scan(&enabled); err == nil {
+			found = true
+		}
+		return nil
+	})
+	if !found {
+		if err := s.Store.Pool.QueryRow(r.Context(), `SELECT default_enabled FROM platform_feature_flags WHERE flag_key = $1`, flagKey).Scan(&enabled); err == nil {
+			found = true
+		}
+	}
+	if !found {
+		return true
+	}
+	if !enabled {
+		writeError(w, http.StatusForbidden, "module "+flagKey+" is disabled for this tenant")
+		return false
+	}
+	return true
+}
+
 func (s *Server) handleAdminFeatureFlags(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if r.Method == http.MethodPut {
+		if claims.Role != "ADMIN" {
+			writeError(w, http.StatusForbidden, "tenant admin role required")
+			return
+		}
+		var in struct {
+			FlagKey string `json:"flag_key"`
+			Enabled bool   `json:"enabled"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || strings.TrimSpace(in.FlagKey) == "" {
+			writeError(w, http.StatusBadRequest, "flag_key and enabled required")
+			return
+		}
+		err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(r.Context(), `
+				INSERT INTO tenant_feature_flags (company_id, flag_key, enabled, updated_by) VALUES ($1,$2,$3,$4)
+				ON CONFLICT (company_id, flag_key) DO UPDATE SET enabled = EXCLUDED.enabled, updated_by = EXCLUDED.updated_by, updated_at = NOW()
+			`, claims.CompanyID, strings.TrimSpace(in.FlagKey), in.Enabled, claims.UserID); err != nil {
+				return err
+			}
+			return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "TENANT_MODULE_TOGGLED", "FEATURE_FLAG", in.FlagKey, in)
+		})
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 	defs, err := s.loadFlagDefs(r)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -747,7 +798,12 @@ func (s *Server) handleAdminFeatureFlags(w http.ResponseWriter, r *http.Request,
 }
 
 func (s *Server) handleSuperAdminFeatureFlags(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
-	if !requireSuperAdmin(w, claims) {
+	if r.Method == http.MethodPost {
+		if !requireSuperAdmin(w, claims) {
+			return
+		}
+	} else if claims.Role != "SUPER_ADMIN" && claims.Role != "PLATFORM_ADMIN" {
+		writeError(w, http.StatusForbidden, "super-admin or platform-admin role required")
 		return
 	}
 	switch r.Method {

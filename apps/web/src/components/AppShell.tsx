@@ -56,20 +56,21 @@ interface OpsNavItem {
   roles: string[];
   requireSyncPerm?: boolean;
   hideForRoles?: string[];
+  featureFlag?: string;
 }
 
 const OPS_NAV_ITEMS: OpsNavItem[] = [
   { href: "/ops", label: "Overview", icon: LayoutDashboard, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"] },
   { href: "/ops/directory", label: "Directory & Vouchers", icon: BookOpen, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"] },
   { href: "/ops/routes", label: "Routes, Vans & Mind-Map", icon: MapPin, roles: ["ADMIN", "SALES_MGR", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"] },
-  { href: "/ops/sync", label: "Tally Sync & Conflicts", icon: RefreshCw, roles: ["ADMIN", "ACCOUNTANT"], requireSyncPerm: true },
-  { href: "/ops/ai", label: "AI Co-Pilot", icon: Sparkles, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP"] },
+  { href: "/ops/sync", label: "Tally Sync & Conflicts", icon: RefreshCw, roles: ["ADMIN", "ACCOUNTANT"], requireSyncPerm: true, featureFlag: "tally_sync" },
+  { href: "/ops/ai", label: "AI Co-Pilot", icon: Sparkles, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP"], featureFlag: "ai_copilot" },
   { href: "/ops/presence", label: "Presence & Live Map", icon: Users, roles: ["ADMIN", "SALES_MGR"] },
-  { href: "/ops/expenses", label: "Expenses & Conveyance", icon: Receipt, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC"] },
-  { href: "/ops/forms", label: "Forms & Surveys", icon: ClipboardList, roles: ["ADMIN", "SALES_MGR", "FIELD_REP", "DELIVERY_EXEC"] },
-  { href: "/ops/chat", label: "Team Chat", icon: MessageSquare, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"] },
+  { href: "/ops/expenses", label: "Expenses & Conveyance", icon: Receipt, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC"], featureFlag: "expenses_conveyance" },
+  { href: "/ops/forms", label: "Forms & Surveys", icon: ClipboardList, roles: ["ADMIN", "SALES_MGR", "FIELD_REP", "DELIVERY_EXEC"], featureFlag: "custom_forms" },
+  { href: "/ops/chat", label: "Team Chat", icon: MessageSquare, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"], featureFlag: "team_chat" },
   { href: "/admin", label: "Admin & Licensing", icon: ShieldCheck, roles: ["ADMIN"] },
-  { href: "/admin?tab=sync", label: "Tally Mapping & Sync", icon: Sliders, roles: [], requireSyncPerm: true, hideForRoles: ["ADMIN"] },
+  { href: "/admin?tab=sync", label: "Tally Mapping & Sync", icon: Sliders, roles: [], requireSyncPerm: true, hideForRoles: ["ADMIN"], featureFlag: "tally_sync" },
 ];
 
 export function AppShell({
@@ -95,6 +96,17 @@ export function AppShell({
     brand_color?: string;
     brand_tagline?: string;
   } | null>(null);
+  const [featureFlags, setFeatureFlags] = useState<Record<string, boolean>>({});
+
+  const loadFlags = useCallback(async () => {
+    if (!session) return;
+    try {
+      const res = await apiFetch<{ flags: Record<string, boolean> }>("/v1/admin/feature-flags", {}, session.access_token);
+      setFeatureFlags(res.flags || {});
+    } catch {
+      // ignore flag fetch errors
+    }
+  }, [session]);
 
   const loadBranding = useCallback(async () => {
     if (!session) return;
@@ -113,10 +125,16 @@ export function AppShell({
 
   useEffect(() => {
     void loadBranding();
+    void loadFlags();
     const handler = () => void loadBranding();
+    const flagHandler = () => void loadFlags();
     window.addEventListener("orderbeat:branding-updated", handler);
-    return () => window.removeEventListener("orderbeat:branding-updated", handler);
-  }, [loadBranding]);
+    window.addEventListener("orderbeat:flags-updated", flagHandler);
+    return () => {
+      window.removeEventListener("orderbeat:branding-updated", handler);
+      window.removeEventListener("orderbeat:flags-updated", flagHandler);
+    };
+  }, [loadBranding, loadFlags]);
 
   if (!session) {
     return <>{children}</>;
@@ -135,7 +153,8 @@ export function AppShell({
           (item) =>
             !(item.hideForRoles && item.hideForRoles.includes(session.role)) &&
             (item.roles.includes(session.role) ||
-              (item.requireSyncPerm && session.can_manage_sync))
+              (item.requireSyncPerm && session.can_manage_sync)) &&
+            (!item.featureFlag || featureFlags[item.featureFlag] !== false)
         );
 
   const hasSupportReturn =

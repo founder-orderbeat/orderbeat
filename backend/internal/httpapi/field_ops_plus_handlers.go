@@ -18,6 +18,9 @@ import (
 // ---------- Sales Targets & Rep Leaderboard ----------
 
 func (s *Server) handleTargets(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if !s.requireTenantFlag(w, r, claims.CompanyID, "sales_targets") {
+		return
+	}
 	periodMonth := strings.TrimSpace(r.URL.Query().Get("period_month"))
 	if periodMonth == "" {
 		periodMonth = time.Now().UTC().Format("2006-01")
@@ -152,6 +155,9 @@ func (s *Server) handleTargets(w http.ResponseWriter, r *http.Request, claims *a
 // ---------- PJP Approval & Beat Adherence ----------
 
 func (s *Server) handlePJPRequests(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if !s.requireTenantFlag(w, r, claims.CompanyID, "pjp_adherence") {
+		return
+	}
 	if r.Method == http.MethodPost {
 		var in struct {
 			RouteID     string `json:"route_id"`
@@ -243,6 +249,9 @@ func (s *Server) handlePJPRequests(w http.ResponseWriter, r *http.Request, claim
 }
 
 func (s *Server) handleDecidePJPRequest(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if !s.requireTenantFlag(w, r, claims.CompanyID, "pjp_adherence") {
+		return
+	}
 	if claims.Role != "ADMIN" && claims.Role != "SALES_MGR" {
 		writeError(w, http.StatusForbidden, "admin or sales manager role required")
 		return
@@ -288,6 +297,9 @@ func (s *Server) handleDecidePJPRequest(w http.ResponseWriter, r *http.Request, 
 }
 
 func (s *Server) handleBeatAdherence(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if !s.requireTenantFlag(w, r, claims.CompanyID, "pjp_adherence") {
+		return
+	}
 	day := strings.TrimSpace(r.URL.Query().Get("date"))
 	if day == "" {
 		day = time.Now().UTC().Format("2006-01-02")
@@ -348,6 +360,9 @@ func (s *Server) handleBeatAdherence(w http.ResponseWriter, r *http.Request, cla
 // ---------- 1-Click CSV Reports ----------
 
 func (s *Server) handleReportCSV(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if !s.requireTenantFlag(w, r, claims.CompanyID, "csv_reports") {
+		return
+	}
 	repType := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("type")))
 	if repType == "" {
 		repType = "orders"
@@ -457,6 +472,9 @@ func (s *Server) handleReportCSV(w http.ResponseWriter, r *http.Request, claims 
 // ---------- GPS Compliance Ping & Live Map ----------
 
 func (s *Server) handlePresencePing(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if !s.requireTenantFlag(w, r, claims.CompanyID, "live_map_compliance") {
+		return
+	}
 	var in struct {
 		Lat          *float64 `json:"lat"`
 		Lng          *float64 `json:"lng"`
@@ -516,6 +534,9 @@ func (s *Server) handlePresencePing(w http.ResponseWriter, r *http.Request, clai
 }
 
 func (s *Server) handlePresenceMap(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if !s.requireTenantFlag(w, r, claims.CompanyID, "live_map_compliance") {
+		return
+	}
 	type repPin struct {
 		UserID       string   `json:"user_id"`
 		FullName     string   `json:"full_name"`
@@ -649,6 +670,9 @@ func (s *Server) handlePresenceMap(w http.ResponseWriter, r *http.Request, claim
 // ---------- Conveyance & Field Expense Claims ----------
 
 func (s *Server) handleExpenses(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if !s.requireTenantFlag(w, r, claims.CompanyID, "expenses_conveyance") {
+		return
+	}
 	if r.Method == http.MethodPost {
 		var in struct {
 			ExpenseDate string   `json:"expense_date"`
@@ -751,6 +775,9 @@ func (s *Server) handleExpenses(w http.ResponseWriter, r *http.Request, claims *
 }
 
 func (s *Server) handleDecideExpense(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if !s.requireTenantFlag(w, r, claims.CompanyID, "expenses_conveyance") {
+		return
+	}
 	if claims.Role != "ADMIN" && claims.Role != "SALES_MGR" && claims.Role != "ACCOUNTANT" {
 		writeError(w, http.StatusForbidden, "admin, sales manager, or accountant role required")
 		return
@@ -798,6 +825,9 @@ func (s *Server) handleDecideExpense(w http.ResponseWriter, r *http.Request, cla
 // ---------- Custom Forms & Merchandising Surveys ----------
 
 func (s *Server) handleCustomForms(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if !s.requireTenantFlag(w, r, claims.CompanyID, "custom_forms") {
+		return
+	}
 	if r.Method == http.MethodPost {
 		if claims.Role != "ADMIN" && claims.Role != "SALES_MGR" {
 			writeError(w, http.StatusForbidden, "admin or sales manager role required")
@@ -878,6 +908,9 @@ func (s *Server) handleCustomForms(w http.ResponseWriter, r *http.Request, claim
 }
 
 func (s *Server) handleCustomFormResponses(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if !s.requireTenantFlag(w, r, claims.CompanyID, "custom_forms") {
+		return
+	}
 	formID := r.PathValue("id")
 	if r.Method == http.MethodPost {
 		var in struct {
@@ -953,6 +986,9 @@ func (s *Server) handleCustomFormResponses(w http.ResponseWriter, r *http.Reques
 // ---------- Internal Team Chat ----------
 
 func (s *Server) handleTeamChatMessages(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if !s.requireTenantFlag(w, r, claims.CompanyID, "team_chat") {
+		return
+	}
 	channel := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("channel")))
 	if channel == "" {
 		channel = "GENERAL"

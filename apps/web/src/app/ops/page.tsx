@@ -39,24 +39,27 @@ export default function OpsOverviewPage() {
   const [targetRev, setTargetRev] = useState("250000");
   const [targetOrders, setTargetOrders] = useState("40");
   const [targetVisits, setTargetVisits] = useState("100");
+  const [flags, setFlags] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     if (!session) return;
     setBusy(true);
     const tk = session.access_token;
-    const [sm, rt, ts, pn, tg] = await Promise.allSettled([
+    const [sm, rt, ts, pn, tg, fl] = await Promise.allSettled([
       apiFetch<NonNullable<typeof summary>>("/v1/analytics/summary", {}, tk),
       apiFetch<{ items: RouteAnalyticsRow[] }>("/v1/analytics/routes", {}, tk),
       apiFetch<{ items: TimeseriesRow[] }>("/v1/analytics/timeseries", {}, tk),
       apiFetch<{ items: typeof pins }>("/v1/analytics/pins", {}, tk),
       apiFetch<{ items: any[] }>("/v1/targets", {}, tk),
+      apiFetch<{ flags: Record<string, boolean> }>("/v1/admin/feature-flags", {}, tk),
     ]);
     if (sm.status === "fulfilled") setSummary(sm.value);
     if (rt.status === "fulfilled") setRouteRows(rt.value.items || []);
     if (ts.status === "fulfilled") setTsRows(ts.value.items || []);
     if (pn.status === "fulfilled") setPins(pn.value.items || []);
     if (tg.status === "fulfilled") setTargets(tg.value.items || []);
+    if (fl.status === "fulfilled") setFlags(fl.value.flags || {});
     setBusy(false);
   }, [session]);
 
@@ -293,6 +296,7 @@ export default function OpsOverviewPage() {
           </div>
         </div>
 
+        {flags.csv_reports !== false && (
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -322,8 +326,10 @@ export default function OpsOverviewPage() {
             </div>
           </div>
         </div>
+        )}
 
         {/* Sales Targets & Rep Leaderboard */}
+        {flags.sales_targets !== false && (
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -454,6 +460,7 @@ export default function OpsOverviewPage() {
             </div>
           )}
         </div>
+        )}
 
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
           <h2 className="mb-3 text-sm font-bold text-[#0f2744]">
