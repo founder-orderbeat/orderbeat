@@ -2,6 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { apiFetch, ApiError, registerUnauthorizedRefresher, SessionInfo } from "./api";
+import { loginWithPasskey } from "./passkeys";
 
 interface AuthContextValue {
   session: SessionInfo | null;
@@ -14,6 +15,7 @@ interface AuthContextValue {
     otp: string;
     deviceLabel?: string;
   }) => Promise<SessionInfo>;
+  signInWithPasskey: (workspaceCode: string) => Promise<SessionInfo>;
   refreshTokens: () => Promise<string | null>;
   startShift: (cityName: string, areaName: string) => Promise<void>;
   endShift: () => Promise<void>;
@@ -97,6 +99,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return next;
   };
 
+  const signInWithPasskey = async (workspaceCode: string) => {
+    const ws = await apiFetch<{ workspace_code: string; legal_name: string }>(
+      `/v1/workspace/resolve?code=${encodeURIComponent(workspaceCode)}`
+    );
+    const authRes = await loginWithPasskey(ws.workspace_code);
+    const next: SessionInfo = { ...authRes, workspace_code: ws.workspace_code, legal_name: ws.legal_name };
+    setSession(next);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    return next;
+  };
+
   const refreshTokens = useCallback(async (): Promise<string | null> => {
     if (!session?.refresh_token) return null;
     try {
@@ -170,6 +183,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loading,
         requestOTP,
         verifyOTPAndLogin,
+        signInWithPasskey,
         refreshTokens,
         startShift,
         endShift,

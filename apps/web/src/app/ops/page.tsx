@@ -18,6 +18,14 @@ import { AlertTriangle, ArrowRight, CheckCircle2, Download, Pin, Target, Trash2,
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/lib/auth-context";
 import { API_BASE_URL, apiFetch, fmtINR, RouteAnalyticsRow, TimeseriesRow } from "@/lib/api";
+import { firstLoadError, LoadErrorBanner } from "@/components/LoadErrorBanner";
+
+/** ₹1.2L / ₹45K style labels for chart axes. */
+const fmtAxisINR = (v: number) =>
+  v >= 1e7 ? `₹${(v / 1e7).toFixed(1)}Cr` : v >= 1e5 ? `₹${(v / 1e5).toFixed(1)}L` : v >= 1e3 ? `₹${Math.round(v / 1e3)}K` : `₹${v}`;
+/** "8 Dec" from "2026-12-08". */
+const fmtDay = (iso: string) =>
+  new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 
 export default function OpsOverviewPage() {
   const router = useRouter();
@@ -26,11 +34,14 @@ export default function OpsOverviewPage() {
     committed_order_total: number;
     receipt_total: number;
     open_due_total: number;
-    open_conflicts: number;
-    dlq_count: number;
+    /** Only present for users who can manage Tally sync. */
+    open_conflicts?: number;
+    dlq_count?: number;
     committed_vouchers: number;
     draft_or_pending: number;
+    scope?: "company" | "team" | "own";
   } | null>(null);
+  const [loadError, setLoadError] = useState("");
   const [routeRows, setRouteRows] = useState<RouteAnalyticsRow[]>([]);
   const [tsRows, setTsRows] = useState<TimeseriesRow[]>([]);
   const [pins, setPins] = useState<{ id: string; title: string; chart_type: string; summary_text: string }[]>([]);
@@ -60,6 +71,7 @@ export default function OpsOverviewPage() {
     if (pn.status === "fulfilled") setPins(pn.value.items || []);
     if (tg.status === "fulfilled") setTargets(tg.value.items || []);
     if (fl.status === "fulfilled") setFlags(fl.value.flags || {});
+    setLoadError(firstLoadError([sm, rt, ts, pn, tg]));
     setBusy(false);
   }, [session]);
 
@@ -107,7 +119,13 @@ export default function OpsOverviewPage() {
   return (
     <AppShell
       title="Operations Overview"
-      subtitle="Live PostgreSQL-backed commercial & territory analytics (committed vouchers only)"
+      subtitle={
+        summary?.scope === "own"
+          ? "Your orders, collections and customers"
+          : summary?.scope === "team"
+          ? "Your team's orders, collections and customers"
+          : "Company-wide orders, collections and receivables (approved orders only)"
+      }
       actions={
         <>
           <button
@@ -120,12 +138,13 @@ export default function OpsOverviewPage() {
             onClick={() => void pinRouteSnapshot()}
             className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
           >
-            <Pin className="h-3.5 w-3.5" /> Pin Snapshot
+            <Pin className="h-3.5 w-3.5" /> Pin to dashboard
           </button>
         </>
       }
     >
       <div className="space-y-6">
+        <LoadErrorBanner message={loadError} onRetry={() => void load()} />
         {/* Needs Attention Today Strip */}
         <div className="grid gap-3 sm:grid-cols-3">
           <Link
@@ -138,6 +157,8 @@ export default function OpsOverviewPage() {
             </div>
             <ArrowRight className="h-4 w-4 text-slate-400" />
           </Link>
+          {summary?.open_conflicts !== undefined && (
+          <>
           <Link
             href="/ops/sync"
             className={`flex items-center justify-between rounded-xl border px-4 py-3 text-xs shadow-xs transition ${
@@ -169,6 +190,8 @@ export default function OpsOverviewPage() {
             </div>
             <ArrowRight className="h-4 w-4 text-slate-400" />
           </Link>
+          </>
+          )}
         </div>
 
         {/* First-Time Getting Started Checklist */}
@@ -235,15 +258,24 @@ export default function OpsOverviewPage() {
             <div className="mt-2 font-mono text-2xl font-bold text-amber-700">
               {fmtINR(summary?.open_due_total ?? 0)}
             </div>
-            <div className="mt-1 text-[11px] text-slate-400">Across {routeRows.length} active territories</div>
-          </div>
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-            <div className="text-xs font-medium text-slate-500">Tally Sync Quarantine</div>
-            <div className="mt-2 font-mono text-2xl font-bold text-rose-700">
-              {summary?.open_conflicts ?? 0} Conflicts · {summary?.dlq_count ?? 0} DLQ
+            <div className="mt-1 text-[11px] text-slate-400">
+              Across {routeRows.length} {routeRows.length === 1 ? "territory" : "territories"}
             </div>
-            <div className="mt-1 text-[11px] text-slate-400">Requires review in Sync Center</div>
           </div>
+          {summary?.open_conflicts !== undefined && (() => {
+            const issues = (summary.open_conflicts ?? 0) + (summary.dlq_count ?? 0);
+            return (
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+                <div className="text-xs font-medium text-slate-500">Tally sync health</div>
+                <div className={`mt-2 text-2xl font-bold ${issues > 0 ? "text-rose-700" : "text-emerald-700"}`}>
+                  {issues > 0 ? `${issues} need${issues === 1 ? "s" : ""} attention` : "All synced"}
+                </div>
+                <div className="mt-1 text-[11px] text-slate-500">
+                  {summary.open_conflicts ?? 0} conflicts · {summary.dlq_count ?? 0} failed syncs
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         <div className="grid gap-6 lg:grid-cols-2">
@@ -252,7 +284,7 @@ export default function OpsOverviewPage() {
               Daily Sales &amp; Collections Trend
             </h2>
             <div className="h-64 w-full">
-              {tsRows.length === 0 ? (
+              {tsRows.every((r) => !r.sales && !r.collections) ? (
                 <div className="flex h-full items-center justify-center text-xs text-slate-400">
                   No committed transactions yet.
                 </div>
@@ -260,11 +292,13 @@ export default function OpsOverviewPage() {
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart data={tsRows}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                    <XAxis dataKey="date" tick={{ fontSize: 11 }} />
-                    <YAxis tick={{ fontSize: 11 }} />
-                    <Tooltip />
-                    <Area type="monotone" dataKey="sales" stroke="#0f2744" fill="#0f2744" fillOpacity={0.12} name="Sales" />
-                    <Area type="monotone" dataKey="collections" stroke="#0d6e6e" fill="#0d6e6e" fillOpacity={0.18} name="Collections" />
+                    <XAxis dataKey="date" tick={{ fontSize: 11 }} tickFormatter={fmtDay} minTickGap={24} />
+                    <YAxis tick={{ fontSize: 11 }} tickFormatter={fmtAxisINR} width={56} />
+                    <Tooltip labelFormatter={(d) => fmtDay(String(d))} formatter={(v) => fmtINR(Number(v))} />
+                    {/* One point per calendar day (zero-filled by the API) with straight segments,
+                        so quiet days show as zero instead of being smoothed away. */}
+                    <Area type="linear" dataKey="sales" stroke="#0f2744" fill="#0f2744" fillOpacity={0.12} name="Sales" />
+                    <Area type="linear" dataKey="collections" stroke="#0d6e6e" fill="#0d6e6e" fillOpacity={0.18} name="Collections" />
                   </AreaChart>
                 </ResponsiveContainer>
               )}
@@ -285,8 +319,8 @@ export default function OpsOverviewPage() {
                   <BarChart data={routeRows}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                     <XAxis dataKey="area_name" tick={{ fontSize: 11 }} />
-                    <YAxis tick={{ fontSize: 11 }} />
-                    <Tooltip />
+                    <YAxis tick={{ fontSize: 11 }} tickFormatter={fmtAxisINR} width={56} />
+                    <Tooltip formatter={(v) => fmtINR(Number(v))} />
                     <Bar dataKey="committed_sales" fill="#0d6e6e" name="Committed Sales" radius={[4, 4, 0, 0]} />
                     <Bar dataKey="open_due" fill="#d97706" name="Open Due" radius={[4, 4, 0, 0]} />
                   </BarChart>
@@ -432,7 +466,7 @@ export default function OpsOverviewPage() {
                         <div className="text-[10px] text-slate-400">{t.role}</div>
                       </td>
                       <td className="py-2 pr-3 font-mono">
-                        {fmtINR(t.achieved_revenue)} / {fmtINR(t.revenue_target)}
+                        {fmtINR(t.achieved_revenue)} / {t.revenue_target > 0 ? fmtINR(t.revenue_target) : "—"}
                       </td>
                       <td className="py-2 pr-3 font-mono">
                         {t.achieved_orders} / {t.order_count_target}
@@ -441,6 +475,9 @@ export default function OpsOverviewPage() {
                         {t.achieved_visits} / {t.outlet_visit_target}
                       </td>
                       <td className="py-2">
+                        {!t.has_target ? (
+                          <span className="text-[11px] text-slate-500">No target set</span>
+                        ) : (
                         <div className="flex items-center gap-2">
                           <div className="h-2 w-24 overflow-hidden rounded-full bg-slate-100">
                             <div
@@ -452,6 +489,7 @@ export default function OpsOverviewPage() {
                             {t.attainment_pct ?? 0}%
                           </span>
                         </div>
+                        )}
                       </td>
                     </tr>
                   ))}

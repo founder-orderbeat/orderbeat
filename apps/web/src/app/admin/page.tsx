@@ -28,6 +28,7 @@ import {
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/lib/auth-context";
 import { API_BASE_URL, apiFetch } from "@/lib/api";
+import { firstLoadError, LoadErrorBanner } from "@/components/LoadErrorBanner";
 
 interface AdminUser {
   id: string;
@@ -39,6 +40,8 @@ interface AdminUser {
   status: string;
   ai_daily_credit_cap?: number | null;
   ai_credits_used_today?: number;
+  manager_user_id?: string;
+  manager_name?: string;
 }
 
 interface DeviceRow {
@@ -703,6 +706,7 @@ function AdminConsolePageInner() {
   );
   const showToastRef = useRef<(m: string) => void>(() => {});
   const [toast, setToast] = useState("");
+  const [loadError, setLoadError] = useState("");
   const [copiedEnv, setCopiedEnv] = useState(false);
 
   const [users, setUsers] = useState<AdminUser[]>([]);
@@ -769,6 +773,7 @@ function AdminConsolePageInner() {
       apiFetch<{ ota_channel: string; build: TCPBuild | null; download_url?: string }>("/v1/admin/tdl/latest", {}, tk),
       apiFetch<{ items: any[] }>("/v1/admin/support-requests", {}, tk),
     ]);
+    setLoadError(firstLoadError([u, dv, ak, p, l, al, ai, bl, pm, ff, tdl, asr]));
     if (u.status === "fulfilled") setUsers(u.value.items || []);
     if (dv.status === "fulfilled") setDevices(dv.value.items || []);
     if (ak.status === "fulfilled") setAgentKeys(ak.value.items || []);
@@ -893,6 +898,27 @@ function AdminConsolePageInner() {
     }
   }
 
+  // Sales managers (and admins) can lead a team; reps and delivery staff report to them.
+  const managerOptions = users.filter((u) => u.status === "ACTIVE" && (u.role === "SALES_MGR" || u.role === "ADMIN"));
+  const [bulkManagerId, setBulkManagerId] = useState("");
+
+  async function assignAllToManager() {
+    if (!session || !bulkManagerId) return;
+    const mgr = users.find((u) => u.id === bulkManagerId);
+    if (!window.confirm(`Make ${mgr?.full_name ?? "this manager"} the manager of every active field rep and delivery executive?`)) return;
+    try {
+      const res = await apiFetch<{ updated: number }>(
+        "/v1/admin/users/assign-manager",
+        { method: "POST", body: JSON.stringify({ manager_user_id: bulkManagerId, all: true }) },
+        session.access_token
+      );
+      showToast(`${res.updated} users now report to ${mgr?.full_name ?? "the manager"}.`);
+      void loadAdmin();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not assign manager");
+    }
+  }
+
   const activeUsersCount = users.filter((u) => u.status === "ACTIVE").length;
   const filteredUsers = users.filter(
     (u) =>
@@ -906,8 +932,8 @@ function AdminConsolePageInner() {
   const agentEnvSnippet = [
     `CLOUD_API_URL=${API_BASE_URL}`,
     `COMPANY_ID=${policies.company_id || session?.company_id || ""}`,
-    `TALLY_COMPANY_NAME="${envCompany?.legal_name || policies.legal_name || session?.legal_name || "Acme Distribution Pvt Ltd"}"`,
-    `TALLY_COMPANY_GUID="${envCompany?.tally_company_guid || policies.tally_company_guid || "ACME-GUID-2627"}"`,
+    `TALLY_COMPANY_NAME="${envCompany?.legal_name || policies.legal_name || session?.legal_name || "<your Tally company name>"}"`,
+    `TALLY_COMPANY_GUID="${envCompany?.tally_company_guid || policies.tally_company_guid || "<set the Tally $CompanyGUID above>"}"`,
     `TALLY_HTTP_URL=http://127.0.0.1:9000`,
     `AGENT_LAN_TOKEN=${mintedSecret || "<paste_generated_qsa_token>"}`,
   ].join("\n");
@@ -949,6 +975,7 @@ function AdminConsolePageInner() {
           : "Companies & FY, Tally mapping, users & AI caps, field policies, analytics and plan entitlements"
       }
     >
+      <LoadErrorBanner message={loadError} onRetry={() => void loadAdmin()} />
       <div className="space-y-6">
         <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2 text-xs font-semibold">
           {visibleTabs.map(([k, lbl]) => (
@@ -2381,6 +2408,35 @@ function AdminConsolePageInner() {
                 </button>
               </form>
 
+              {managerOptions.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <span className="font-semibold text-slate-700">Sales teams:</span>
+                  <span className="text-slate-600">assign every field rep and delivery executive to</span>
+                  <label className="sr-only" htmlFor="bulk-manager">Manager</label>
+                  <select
+                    id="bulk-manager"
+                    value={bulkManagerId}
+                    onChange={(e) => setBulkManagerId(e.target.value)}
+                    className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px]"
+                  >
+                    <option value="">Choose a manager…</option>
+                    {managerOptions.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.full_name}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    onClick={() => void assignAllToManager()}
+                    disabled={!bulkManagerId}
+                    className="rounded bg-[#0f2744] px-3 py-1 text-[11px] font-semibold text-white disabled:opacity-40"
+                  >
+                    Assign all
+                  </button>
+                  <span className="text-[11px] text-slate-500">Managers see only their team&apos;s orders and reports.</span>
+                </div>
+              )}
+
               <div className="overflow-x-auto rounded-xl border border-slate-200">
                 <table className="w-full text-left">
                   <thead className="bg-slate-50 text-slate-500">
@@ -2388,6 +2444,7 @@ function AdminConsolePageInner() {
                       <th className="px-3 py-2">User</th>
                       <th className="px-3 py-2">Phone &amp; Email</th>
                       <th className="px-3 py-2">Role</th>
+                      <th className="px-3 py-2">Reports to</th>
                       <th className="px-3 py-2">Sync Access</th>
                       <th className="px-3 py-2">AI Cap</th>
                       <th className="px-3 py-2">Status</th>
@@ -2428,6 +2485,35 @@ function AdminConsolePageInner() {
                               </option>
                             ))}
                           </select>
+                        </td>
+                        <td className="px-3 py-2">
+                          {u.role === "ADMIN" || u.role === "ACCOUNTANT" ? (
+                            <span className="text-[11px] text-slate-400">Sees whole company</span>
+                          ) : (
+                            <select
+                              aria-label={`Manager for ${u.full_name}`}
+                              value={u.manager_user_id || ""}
+                              onChange={(e) =>
+                                void patchUser(
+                                  u.id,
+                                  { manager_user_id: e.target.value },
+                                  e.target.value
+                                    ? `${u.full_name} now reports to ${users.find((m) => m.id === e.target.value)?.full_name ?? "the manager"}.`
+                                    : `Removed ${u.full_name}'s manager.`
+                                )
+                              }
+                              className="max-w-[10rem] rounded border border-slate-300 bg-white px-2 py-1 text-[11px]"
+                            >
+                              <option value="">No manager</option>
+                              {managerOptions
+                                .filter((m) => m.id !== u.id)
+                                .map((m) => (
+                                  <option key={m.id} value={m.id}>
+                                    {m.full_name}
+                                  </option>
+                                ))}
+                            </select>
+                          )}
                         </td>
                         <td className="px-3 py-2">
                           <button
@@ -2492,6 +2578,7 @@ function AdminConsolePageInner() {
                             </button>
                             <button
                               onClick={() =>
+                                window.confirm(`Sign ${u.full_name} out of every device? Unsynced work on their phone stays on the phone.`) &&
                                 void patchUser(
                                   u.id,
                                   { force_logout: true },
@@ -2505,6 +2592,8 @@ function AdminConsolePageInner() {
                             {u.id !== session?.user_id && (
                               <button
                                 onClick={() =>
+                                  (u.status !== "ACTIVE" ||
+                                    window.confirm(`Disable ${u.full_name}? They will be signed out and their seat freed.`)) &&
                                   void patchUser(
                                     u.id,
                                     { status: u.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE" },
@@ -3083,7 +3172,7 @@ function AdminConsolePageInner() {
           <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs">
             <div className="mb-4 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
-                <Crown className="h-4 w-4 text-teal-700" /> Tenant Directory, Active Seats &amp; Tally Fleet Health ({tenants.length})
+                <Crown className="h-4 w-4 text-teal-700" /> Tenant Directory, Active Seats &amp; Tally Fleet Health ({tenants.filter((t) => !t.is_platform_hq).length} customers)
               </div>
               {isSuper && (
                 <Link href="/super-admin" className="rounded-lg bg-teal-700 px-3 py-1.5 font-semibold text-white hover:bg-teal-800">
@@ -3812,7 +3901,7 @@ function AdminConsolePageInner() {
                     onChange={(e) => setIntegrations({ ...integrations, sms_provider: e.target.value })}
                     className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono font-normal"
                   >
-                    <option value="dev_console">dev_console (Dummy OTP 849201 — Testing)</option>
+                    <option value="dev_console">dev_console (local dev only — no SMS sent)</option>
                     <option value="webhook">webhook (Custom HTTP Adapter)</option>
                     <option value="msg91">msg91 (MSG91 Gateway)</option>
                     <option value="fast2sms">fast2sms (Fast2SMS India)</option>
