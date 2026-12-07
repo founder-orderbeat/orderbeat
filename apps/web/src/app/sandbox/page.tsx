@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { ArrowLeft, ArrowRight, Building2, Crown, ShieldCheck, Smartphone, Truck, Users } from "lucide-react";
+import { useAuth } from "@/lib/auth-context";
 
 const SUPER_TAB_LINKS = [
   { label: "Tenants & Health", href: "/admin?tab=tenants" },
@@ -115,23 +116,35 @@ const SANDBOX_ACCOUNTS: { group: string; items: SandboxAccount[] }[] = [
 ];
 
 export default function SandboxDirectoryPage() {
-  const sandboxEnabled =
+  const { session, loading } = useAuth();
+  const envEnabled =
     process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_ENABLE_SANDBOX === "true";
+  const staffAllowed =
+    session?.role === "SUPER_ADMIN" || session?.role === "PLATFORM_SUPPORT";
 
-  if (!sandboxEnabled) {
+  if (!envEnabled && loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-xs text-slate-500">
+        Checking access...
+      </div>
+    );
+  }
+
+  if (!envEnabled && !staffAllowed) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 px-6 text-slate-900">
         <div className="max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-xs">
-          <h1 className="text-lg font-bold text-[#0f2744]">Sandbox Disabled</h1>
+          <h1 className="text-lg font-bold text-[#0f2744]">Platform Staff Sign-In Required</h1>
           <p className="mt-2 text-xs text-slate-500">
-            Demo persona shortcuts are disabled on production portals. Use your dedicated sandbox URL or set{" "}
-            <span className="font-mono">NEXT_PUBLIC_ENABLE_SANDBOX=true</span>.
+            Sandbox &amp; demo shortcuts are restricted in production to signed-in{" "}
+            <span className="font-semibold text-slate-700">Platform Support</span> or{" "}
+            <span className="font-semibold text-slate-700">Super Admin</span> staff.
           </p>
           <Link
             href="/"
             className="mt-5 inline-flex items-center gap-1.5 rounded-xl bg-[#0f2744] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
           >
-            <ArrowLeft className="h-3.5 w-3.5" /> Go to Sign In
+            <ArrowLeft className="h-3.5 w-3.5" /> Sign In as Platform Staff
           </Link>
         </div>
       </div>
