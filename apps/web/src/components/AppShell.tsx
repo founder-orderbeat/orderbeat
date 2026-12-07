@@ -18,6 +18,9 @@ import {
   Crown,
   Key,
   Sliders,
+  Receipt,
+  ClipboardList,
+  MessageSquare,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { apiFetch, ApiError } from "@/lib/api";
@@ -61,7 +64,10 @@ const OPS_NAV_ITEMS: OpsNavItem[] = [
   { href: "/ops/routes", label: "Routes, Vans & Mind-Map", icon: MapPin, roles: ["ADMIN", "SALES_MGR", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"] },
   { href: "/ops/sync", label: "Tally Sync & Conflicts", icon: RefreshCw, roles: ["ADMIN", "ACCOUNTANT"], requireSyncPerm: true },
   { href: "/ops/ai", label: "AI Co-Pilot", icon: Sparkles, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP"] },
-  { href: "/ops/presence", label: "Presence & Audit", icon: Users, roles: ["ADMIN", "SALES_MGR"] },
+  { href: "/ops/presence", label: "Presence & Live Map", icon: Users, roles: ["ADMIN", "SALES_MGR"] },
+  { href: "/ops/expenses", label: "Expenses & Conveyance", icon: Receipt, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC"] },
+  { href: "/ops/forms", label: "Forms & Surveys", icon: ClipboardList, roles: ["ADMIN", "SALES_MGR", "FIELD_REP", "DELIVERY_EXEC"] },
+  { href: "/ops/chat", label: "Team Chat", icon: MessageSquare, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"] },
   { href: "/admin", label: "Admin & Licensing", icon: ShieldCheck, roles: ["ADMIN"] },
   { href: "/admin?tab=sync", label: "Tally Mapping & Sync", icon: Sliders, roles: [], requireSyncPerm: true, hideForRoles: ["ADMIN"] },
 ];

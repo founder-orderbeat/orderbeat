@@ -645,3 +645,392 @@ func (s *Server) handlePresenceMap(w http.ResponseWriter, r *http.Request, claim
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"reps": reps, "outlets": outlets, "trail": trail})
 }
+
+// ---------- Conveyance & Field Expense Claims ----------
+
+func (s *Server) handleExpenses(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if r.Method == http.MethodPost {
+		var in struct {
+			ExpenseDate string   `json:"expense_date"`
+			Category    string   `json:"category"`
+			Amount      float64  `json:"amount"`
+			DistanceKM  *float64 `json:"distance_km"`
+			TravelMode  string   `json:"travel_mode"`
+			OdoStartKM  *float64 `json:"odometer_start_km"`
+			OdoEndKM    *float64 `json:"odometer_end_km"`
+			Notes       string   `json:"notes"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid request body")
+			return
+		}
+		in.ExpenseDate = strings.TrimSpace(in.ExpenseDate)
+		if in.ExpenseDate == "" {
+			in.ExpenseDate = time.Now().UTC().Format("2006-01-02")
+		}
+		in.Category = strings.ToUpper(strings.TrimSpace(in.Category))
+		if in.Category == "" {
+			in.Category = "PETROL"
+		}
+		in.TravelMode = strings.ToUpper(strings.TrimSpace(in.TravelMode))
+		if in.TravelMode == "" {
+			in.TravelMode = "BIKE"
+		}
+		if in.Amount <= 0 {
+			writeError(w, http.StatusBadRequest, "amount must be > 0")
+			return
+		}
+		id := uuid.NewString()
+		txnID := "exp-" + id
+		err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+			_, err := tx.Exec(r.Context(), `
+				INSERT INTO field_expenses (
+					id, company_id, user_id, expense_date, category, amount, distance_km,
+					travel_mode, odometer_start_km, odometer_end_km, notes, approval_state, app_sync_txn_id
+				) VALUES ($1,$2,$3,$4::date,$5,$6,$7,$8,$9,$10,$11,'PENDING_APPROVAL',$12)
+			`, id, claims.CompanyID, claims.UserID, in.ExpenseDate, in.Category, in.Amount, in.DistanceKM, in.TravelMode, in.OdoStartKM, in.OdoEndKM, strings.TrimSpace(in.Notes), txnID)
+			if err != nil {
+				return err
+			}
+			return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "EXPENSE_SUBMITTED", "FIELD_EXPENSE", id, in)
+		})
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"id": id, "approval_state": "PENDING_APPROVAL"})
+		return
+	}
+
+	type expRow struct {
+		ID            string   `json:"id"`
+		UserID        string   `json:"user_id"`
+		EmployeeName  string   `json:"employee_name"`
+		ExpenseDate   string   `json:"expense_date"`
+		Category      string   `json:"category"`
+		Amount        float64  `json:"amount"`
+		DistanceKM    *float64 `json:"distance_km"`
+		TravelMode    string   `json:"travel_mode"`
+		OdoStartKM    *float64 `json:"odometer_start_km"`
+		OdoEndKM      *float64 `json:"odometer_end_km"`
+		Notes         string   `json:"notes"`
+		ApprovalState string   `json:"approval_state"`
+		CreatedAt     string   `json:"created_at"`
+	}
+	items := make([]expRow, 0)
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(r.Context(), `
+			SELECT e.id::text, e.user_id::text, u.full_name, e.expense_date::text, e.category,
+			       e.amount::float8, e.distance_km::float8, COALESCE(e.travel_mode,'BIKE'),
+			       e.odometer_start_km::float8, e.odometer_end_km::float8,
+			       COALESCE(e.notes,''), e.approval_state, e.created_at::text
+			FROM field_expenses e
+			JOIN users u ON u.id = e.user_id
+			WHERE e.company_id = $1
+			ORDER BY CASE e.approval_state WHEN 'PENDING_APPROVAL' THEN 0 ELSE 1 END, e.expense_date DESC, e.created_at DESC
+			LIMIT 100
+		`, claims.CompanyID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var it expRow
+			if err := rows.Scan(&it.ID, &it.UserID, &it.EmployeeName, &it.ExpenseDate, &it.Category, &it.Amount, &it.DistanceKM, &it.TravelMode, &it.OdoStartKM, &it.OdoEndKM, &it.Notes, &it.ApprovalState, &it.CreatedAt); err != nil {
+				return err
+			}
+			items = append(items, it)
+		}
+		return nil
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) handleDecideExpense(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if claims.Role != "ADMIN" && claims.Role != "SALES_MGR" && claims.Role != "ACCOUNTANT" {
+		writeError(w, http.StatusForbidden, "admin, sales manager, or accountant role required")
+		return
+	}
+	id := r.PathValue("id")
+	var in struct {
+		Action string `json:"action"` // APPROVE | HOLD | REJECT
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	nextState := ""
+	switch strings.ToUpper(strings.TrimSpace(in.Action)) {
+	case "APPROVE":
+		nextState = "APPROVED"
+	case "HOLD":
+		nextState = "HOLD"
+	case "REJECT":
+		nextState = "REJECTED"
+	default:
+		writeError(w, http.StatusBadRequest, "action must be APPROVE, HOLD, or REJECT")
+		return
+	}
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(r.Context(), `
+			UPDATE field_expenses SET approval_state = $2, reviewed_by = $3, reviewed_at = NOW()
+			WHERE id = $1 AND company_id = $4
+		`, id, nextState, claims.UserID, claims.CompanyID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return fmt.Errorf("expense claim not found")
+		}
+		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "EXPENSE_"+nextState, "FIELD_EXPENSE", id, in)
+	})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "approval_state": nextState})
+}
+
+// ---------- Custom Forms & Merchandising Surveys ----------
+
+func (s *Server) handleCustomForms(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if r.Method == http.MethodPost {
+		if claims.Role != "ADMIN" && claims.Role != "SALES_MGR" {
+			writeError(w, http.StatusForbidden, "admin or sales manager role required")
+			return
+		}
+		var in struct {
+			Title       string          `json:"title"`
+			Description string          `json:"description"`
+			Fields      json.RawMessage `json:"fields"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid request body")
+			return
+		}
+		in.Title = strings.TrimSpace(in.Title)
+		if in.Title == "" {
+			writeError(w, http.StatusBadRequest, "title is required")
+			return
+		}
+		if len(in.Fields) == 0 {
+			in.Fields = json.RawMessage(`[]`)
+		}
+		id := uuid.NewString()
+		err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+			_, err := tx.Exec(r.Context(), `
+				INSERT INTO custom_forms (id, company_id, title, description, fields_json, created_by)
+				VALUES ($1, $2, $3, $4, $5::jsonb, $6)
+			`, id, claims.CompanyID, in.Title, strings.TrimSpace(in.Description), string(in.Fields), claims.UserID)
+			if err != nil {
+				return err
+			}
+			return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "CUSTOM_FORM_CREATED", "CUSTOM_FORM", id, map[string]any{"title": in.Title})
+		})
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"id": id, "title": in.Title})
+		return
+	}
+
+	type formRow struct {
+		ID            string          `json:"id"`
+		Title         string          `json:"title"`
+		Description   string          `json:"description"`
+		Fields        json.RawMessage `json:"fields"`
+		ResponseCount int             `json:"response_count"`
+		CreatedAt     string          `json:"created_at"`
+	}
+	items := make([]formRow, 0)
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(r.Context(), `
+			SELECT f.id::text, f.title, f.description, f.fields_json,
+			       (SELECT COUNT(*)::int FROM custom_form_responses r WHERE r.form_id = f.id AND r.company_id = f.company_id),
+			       f.created_at::text
+			FROM custom_forms f
+			WHERE f.company_id = $1 AND f.is_active = TRUE
+			ORDER BY f.created_at DESC
+		`, claims.CompanyID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var it formRow
+			if err := rows.Scan(&it.ID, &it.Title, &it.Description, &it.Fields, &it.ResponseCount, &it.CreatedAt); err != nil {
+				return err
+			}
+			items = append(items, it)
+		}
+		return nil
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) handleCustomFormResponses(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	formID := r.PathValue("id")
+	if r.Method == http.MethodPost {
+		var in struct {
+			PartyID string          `json:"party_id"`
+			Answers json.RawMessage `json:"answers"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid request body")
+			return
+		}
+		if len(in.Answers) == 0 {
+			in.Answers = json.RawMessage(`{}`)
+		}
+		var partyPtr *string
+		if strings.TrimSpace(in.PartyID) != "" {
+			pid := strings.TrimSpace(in.PartyID)
+			partyPtr = &pid
+		}
+		id := uuid.NewString()
+		err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+			_, err := tx.Exec(r.Context(), `
+				INSERT INTO custom_form_responses (id, company_id, form_id, user_id, party_id, answers_json)
+				VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+			`, id, claims.CompanyID, formID, claims.UserID, partyPtr, string(in.Answers))
+			return err
+		})
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"id": id})
+		return
+	}
+
+	type respRow struct {
+		ID          string          `json:"id"`
+		UserName    string          `json:"user_name"`
+		PartyName   string          `json:"party_name"`
+		Answers     json.RawMessage `json:"answers"`
+		SubmittedAt string          `json:"submitted_at"`
+	}
+	items := make([]respRow, 0)
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(r.Context(), `
+			SELECT r.id::text, u.full_name, COALESCE(p.name,''), r.answers_json, r.submitted_at::text
+			FROM custom_form_responses r
+			JOIN users u ON u.id = r.user_id
+			LEFT JOIN parties p ON p.id = r.party_id
+			WHERE r.company_id = $1 AND r.form_id = $2
+			ORDER BY r.submitted_at DESC
+			LIMIT 100
+		`, claims.CompanyID, formID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var it respRow
+			if err := rows.Scan(&it.ID, &it.UserName, &it.PartyName, &it.Answers, &it.SubmittedAt); err != nil {
+				return err
+			}
+			items = append(items, it)
+		}
+		return nil
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// ---------- Internal Team Chat ----------
+
+func (s *Server) handleTeamChatMessages(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	channel := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("channel")))
+	if channel == "" {
+		channel = "GENERAL"
+	}
+
+	if r.Method == http.MethodPost {
+		var in struct {
+			Channel string `json:"channel"`
+			Body    string `json:"body"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid request body")
+			return
+		}
+		ch := strings.ToUpper(strings.TrimSpace(in.Channel))
+		if ch == "" {
+			ch = channel
+		}
+		body := strings.TrimSpace(in.Body)
+		if body == "" {
+			writeError(w, http.StatusBadRequest, "message body is required")
+			return
+		}
+		var senderName string
+		_ = s.Store.Pool.QueryRow(r.Context(), `SELECT COALESCE(full_name,'') FROM users WHERE id = $1`, claims.UserID).Scan(&senderName)
+		if senderName == "" {
+			senderName = claims.Role
+		}
+		id := uuid.NewString()
+		err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+			_, err := tx.Exec(r.Context(), `
+				INSERT INTO team_chat_messages (id, company_id, channel, sender_id, sender_name, sender_role, body)
+				VALUES ($1, $2, $3, $4, $5, $6, $7)
+			`, id, claims.CompanyID, ch, claims.UserID, senderName, claims.Role, body)
+			return err
+		})
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"id": id, "channel": ch})
+		return
+	}
+
+	type msgRow struct {
+		ID         string `json:"id"`
+		Channel    string `json:"channel"`
+		SenderID   string `json:"sender_id"`
+		SenderName string `json:"sender_name"`
+		SenderRole string `json:"sender_role"`
+		Body       string `json:"body"`
+		CreatedAt  string `json:"created_at"`
+	}
+	items := make([]msgRow, 0)
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(r.Context(), `
+			SELECT id::text, channel, sender_id::text, sender_name, sender_role, body, created_at::text
+			FROM team_chat_messages
+			WHERE company_id = $1 AND channel = $2
+			ORDER BY created_at ASC
+			LIMIT 100
+		`, claims.CompanyID, channel)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var it msgRow
+			if err := rows.Scan(&it.ID, &it.Channel, &it.SenderID, &it.SenderName, &it.SenderRole, &it.Body, &it.CreatedAt); err != nil {
+				return err
+			}
+			items = append(items, it)
+		}
+		return nil
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"channel": channel, "items": items})
+}

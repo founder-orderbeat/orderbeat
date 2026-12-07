@@ -16,7 +16,8 @@ migrate:
 		-f db/migrations/009_demo_requests.sql \
 		-f db/migrations/010_platform_sales_and_lead_timeline.sql \
 		-f db/migrations/011_platform_admin_and_license_requests.sql \
-		-f db/migrations/012_targets_pjp_compliance.sql
+		-f db/migrations/012_targets_pjp_compliance.sql \
+		-f db/migrations/013_expenses_forms_chat.sql
 
 seed:
 	$(PSQL) -h 127.0.0.1 -d $(DB_NAME) -v ON_ERROR_STOP=1 -f db/seeds/001_dev_seed.sql
