@@ -20,7 +20,13 @@ export interface OrderPreview {
   creditWarning: boolean;
 }
 
-const r2 = (v: number) => Math.round(v * 100) / 100;
+// Money is computed in integer paise (1 rupee = 100 paise), matching the server's
+// rounding exactly, then converted to rupees for display.
+const toPaise = (rupees: number) => Math.round(rupees * 100);
+const fromPaise = (paise: number) => paise / 100;
+/** Rounds half away from zero, the convention for tax amounts. */
+const divRound = (n: number, d: number) => Math.sign(n) * Math.round(Math.abs(n) / d);
+const percentOf = (paise: number, pct: number) => divRound(paise * Math.round(pct * 100), 10000);
 
 export function computeOrderPreview(params: {
   lines: CartPreviewLine[];
@@ -30,10 +36,10 @@ export function computeOrderPreview(params: {
   creditLimit: number;
   openDue: number;
 }): OrderPreview {
-  let subtotal = 0;
-  let cgst = 0;
-  let sgst = 0;
-  let igst = 0;
+  let subtotalP = 0;
+  let cgstP = 0;
+  let sgstP = 0;
+  let igstP = 0;
   let freeBoxesTotal = 0;
   const schemeHints: string[] = [];
 
@@ -43,15 +49,15 @@ export function computeOrderPreview(params: {
     params.companyStateCode === params.partyStateCode;
 
   for (const l of params.lines) {
-    const lineSub = r2(l.boxes * l.unitRate);
-    const lineTax = r2((lineSub * l.gstRate) / 100);
-    subtotal = r2(subtotal + lineSub);
+    const lineSubP = toPaise(l.unitRate) * l.boxes;
+    const lineTaxP = percentOf(lineSubP, l.gstRate);
+    subtotalP += lineSubP;
     if (isIntra) {
-      const half = r2(lineTax / 2);
-      cgst = r2(cgst + half);
-      sgst = r2(sgst + r2(lineTax - half));
+      const half = divRound(lineTaxP, 2);
+      cgstP += half;
+      sgstP += lineTaxP - half; // CGST + SGST always equals the line tax
     } else {
-      igst = r2(igst + lineTax);
+      igstP += lineTaxP;
     }
 
     const matching = params.slabs
@@ -63,10 +69,16 @@ export function computeOrderPreview(params: {
     }
   }
 
-  const totalTax = r2(cgst + sgst + igst);
-  const grandTotal = r2(subtotal + totalTax);
+  const totalTaxP = cgstP + sgstP + igstP;
+  const grandTotalP = subtotalP + totalTaxP;
+  const subtotal = fromPaise(subtotalP);
+  const cgst = fromPaise(cgstP);
+  const sgst = fromPaise(sgstP);
+  const igst = fromPaise(igstP);
+  const totalTax = fromPaise(totalTaxP);
+  const grandTotal = fromPaise(grandTotalP);
   const creditWarning =
-    params.creditLimit > 0 && params.openDue + grandTotal > params.creditLimit;
+    params.creditLimit > 0 && toPaise(params.openDue) + grandTotalP > toPaise(params.creditLimit);
 
   return {
     subtotal,

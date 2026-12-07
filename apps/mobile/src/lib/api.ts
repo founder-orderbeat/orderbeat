@@ -14,6 +14,28 @@ export interface MobileSession {
   role: "FIELD_REP" | "DELIVERY_EXEC" | "SALES_MGR" | "ADMIN" | "ACCOUNTANT" | "WAREHOUSE";
 }
 
+// A single refresher shared by every request. App.tsx registers it after login;
+// it swaps the refresh token for a new access token and returns it (or null when
+// the session can no longer be refreshed and the user must sign in again).
+type AuthRefresher = () => Promise<string | null>;
+let authRefresher: AuthRefresher | null = null;
+let refreshInFlight: Promise<string | null> | null = null;
+
+export function setAuthRefresher(fn: AuthRefresher | null): void {
+  authRefresher = fn;
+}
+
+/** Refresh once even when several requests hit 401 at the same moment. */
+export function refreshAccessToken(): Promise<string | null> {
+  if (!authRefresher) return Promise.resolve(null);
+  if (!refreshInFlight) {
+    refreshInFlight = authRefresher().finally(() => {
+      refreshInFlight = null;
+    });
+  }
+  return refreshInFlight;
+}
+
 export async function mobileFetch<T>(
   serverUrl: string,
   path: string,
@@ -30,7 +52,14 @@ export async function mobileFetch<T>(
     headers["Authorization"] = `Bearer ${token}`;
   }
   const base = serverUrl.replace(/\/+$/, "");
-  const res = await fetch(`${base}${path}`, { ...options, headers });
+  let res = await fetch(`${base}${path}`, { ...options, headers });
+  if (res.status === 401 && token) {
+    const fresh = await refreshAccessToken();
+    if (fresh) {
+      headers["Authorization"] = `Bearer ${fresh}`;
+      res = await fetch(`${base}${path}`, { ...options, headers });
+    }
+  }
   const txt = await res.text();
   let data: Record<string, unknown> = {};
   try {
