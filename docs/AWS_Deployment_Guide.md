@@ -55,53 +55,71 @@ for f in db/migrations/*.sql; do
 done
 ```
 
-> **Important:** After running migrations, lock down the RDS Security Group so port `5432` is only reachable from your App Runner VPC Connector / ECS Security Group (not `0.0.0.0/0`).
+> **Important:** After running migrations, lock down the RDS Security Group so port `5432` is only reachable from your EC2/ECS Security Group (remove `0.0.0.0/0`).
 
 ---
 
-## 4. Step 2 — Deploy Go Backend API (AWS App Runner)
+## 4. Step 2 — Deploy Go Backend API
 
-### A. Create `Dockerfile` at Repo Root
+> **Note:** AWS App Runner stopped accepting new accounts in April 2026. Choose **Option A (EC2 `t4g.micro`)** to keep your **\$100 credit lasting 6+ months**, or **Option B (ECS Express Mode)** for zero server maintenance (~\$25/mo).
 
-```dockerfile
-FROM golang:1.24-alpine AS builder
-WORKDIR /app
-COPY go.mod go.sum ./
-RUN go mod download
-COPY backend/ ./backend/
-RUN CGO_ENABLED=0 GOOS=linux go build -o /orderbeat-api ./backend
+### Option A (Recommended for \$100 / 6-Month Budget): EC2 `t4g.micro` + Docker + Caddy (`$0–$6/mo`)
 
-FROM alpine:3.20
-RUN apk add --no-cache ca-certificates tzdata
-WORKDIR /app
-COPY --from=builder /orderbeat-api /app/orderbeat-api
-EXPOSE 8080
-CMD ["/app/orderbeat-api"]
+1. Open **AWS EC2 → Launch instance**:
+   - **Name:** `orderbeat-api`
+   - **OS:** Ubuntu Server 24.04 LTS (**64-bit Arm**)
+   - **Instance type:** `t4g.micro`
+   - **Key pair:** Create/select `.pem` key
+   - **Network / Firewall:** Allow **SSH (22)** from My IP, **HTTP (80)** from Anywhere, **HTTPS (443)** from Anywhere.
+2. Point DNS `A` record **`api.orderbeat.in`** → your EC2 **Public IPv4 address**.
+3. SSH into EC2 and install Docker + Caddy:
+
+```bash
+sudo apt-get update && sudo apt-get install -y docker.io caddy git
+sudo usermod -aG docker ubuntu
+# Log out and back in, or run: newgrp docker
 ```
 
-### B. Push Image to Amazon ECR & Create App Runner Service
+4. Clone the repo and build/run `orderbeat-api` using the root [Dockerfile](../Dockerfile):
 
-1. Create an **ECR private repository** (`orderbeat-api`) in `ap-south-1` and push the Docker image.
-2. Create an **AWS App Runner** service pointing to the ECR image:
-   - **Port:** `8080`
-   - **CPU / Memory:** `1 vCPU / 2 GB` (or `0.5 vCPU / 1 GB` for early pilot)
-   - **Health Check:** HTTP `GET /readyz`
-   - **VPC Connector:** Attach to the same VPC as RDS so App Runner reaches RDS over private networking.
-3. Configure **Environment Variables** in App Runner:
+```bash
+git clone <your-repo-url> orderbeat && cd orderbeat
+docker build -t orderbeat-api .
 
-```env
+cat > ~/.orderbeat.env << 'EOF'
 PORT=8080
 APP_ENV=prod
-DATABASE_URL=postgres://orderbeat_app:<PASSWORD>@<RDS_PRIVATE_HOST>:5432/orderbeat-prod?sslmode=require
+DATABASE_URL=postgres://orderbeat_app:<PASSWORD>@<RDS_ENDPOINT>:5432/orderbeat-prod?sslmode=require
 JWT_SECRET=<generated_64_char_hex>
 LICENSE_PUBLIC_KEY_B64=<generated_ed25519_pub>
 LICENSE_PRIVATE_KEY_B64=<generated_ed25519_priv>
 CORS_ALLOWED_ORIGINS=https://app.orderbeat.in,https://orderbeat.in,https://www.orderbeat.in
 AI_PROVIDER=auto
-GEMINI_API_KEY=<optional_or_configure_in_admin_ui>
+EOF
+
+docker run -d --name orderbeat-api --restart unless-stopped \
+  --env-file ~/.orderbeat.env -p 127.0.0.1:8080:8080 orderbeat-api
 ```
 
-4. Attach custom domain `api.orderbeat.in` in App Runner → **Custom domains** and add the CNAME verification records to your DNS provider. App Runner + ACM automatically provisions and renews the SSL certificate (`$0`).
+5. Configure Caddy for automatic free HTTPS (`api.orderbeat.in`):
+
+```bash
+echo "api.orderbeat.in {
+  reverse_proxy 127.0.0.1:8080
+}" | sudo tee /etc/caddy/Caddyfile
+sudo systemctl restart caddy
+```
+
+6. Allow EC2's Security Group on RDS port `5432`, then verify `https://api.orderbeat.in/readyz` returns `{"status":"ready"}`.
+
+### Option B (Zero Server Maintenance, ~\$25/mo): Amazon ECS Express Mode
+
+1. Create an **Amazon ECR** repository (`orderbeat-api`) and push the image built from [Dockerfile](../Dockerfile).
+2. Open **Amazon ECS → Express Mode → Create service**:
+   - **Image:** `<ECR_URI>:latest` · **Port:** `8080` · **Health Check:** `/readyz`
+   - **Size:** `0.25 vCPU / 0.5 GB`
+   - Add the same environment variables as above.
+3. Attach custom domain `api.orderbeat.in` (note: ECS Express Mode provisions an Application Load Balancer at ~\$16–\$18/mo + Fargate compute).
 
 ---
 
