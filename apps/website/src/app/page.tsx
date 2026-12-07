@@ -16,7 +16,9 @@ import {
 } from "lucide-react";
 import { DemoForm } from "@/components/DemoForm";
 
-const PORTAL_URL = process.env.NEXT_PUBLIC_PORTAL_URL || "http://localhost:3000";
+const PORTAL_URL =
+  process.env.NEXT_PUBLIC_PORTAL_URL ||
+  (process.env.NODE_ENV === "production" ? "https://app.orderbeat.in" : "http://localhost:3000");
 
 const FEATURES = [
   {
