@@ -14,10 +14,10 @@ import {
   Tooltip,
   CartesianGrid,
 } from "recharts";
-import { AlertTriangle, ArrowRight, CheckCircle2, Pin, Trash2, RefreshCw } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, Download, Pin, Target, Trash2, RefreshCw } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/lib/auth-context";
-import { apiFetch, fmtINR, RouteAnalyticsRow, TimeseriesRow } from "@/lib/api";
+import { API_BASE_URL, apiFetch, fmtINR, RouteAnalyticsRow, TimeseriesRow } from "@/lib/api";
 
 export default function OpsOverviewPage() {
   const router = useRouter();
@@ -34,24 +34,46 @@ export default function OpsOverviewPage() {
   const [routeRows, setRouteRows] = useState<RouteAnalyticsRow[]>([]);
   const [tsRows, setTsRows] = useState<TimeseriesRow[]>([]);
   const [pins, setPins] = useState<{ id: string; title: string; chart_type: string; summary_text: string }[]>([]);
+  const [targets, setTargets] = useState<any[]>([]);
+  const [targetUserId, setTargetUserId] = useState("");
+  const [targetRev, setTargetRev] = useState("250000");
+  const [targetOrders, setTargetOrders] = useState("40");
+  const [targetVisits, setTargetVisits] = useState("100");
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     if (!session) return;
     setBusy(true);
     const tk = session.access_token;
-    const [sm, rt, ts, pn] = await Promise.allSettled([
+    const [sm, rt, ts, pn, tg] = await Promise.allSettled([
       apiFetch<NonNullable<typeof summary>>("/v1/analytics/summary", {}, tk),
       apiFetch<{ items: RouteAnalyticsRow[] }>("/v1/analytics/routes", {}, tk),
       apiFetch<{ items: TimeseriesRow[] }>("/v1/analytics/timeseries", {}, tk),
       apiFetch<{ items: typeof pins }>("/v1/analytics/pins", {}, tk),
+      apiFetch<{ items: any[] }>("/v1/targets", {}, tk),
     ]);
     if (sm.status === "fulfilled") setSummary(sm.value);
     if (rt.status === "fulfilled") setRouteRows(rt.value.items || []);
     if (ts.status === "fulfilled") setTsRows(ts.value.items || []);
     if (pn.status === "fulfilled") setPins(pn.value.items || []);
+    if (tg.status === "fulfilled") setTargets(tg.value.items || []);
     setBusy(false);
   }, [session]);
+
+  async function downloadCsv(type: "orders" | "dues" | "collections" | "rep_activity") {
+    if (!session) return;
+    const res = await fetch(`${API_BASE_URL}/v1/reports/csv?type=${type}&days=30`, {
+      headers: { Authorization: `Bearer ${session.access_token}` },
+    });
+    if (!res.ok) return;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `orderbeat_${type}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
 
   useEffect(() => {
     if (!loading && !session) router.replace("/");
@@ -269,6 +291,168 @@ export default function OpsOverviewPage() {
               )}
             </div>
           </div>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-[#0f2744]">1-Click CSV Reports (Last 30 Days)</h2>
+              <p className="text-xs text-slate-500">
+                Download Tally-ready spreadsheets for Orders, Outstanding Dues, Collections, and Rep Activity.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {(
+                [
+                  ["orders", "Orders CSV"],
+                  ["dues", "Outstanding Dues CSV"],
+                  ["collections", "Collections CSV"],
+                  ["rep_activity", "Rep Activity CSV"],
+                ] as const
+              ).map(([kind, label]) => (
+                <button
+                  key={kind}
+                  type="button"
+                  onClick={() => void downloadCsv(kind)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-[#0f2744] hover:bg-slate-100"
+                >
+                  <Download className="h-3.5 w-3.5 text-teal-700" /> {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Sales Targets & Rep Leaderboard */}
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Target className="h-4 w-4 text-teal-700" />
+              <div>
+                <h2 className="text-sm font-bold text-[#0f2744]">Sales Targets &amp; Rep Leaderboard</h2>
+                <p className="text-xs text-slate-500">
+                  Monthly committed order revenue, order count, and outlet visit attainment.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {(session?.role === "ADMIN" || session?.role === "SALES_MGR") && targets.length > 0 && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!session || !targetUserId) return;
+                await apiFetch(
+                  "/v1/targets",
+                  {
+                    method: "POST",
+                    body: JSON.stringify({
+                      user_id: targetUserId,
+                      revenue_target: Number(targetRev) || 0,
+                      order_count_target: Number(targetOrders) || 0,
+                      outlet_visit_target: Number(targetVisits) || 0,
+                    }),
+                  },
+                  session.access_token
+                );
+                void load();
+              }}
+              className="mb-4 grid gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 sm:grid-cols-5"
+            >
+              <select
+                value={targetUserId}
+                onChange={(e) => setTargetUserId(e.target.value)}
+                required
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              >
+                <option value="">Select Rep...</option>
+                {targets.map((t) => (
+                  <option key={t.user_id} value={t.user_id}>
+                    {t.full_name}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="number"
+                value={targetRev}
+                onChange={(e) => setTargetRev(e.target.value)}
+                placeholder="Revenue Target ₹"
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              />
+              <input
+                type="number"
+                value={targetOrders}
+                onChange={(e) => setTargetOrders(e.target.value)}
+                placeholder="Order Target"
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              />
+              <input
+                type="number"
+                value={targetVisits}
+                onChange={(e) => setTargetVisits(e.target.value)}
+                placeholder="Visit Target"
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              />
+              <button
+                type="submit"
+                className="rounded-lg bg-[#0f2744] px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+              >
+                Save Target
+              </button>
+            </form>
+          )}
+
+          {targets.length === 0 ? (
+            <p className="text-xs text-slate-400">No field reps found for target tracking.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-[11px] uppercase text-slate-500">
+                    <th className="py-2 pr-3">#</th>
+                    <th className="py-2 pr-3">Rep</th>
+                    <th className="py-2 pr-3">Revenue (Achieved / Target)</th>
+                    <th className="py-2 pr-3">Orders</th>
+                    <th className="py-2 pr-3">Visits</th>
+                    <th className="py-2">Attainment</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {targets.map((t, idx) => (
+                    <tr key={t.user_id} className="border-b border-slate-100">
+                      <td className="py-2 pr-3 font-mono font-bold text-slate-500">{idx + 1}</td>
+                      <td className="py-2 pr-3">
+                        <div className="font-semibold text-[#0f2744]">{t.full_name}</div>
+                        <div className="text-[10px] text-slate-400">{t.role}</div>
+                      </td>
+                      <td className="py-2 pr-3 font-mono">
+                        {fmtINR(t.achieved_revenue)} / {fmtINR(t.revenue_target)}
+                      </td>
+                      <td className="py-2 pr-3 font-mono">
+                        {t.achieved_orders} / {t.order_count_target}
+                      </td>
+                      <td className="py-2 pr-3 font-mono">
+                        {t.achieved_visits} / {t.outlet_visit_target}
+                      </td>
+                      <td className="py-2">
+                        <div className="flex items-center gap-2">
+                          <div className="h-2 w-24 overflow-hidden rounded-full bg-slate-100">
+                            <div
+                              className="h-full bg-emerald-600"
+                              style={{ width: `${Math.min(100, t.attainment_pct || 0)}%` }}
+                            />
+                          </div>
+                          <span className="font-mono text-[11px] font-bold text-[#0f2744]">
+                            {t.attainment_pct ?? 0}%
+                          </span>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
