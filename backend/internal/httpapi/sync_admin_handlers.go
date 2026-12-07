@@ -1530,8 +1530,8 @@ func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request, claims
 		userID := uuid.NewString()
 		err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 			var maxSeats, activeCount int
-			_ = tx.QueryRow(r.Context(), `SELECT count(*) FROM users WHERE status = 'ACTIVE'`).Scan(&activeCount)
-			if err := tx.QueryRow(r.Context(), `SELECT max_active_users FROM tenant_licenses ORDER BY created_at DESC LIMIT 1`).Scan(&maxSeats); err == nil {
+			_ = tx.QueryRow(r.Context(), `SELECT count(*) FROM users WHERE company_id = $1 AND status = 'ACTIVE'`, claims.CompanyID).Scan(&activeCount)
+			if err := tx.QueryRow(r.Context(), `SELECT max_active_users FROM tenant_licenses WHERE company_id = $1 ORDER BY created_at DESC LIMIT 1`, claims.CompanyID).Scan(&maxSeats); err == nil {
 				if capErr := licensing.CheckSeatCapacity(licensing.Payload{MaxActiveUsers: maxSeats}, activeCount); capErr != nil {
 					return capErr
 				}
@@ -1566,10 +1566,10 @@ func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request, claims
 		rows, err := tx.Query(r.Context(), `
 			SELECT u.id::text, u.full_name, u.phone_e164, COALESCE(u.email, ''), u.role, u.can_manage_sync, u.status,
 			       u.ai_daily_credit_cap,
-			       COALESCE((SELECT sum(l.credits_used) FROM ai_usage_ledger l WHERE l.user_id = u.id
+			       COALESCE((SELECT sum(l.credits_used) FROM ai_usage_ledger l WHERE l.company_id = $1 AND l.user_id = u.id
 			                 AND l.created_at >= date_trunc('day', NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'), 0)
-			FROM users u ORDER BY u.full_name
-		`)
+			FROM users u WHERE u.company_id = $1 ORDER BY u.full_name
+		`, claims.CompanyID)
 		if err != nil {
 			return err
 		}
@@ -1641,13 +1641,13 @@ func (s *Server) handleAdminPatchUser(w http.ResponseWriter, r *http.Request, cl
 	}
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		var prevStatus string
-		if err := tx.QueryRow(r.Context(), `SELECT status FROM users WHERE id = $1`, targetID).Scan(&prevStatus); err != nil {
+		if err := tx.QueryRow(r.Context(), `SELECT status FROM users WHERE id = $1 AND company_id = $2`, targetID, claims.CompanyID).Scan(&prevStatus); err != nil {
 			return fmt.Errorf("user not found")
 		}
 		if in.Status != nil && *in.Status == "ACTIVE" && prevStatus != "ACTIVE" {
 			var maxSeats, activeCount int
-			_ = tx.QueryRow(r.Context(), `SELECT count(*) FROM users WHERE status = 'ACTIVE'`).Scan(&activeCount)
-			if err := tx.QueryRow(r.Context(), `SELECT max_active_users FROM tenant_licenses ORDER BY created_at DESC LIMIT 1`).Scan(&maxSeats); err == nil {
+			_ = tx.QueryRow(r.Context(), `SELECT count(*) FROM users WHERE company_id = $1 AND status = 'ACTIVE'`, claims.CompanyID).Scan(&activeCount)
+			if err := tx.QueryRow(r.Context(), `SELECT max_active_users FROM tenant_licenses WHERE company_id = $1 ORDER BY created_at DESC LIMIT 1`, claims.CompanyID).Scan(&maxSeats); err == nil {
 				if capErr := licensing.CheckSeatCapacity(licensing.Payload{MaxActiveUsers: maxSeats}, activeCount); capErr != nil {
 					return capErr
 				}

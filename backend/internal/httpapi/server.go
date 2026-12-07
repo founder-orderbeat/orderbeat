@@ -674,13 +674,14 @@ func (s *Server) handleGetLicense(w http.ResponseWriter, r *http.Request, claims
 	var issuedAt, expiresAt, lastVerified time.Time
 	var graceDays int
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
-		_ = tx.QueryRow(r.Context(), `SELECT count(*) FROM users WHERE status = 'ACTIVE'`).Scan(&activeUsers)
+		_ = tx.QueryRow(r.Context(), `SELECT count(*) FROM users WHERE company_id = $1 AND status = 'ACTIVE'`, claims.CompanyID).Scan(&activeUsers)
 		return tx.QueryRow(r.Context(), `
 			SELECT license_id, deployment_mode, plan_tier, max_companies, max_active_users, issued_at, expires_at, grace_period_days, last_verified_at
 			FROM tenant_licenses
+			WHERE company_id = $1
 			ORDER BY created_at DESC
 			LIMIT 1
-		`).Scan(&licenseID, &mode, &planTier, &maxCompanies, &maxUsers, &issuedAt, &expiresAt, &graceDays, &lastVerified)
+		`, claims.CompanyID).Scan(&licenseID, &mode, &planTier, &maxCompanies, &maxUsers, &issuedAt, &expiresAt, &graceDays, &lastVerified)
 	})
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{

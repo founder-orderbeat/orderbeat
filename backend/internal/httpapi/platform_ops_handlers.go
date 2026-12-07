@@ -277,12 +277,12 @@ func (s *Server) handleSuperAdminUsage(w http.ResponseWriter, r *http.Request, c
 		var storageBytes int64
 		err := s.Store.WithTenantTx(r.Context(), t.ID, func(tx pgx.Tx) error {
 			_ = tx.QueryRow(r.Context(), `SELECT ai_credit_balance, wa_credit_balance FROM companies WHERE id = $1`, t.ID).Scan(&u.AICreditBalance, &u.WACreditBalance)
-			_ = tx.QueryRow(r.Context(), `SELECT COALESCE(plan_tier,'') FROM tenant_licenses ORDER BY created_at DESC LIMIT 1`).Scan(&u.PlanTier)
-			_ = tx.QueryRow(r.Context(), `SELECT count(*) FROM users WHERE status = 'ACTIVE'`).Scan(&u.ActiveSeats)
-			_ = tx.QueryRow(r.Context(), `SELECT COALESCE(sum(credits_used),0) FROM ai_usage_ledger WHERE created_at >= $1`, since).Scan(&u.AICreditsUsed)
-			_ = tx.QueryRow(r.Context(), `SELECT COALESCE(sum(credits_used),0) FROM wa_usage_ledger WHERE created_at >= $1`, since).Scan(&u.WAMessagesUsed)
-			_ = tx.QueryRow(r.Context(), `SELECT COALESCE(sum(byte_size),0) FROM media_objects`).Scan(&storageBytes)
-			_ = tx.QueryRow(r.Context(), `SELECT COALESCE(sum(amount_inr),0)::float8 FROM credit_pack_ledger WHERE created_at >= $1`, since).Scan(&u.PackRevenueINR)
+			_ = tx.QueryRow(r.Context(), `SELECT COALESCE(plan_tier,'') FROM tenant_licenses WHERE company_id = $1 ORDER BY created_at DESC LIMIT 1`, t.ID).Scan(&u.PlanTier)
+			_ = tx.QueryRow(r.Context(), `SELECT count(*) FROM users WHERE company_id = $1 AND status = 'ACTIVE'`, t.ID).Scan(&u.ActiveSeats)
+			_ = tx.QueryRow(r.Context(), `SELECT COALESCE(sum(credits_used),0) FROM ai_usage_ledger WHERE company_id = $1 AND created_at >= $2`, t.ID, since).Scan(&u.AICreditsUsed)
+			_ = tx.QueryRow(r.Context(), `SELECT COALESCE(sum(credits_used),0) FROM wa_usage_ledger WHERE company_id = $1 AND created_at >= $2`, t.ID, since).Scan(&u.WAMessagesUsed)
+			_ = tx.QueryRow(r.Context(), `SELECT COALESCE(sum(byte_size),0) FROM media_objects WHERE company_id = $1`, t.ID).Scan(&storageBytes)
+			_ = tx.QueryRow(r.Context(), `SELECT COALESCE(sum(amount_inr),0)::float8 FROM credit_pack_ledger WHERE company_id = $1 AND created_at >= $2`, t.ID, since).Scan(&u.PackRevenueINR)
 			return nil
 		})
 		if err != nil {

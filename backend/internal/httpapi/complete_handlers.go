@@ -436,8 +436,8 @@ func (s *Server) handleAuditEvents(w http.ResponseWriter, r *http.Request, claim
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(r.Context(), `
 			SELECT id, event_type, entity_type, entity_id, created_at::text
-			FROM audit_events ORDER BY id DESC LIMIT 50
-		`)
+			FROM audit_events WHERE company_id = $1 ORDER BY id DESC LIMIT 50
+		`, claims.CompanyID)
 		if err != nil {
 			return err
 		}
@@ -771,13 +771,13 @@ func (s *Server) handleSuperAdminTenants(w http.ResponseWriter, r *http.Request,
 	}
 	for i := range out {
 		_ = s.Store.WithTenantTx(r.Context(), out[i].ID, func(tx pgx.Tx) error {
-			_ = tx.QueryRow(r.Context(), `SELECT count(*) FROM users WHERE status = 'ACTIVE'`).Scan(&out[i].ActiveUsersCount)
-			_ = tx.QueryRow(r.Context(), `SELECT count(*) FROM vouchers WHERE workflow_state = 'COMMITTED'`).Scan(&out[i].CommittedVouchersCount)
+			_ = tx.QueryRow(r.Context(), `SELECT count(*) FROM users WHERE company_id = $1 AND status = 'ACTIVE'`, out[i].ID).Scan(&out[i].ActiveUsersCount)
+			_ = tx.QueryRow(r.Context(), `SELECT count(*) FROM vouchers WHERE company_id = $1 AND workflow_state = 'COMMITTED'`, out[i].ID).Scan(&out[i].CommittedVouchersCount)
 			_ = tx.QueryRow(r.Context(), `
 				SELECT COALESCE(plan_tier, ''), COALESCE(deployment_mode, ''), COALESCE(max_active_users, 0), COALESCE(expires_at::text, ''), ota_channel
-				FROM tenant_licenses ORDER BY created_at DESC LIMIT 1
-			`).Scan(&out[i].PlanTier, &out[i].DeploymentMode, &out[i].MaxActiveUsers, &out[i].LicenseExpiresAt, &out[i].OTAChannel)
-			_ = tx.QueryRow(r.Context(), `SELECT COALESCE(max(last_seen_at)::text, '') FROM agent_credentials WHERE status = 'ACTIVE'`).Scan(&out[i].AgentLastSeenAt)
+				FROM tenant_licenses WHERE company_id = $1 ORDER BY created_at DESC LIMIT 1
+			`, out[i].ID).Scan(&out[i].PlanTier, &out[i].DeploymentMode, &out[i].MaxActiveUsers, &out[i].LicenseExpiresAt, &out[i].OTAChannel)
+			_ = tx.QueryRow(r.Context(), `SELECT COALESCE(max(last_seen_at)::text, '') FROM agent_credentials WHERE company_id = $1 AND status = 'ACTIVE'`, out[i].ID).Scan(&out[i].AgentLastSeenAt)
 			return nil
 		})
 	}

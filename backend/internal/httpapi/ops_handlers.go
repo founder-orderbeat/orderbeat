@@ -876,8 +876,8 @@ func (s *Server) handlePresence(w http.ResponseWriter, r *http.Request, claims *
 			       COALESCE((SELECT state FROM user_sessions us WHERE us.user_id = u.id ORDER BY logged_in_at DESC LIMIT 1), 'LOGGED_OUT'),
 			       COALESCE((SELECT status FROM field_shifts fs WHERE fs.user_id = u.id ORDER BY started_at DESC LIMIT 1), 'SHIFT_ENDED'),
 			       COALESCE((SELECT city_name || ' · ' || area_name FROM field_shifts fs WHERE fs.user_id = u.id ORDER BY started_at DESC LIMIT 1), '')
-			FROM users u WHERE u.status = 'ACTIVE' ORDER BY u.full_name
-		`)
+			FROM users u WHERE u.company_id = $1 AND u.status = 'ACTIVE' ORDER BY u.full_name
+		`, claims.CompanyID)
 		if err != nil {
 			return err
 		}
