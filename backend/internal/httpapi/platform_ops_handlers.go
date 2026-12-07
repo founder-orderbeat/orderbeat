@@ -2071,18 +2071,23 @@ func (s *Server) handlePlatformLicenseRequests(w http.ResponseWriter, r *http.Re
 			}
 		}
 
+		var decidedByID *string
+		decidedByName := ""
+		var decidedAt *time.Time
+		if directApply {
+			uid := claims.UserID
+			decidedByID = &uid
+			decidedByName = actorName
+			now := time.Now().UTC()
+			decidedAt = &now
+		}
+
 		_, err := s.Store.Pool.Exec(r.Context(), `
 			INSERT INTO license_extension_requests (
 				id, company_id, requested_by_user_id, requested_by_name, requested_by_role,
 				request_type, days, reason, status, decided_by_user_id, decided_by_name, applied_expires_at, decided_at
-			) VALUES (
-				$1, $2, $3, $4, $5, $6, $7, $8, $9,
-				CASE WHEN $9 = 'APPLIED' THEN $3 ELSE NULL END,
-				CASE WHEN $9 = 'APPLIED' THEN $4 ELSE '' END,
-				$10,
-				CASE WHEN $9 = 'APPLIED' THEN NOW() ELSE NULL END
-			)
-		`, reqID, in.CompanyID, claims.UserID, actorName, claims.Role, in.RequestType, in.Days, strings.TrimSpace(in.Reason), status, appliedExp)
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+		`, reqID, in.CompanyID, claims.UserID, actorName, claims.Role, in.RequestType, in.Days, strings.TrimSpace(in.Reason), status, decidedByID, decidedByName, appliedExp, decidedAt)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
