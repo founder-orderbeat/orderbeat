@@ -4,14 +4,61 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
+
+type ipRateLimiter struct {
+	mu      sync.Mutex
+	buckets map[string][]time.Time
+	limit   int
+	window  time.Duration
+}
+
+func newIPRateLimiter(limit int, window time.Duration) *ipRateLimiter {
+	return &ipRateLimiter{buckets: make(map[string][]time.Time), limit: limit, window: window}
+}
+
+func (rl *ipRateLimiter) allow(ip string) bool {
+	now := time.Now()
+	cutoff := now.Add(-rl.window)
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	hits := rl.buckets[ip]
+	kept := hits[:0]
+	for _, t := range hits {
+		if t.After(cutoff) {
+			kept = append(kept, t)
+		}
+	}
+	if len(kept) >= rl.limit {
+		rl.buckets[ip] = kept
+		return false
+	}
+	rl.buckets[ip] = append(kept, now)
+	return true
+}
+
+func clientIP(r *http.Request) string {
+	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+		parts := strings.Split(xff, ",")
+		if p := strings.TrimSpace(parts[0]); p != "" {
+			return p
+		}
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err == nil && host != "" {
+		return host
+	}
+	return r.RemoteAddr
+}
 
 type statusRecorder struct {
 	http.ResponseWriter
@@ -25,6 +72,7 @@ func (sr *statusRecorder) WriteHeader(code int) {
 
 func (s *Server) withProductionMiddleware(next http.Handler) http.Handler {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	authLimiter := newIPRateLimiter(30, time.Minute)
 	allowed := make(map[string]bool, len(s.Cfg.CORSAllowedOrigins))
 	for _, o := range s.Cfg.CORSAllowedOrigins {
 		allowed[o] = true
@@ -46,10 +94,15 @@ func (s *Server) withProductionMiddleware(next http.Handler) http.Handler {
 		} else if s.Cfg.AppEnv == "dev" {
 			w.Header().Set("Access-Control-Allow-Origin", "*")
 		}
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Idempotency-Key, X-Payload-Hash, X-Request-ID")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Idempotency-Key, X-Payload-Hash, X-Request-ID, X-Company-ID")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+
+		if (r.URL.Path == "/v1/auth/otp/request" || r.URL.Path == "/v1/auth/otp/verify") && !authLimiter.allow(clientIP(r)) {
+			writeError(w, http.StatusTooManyRequests, "too many authentication attempts; please retry shortly")
 			return
 		}
 

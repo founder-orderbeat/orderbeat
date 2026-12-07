@@ -267,21 +267,51 @@
     05 : End Walk
     06 : Msg Box : "OrderBeat Config" : "Synced scope config from cloud: Vouchers=[" + ##OrderBeatIncludedVouchers + "]"
 
+[Collection: OrderBeat Outbox Ack]
+    Data Source   : HTTP JSON : @@OBCloudBaseURL + "/v1/sync/outbox/" + ##OBCurrentTxnID + "/ack"
+    RemoteRequest : OrderBeat Ack Payload : UTF8
+    ClientHeader  : @@OBBearerHeader
+    ClientHeader  : "Content-Type: application/json"
+
+[Report: OrderBeat Ack Payload]
+    Form : OrderBeat Ack Payload Form
+
+[Form: OrderBeat Ack Payload Form]
+    Part : OrderBeat Ack Payload Part
+
+[Part: OrderBeat Ack Payload Part]
+    Line : OrderBeat Ack Payload Line
+
+[Line: OrderBeat Ack Payload Line]
+    Fields : OB Ack Status, OB Ack AlterID
+
+[Field: OB Ack Status]
+    Set as  : "SYNCED"
+    JSONTag : "status"
+
+[Field: OB Ack AlterID]
+    Set as  : $$AlterID
+    JSONTag : "alter_id"
+
 [Function: OrderBeatPullOutbox]
-    Variable : OBOutboxCount : Number : 0
+    Variable : OBOutboxCount  : Number : 0
+    Variable : OBCurrentTxnID : String : ""
     00 : Call : OrderBeatFetchConfig
     01 : Walk Collection : OrderBeat Outbox Pending
     02 :    Increment : OBOutboxCount
-    03 :    New Object : Voucher
-    04 :    Set Value  : Date               : $$Date:$voucher_date
-    05 :    Set Value  : VoucherTypeName    : If $voucher_type = "RECEIPT" Then "Receipt" Else "Sales Order"
-    06 :    Set Value  : VoucherNumber      : $voucher_number
-    07 :    Set Value  : PartyLedgerName    : $party_name
-    08 :    Set Value  : OrderBeatSyncTxnID : $app_sync_txn_id
-    09 :    Set Value  : OrderBeatOrigin    : "TDL_HTTPS"
-    10 :    Create Target
-    11 : End Walk
-    12 : Msg Box : "OrderBeat Outbox" : "Processed " + $$String:##OBOutboxCount + " cloud voucher(s) via TDL_HTTPS."
+    03 :    Set : OBCurrentTxnID : $app_sync_txn_id
+    04 :    New Object : Voucher
+    05 :    Set Value  : Date               : $$Date:$voucher_date
+    06 :    Set Value  : VoucherTypeName    : If $voucher_type = "RECEIPT" Then "Receipt" Else "Sales Order"
+    07 :    Set Value  : VoucherNumber      : $voucher_number
+    08 :    Set Value  : PartyLedgerName    : $party_name
+    09 :    Set Value  : OrderBeatSyncTxnID : $app_sync_txn_id
+    10 :    Set Value  : OrderBeatOrigin    : "TDL_HTTPS"
+    11 :    Create Target
+    12 :    Walk Collection : OrderBeat Outbox Ack
+    13 :    End Walk
+    14 : End Walk
+    15 : Msg Box : "OrderBeat Outbox" : "Processed & acked " + $$String:##OBOutboxCount + " cloud voucher(s) via TDL_HTTPS."
 
 [Collection: OrderBeat TDL Latest]
     Data Source  : HTTP JSON : @@OBCloudBaseURL + "/v1/agent/tdl/latest"

@@ -73,6 +73,9 @@ func (c Config) Validate() error {
 		if c.AgentLANToken == defaultDevAgentToken {
 			return errors.New("production cannot use default dev AGENT_LAN_TOKEN")
 		}
+		if strings.TrimSpace(c.LicensePrivateKeyB64) == "" || strings.TrimSpace(c.LicensePublicKeyB64) == "" {
+			return errors.New("production requires LICENSE_PRIVATE_KEY_B64 and LICENSE_PUBLIC_KEY_B64")
+		}
 	}
 	return nil
 }
