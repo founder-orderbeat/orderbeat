@@ -508,6 +508,7 @@ function AdminConsolePageInner() {
   const [flagRows, setFlagRows] = useState<TenantFlagsRow[]>([]);
   const [newFlagKey, setNewFlagKey] = useState("");
   const [newFlagDesc, setNewFlagDesc] = useState("");
+  const [newFlagDefault, setNewFlagDefault] = useState(false);
   const [tcpBuilds, setTcpBuilds] = useState<TCPBuild[]>([]);
   const [tenantTDL, setTenantTDL] = useState<{ ota_channel: string; build: TCPBuild | null; download_url?: string } | null>(null);
   const [sisterName, setSisterName] = useState("");
@@ -3382,6 +3383,30 @@ function AdminConsolePageInner() {
                   </tr>
                 </thead>
                 <tbody>
+                  <tr className="border-b-2 border-slate-200 bg-slate-50/80">
+                    <td className="py-2 pr-3 font-bold text-[#0f2744]">Platform Default (All Tenants)</td>
+                    <td className="py-2 pr-3 text-[11px] text-slate-400">—</td>
+                    {flagDefs.map((f) => (
+                      <td key={f.flag_key} className="py-2 pr-3">
+                        <button
+                          onClick={() =>
+                            void superCall(
+                              "/v1/super-admin/feature-flags",
+                              "POST",
+                              { flag_key: f.flag_key, description: f.description, default_enabled: !f.default_enabled },
+                              `Global default for ${f.flag_key} set to ${!f.default_enabled ? "ON" : "OFF"}.`
+                            )
+                          }
+                          title="Toggle global default for all companies without an override"
+                          className={`rounded px-2 py-0.5 font-mono text-[11px] font-semibold ${
+                            f.default_enabled ? "bg-indigo-100 text-indigo-800" : "bg-slate-200 text-slate-600"
+                          }`}
+                        >
+                          {f.default_enabled ? "DEFAULT ON" : "DEFAULT OFF"}
+                        </button>
+                      </td>
+                    ))}
+                  </tr>
                   {flagRows.map((row) => {
                     const t = tenants.find((x) => x.id === row.company_id);
                     return (
@@ -3522,21 +3547,31 @@ function AdminConsolePageInner() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                void superCall("/v1/super-admin/feature-flags", "POST", { flag_key: newFlagKey, description: newFlagDesc, default_enabled: false }, `Created flag ${newFlagKey}.`);
+                void superCall(
+                  "/v1/super-admin/feature-flags",
+                  "POST",
+                  { flag_key: newFlagKey, description: newFlagDesc, default_enabled: newFlagDefault },
+                  `Created flag ${newFlagKey} (default ${newFlagDefault ? "ON" : "OFF"}).`
+                );
                 setNewFlagKey("");
                 setNewFlagDesc("");
+                setNewFlagDefault(false);
               }}
-              className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs flex flex-wrap items-end gap-2"
+              className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs flex flex-wrap items-end gap-3"
             >
               <label className="block font-semibold">
                 New flag key
-                <input value={newFlagKey} onChange={(e) => setNewFlagKey(e.target.value)} placeholder="snake_case_key" className="mt-1 rounded-lg border border-slate-300 px-2 py-1.5 font-mono font-normal" />
+                <input value={newFlagKey} onChange={(e) => setNewFlagKey(e.target.value)} placeholder="snake_case_key" required className="mt-1 rounded-lg border border-slate-300 px-2 py-1.5 font-mono font-normal" />
               </label>
               <label className="block flex-1 font-semibold">
                 Description
                 <input value={newFlagDesc} onChange={(e) => setNewFlagDesc(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 font-normal" />
               </label>
-              <button type="submit" className="rounded-lg bg-[#0f2744] px-4 py-2 font-semibold text-white">Add Flag (default off)</button>
+              <label className="flex items-center gap-1.5 py-2 font-semibold text-slate-700">
+                <input type="checkbox" checked={newFlagDefault} onChange={(e) => setNewFlagDefault(e.target.checked)} className="h-3.5 w-3.5 rounded border-slate-300" />
+                Default ON for all tenants
+              </label>
+              <button type="submit" className="rounded-lg bg-[#0f2744] px-4 py-2 font-semibold text-white">Add Flag</button>
             </form>
           </div>
         )}
