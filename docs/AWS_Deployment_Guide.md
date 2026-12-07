@@ -40,14 +40,14 @@ Save the generated `JWT_SECRET`, `LICENSE_PUBLIC_KEY_B64`, and `LICENSE_PRIVATE_
 2. Choose:
    - **Engine:** PostgreSQL `16.x`
    - **Template:** Free tier / Dev-Test (`db.t4g.micro` or `db.t4g.small` with 20 GB gp3 storage)
-   - **DB name:** `orderbeat_prod`
+   - **DB name:** `orderbeat-prod`
    - **Master username:** `orderbeat_app`
    - **Automated backups:** Enable (`7` days retention)
    - **Public access:** Temporarily `Yes` (restricted to your IP) while running initial migrations, or run migrations from an EC2/bastion inside the same VPC.
 3. Run all migrations (`001` through `014`) against RDS:
 
 ```bash
-export PROD_DB_URL="postgres://orderbeat_app:<PASSWORD>@<RDS_ENDPOINT>:5432/orderbeat_prod?sslmode=require"
+export PROD_DB_URL="postgres://orderbeat_app:<PASSWORD>@<RDS_ENDPOINT>:5432/orderbeat-prod?sslmode=require"
 
 for f in db/migrations/*.sql; do
   echo "Applying $f..."
@@ -92,7 +92,7 @@ CMD ["/app/orderbeat-api"]
 ```env
 PORT=8080
 APP_ENV=prod
-DATABASE_URL=postgres://orderbeat_app:<PASSWORD>@<RDS_PRIVATE_HOST>:5432/orderbeat_prod?sslmode=require
+DATABASE_URL=postgres://orderbeat_app:<PASSWORD>@<RDS_PRIVATE_HOST>:5432/orderbeat-prod?sslmode=require
 JWT_SECRET=<generated_64_char_hex>
 LICENSE_PUBLIC_KEY_B64=<generated_ed25519_pub>
 LICENSE_PRIVATE_KEY_B64=<generated_ed25519_priv>
