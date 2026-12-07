@@ -1,8 +1,0 @@
-{
-  "/sandbox/page": "app/sandbox/page.js",
-  "/super-admin/page": "app/super-admin/page.js",
-  "/ops/presence/page": "app/ops/presence/page.js",
-  "/page": "app/page.js",
-  "/ops/page": "app/ops/page.js",
-  "/ops/sync/page": "app/ops/sync/page.js"
-}
