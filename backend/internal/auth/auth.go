@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"math/big"
 	"net/http"
+	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -101,13 +103,152 @@ type OTPRequestResult struct {
 	DevHintCode string    `json:"dev_hint_code,omitempty"`
 }
 
+type runtimeSMSConfig struct {
+	SMSProvider   string `json:"sms_provider"`
+	SMSWebhookURL string `json:"sms_webhook_url"`
+	SMSSenderID   string `json:"sms_sender_id"`
+	SMSAPIKey     string `json:"sms_api_key"`
+}
+
+func (s *Service) loadRuntimeSMSConfig(ctx context.Context) runtimeSMSConfig {
+	out := runtimeSMSConfig{
+		SMSProvider:   "dev_console",
+		SMSWebhookURL: s.Cfg.SMSWebhookURL,
+	}
+	if out.SMSWebhookURL != "" {
+		out.SMSProvider = "webhook"
+	}
+	const platformCoID = "00000000-0000-0000-0000-0000000000ff"
+	var ledgerRaw []byte
+	_ = s.Store.WithTenantTx(ctx, platformCoID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT COALESCE(ledger_mappings, '{}'::jsonb) FROM company_policies WHERE company_id = $1`, platformCoID).Scan(&ledgerRaw)
+	})
+	ledgerMap := map[string]any{}
+	if len(ledgerRaw) > 0 && json.Unmarshal(ledgerRaw, &ledgerMap) == nil {
+		if rawInt, ok := ledgerMap["_platform_integrations"]; ok {
+			if b, err := json.Marshal(rawInt); err == nil {
+				var stored runtimeSMSConfig
+				if json.Unmarshal(b, &stored) == nil {
+					if stored.SMSProvider != "" {
+						out.SMSProvider = strings.ToLower(strings.TrimSpace(stored.SMSProvider))
+					}
+					if stored.SMSWebhookURL != "" {
+						out.SMSWebhookURL = strings.TrimSpace(stored.SMSWebhookURL)
+					}
+					out.SMSSenderID = strings.TrimSpace(stored.SMSSenderID)
+					out.SMSAPIKey = strings.TrimSpace(stored.SMSAPIKey)
+				}
+			}
+		}
+	}
+	return out
+}
+
+func (s *Service) deliverViaConfiguredSMS(ctx context.Context, cfg runtimeSMSConfig, phone, code string) error {
+	client := &http.Client{Timeout: 6 * time.Second}
+	switch cfg.SMSProvider {
+	case "webhook":
+		if cfg.SMSWebhookURL == "" {
+			return nil
+		}
+		return (&WebhookSMSProvider{WebhookURL: cfg.SMSWebhookURL, Client: client}).SendOTP(ctx, phone, code)
+	case "msg91":
+		if cfg.SMSAPIKey == "" {
+			return errors.New("MSG91 sms_api_key not configured in Admin -> Integrations")
+		}
+		digits := strings.TrimPrefix(strings.ReplaceAll(strings.ReplaceAll(phone, "-", ""), " ", ""), "+")
+		endpoint := cfg.SMSWebhookURL
+		if endpoint == "" {
+			endpoint = "https://control.msg91.com/api/v5/otp"
+		}
+		payload, _ := json.Marshal(map[string]any{
+			"mobile":   digits,
+			"otp":      code,
+			"sender":   cfg.SMSSenderID,
+		})
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("authkey", cfg.SMSAPIKey)
+		resp, err := client.Do(req)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode >= 400 {
+			return fmt.Errorf("MSG91 returned HTTP %d", resp.StatusCode)
+		}
+		return nil
+	case "fast2sms":
+		if cfg.SMSAPIKey == "" {
+			return errors.New("Fast2SMS sms_api_key not configured in Admin -> Integrations")
+		}
+		digits := strings.TrimPrefix(strings.ReplaceAll(strings.ReplaceAll(phone, "-", ""), " ", ""), "+91")
+		digits = strings.TrimPrefix(digits, "+")
+		payload, _ := json.Marshal(map[string]any{
+			"route":            "otp",
+			"variables_values": code,
+			"numbers":          digits,
+		})
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://www.fast2sms.com/dev/bulkV2", bytes.NewReader(payload))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("authorization", cfg.SMSAPIKey)
+		resp, err := client.Do(req)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode >= 400 {
+			return fmt.Errorf("Fast2SMS returned HTTP %d", resp.StatusCode)
+		}
+		return nil
+	case "twilio":
+		parts := strings.SplitN(cfg.SMSAPIKey, ":", 2)
+		if len(parts) != 2 || parts[0] == "" || parts[1] == "" || cfg.SMSSenderID == "" {
+			return errors.New("Twilio requires sms_api_key as SID:AuthToken and sms_sender_id as From number")
+		}
+		form := url.Values{}
+		form.Set("To", phone)
+		form.Set("From", cfg.SMSSenderID)
+		form.Set("Body", fmt.Sprintf("Your OrderBeat login OTP is %s. Valid for 10 minutes.", code))
+		endpoint := fmt.Sprintf("https://api.twilio.com/2010-04-01/Accounts/%s/Messages.json", parts[0])
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.SetBasicAuth(parts[0], parts[1])
+		resp, err := client.Do(req)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode >= 400 {
+			return fmt.Errorf("Twilio returned HTTP %d", resp.StatusCode)
+		}
+		return nil
+	default:
+		return nil
+	}
+}
+
 func (s *Service) RequestOTP(ctx context.Context, phone string) (*OTPRequestResult, error) {
 	phone = strings.TrimSpace(phone)
 	if phone == "" {
 		return nil, errors.New("phone_e164 is required")
 	}
+	smsCfg := s.loadRuntimeSMSConfig(ctx)
+	allowDummy := s.Cfg.AppEnv == "dev" ||
+		strings.EqualFold(os.Getenv("ALLOW_DUMMY_OTP"), "true") ||
+		(smsCfg.SMSProvider == "dev_console" && s.SMS == nil)
+
 	code := s.Cfg.DevOTPBypass
-	if s.Cfg.AppEnv != "dev" || code == "" {
+	if !allowDummy || code == "" {
 		var err error
 		code, err = generate6DigitOTP()
 		if err != nil {
@@ -127,12 +268,16 @@ func (s *Service) RequestOTP(ctx context.Context, phone string) (*OTPRequestResu
 		if err := s.SMS.SendOTP(ctx, phone, code); err != nil {
 			return nil, fmt.Errorf("deliver otp: %w", err)
 		}
+	} else if smsCfg.SMSProvider != "dev_console" {
+		if err := s.deliverViaConfiguredSMS(ctx, smsCfg, phone, code); err != nil {
+			return nil, fmt.Errorf("deliver otp: %w", err)
+		}
 	}
 	res := &OTPRequestResult{
 		ChallengeID: challengeID,
 		ExpiresAt:   expiresAt,
 	}
-	if s.Cfg.AppEnv == "dev" {
+	if allowDummy {
 		res.DevHintCode = code
 	}
 	return res, nil

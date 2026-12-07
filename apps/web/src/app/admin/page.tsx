@@ -3758,10 +3758,11 @@ function AdminConsolePageInner() {
                     onChange={(e) => setIntegrations({ ...integrations, sms_provider: e.target.value })}
                     className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono font-normal"
                   >
-                    <option value="dev_console">dev_console (Dev OTP Bypass)</option>
+                    <option value="dev_console">dev_console (Dummy OTP 849201 — Testing)</option>
                     <option value="webhook">webhook (Custom HTTP Adapter)</option>
                     <option value="msg91">msg91 (MSG91 Gateway)</option>
-                    <option value="twilio">twilio (Twilio SMS)</option>
+                    <option value="fast2sms">fast2sms (Fast2SMS India)</option>
+                    <option value="twilio">twilio (Twilio SMS — SID:Token)</option>
                   </select>
                 </label>
                 <label className="block font-semibold">
