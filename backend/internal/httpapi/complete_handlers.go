@@ -575,6 +575,7 @@ func (s *Server) handleSuperAdminTenants(w http.ResponseWriter, r *http.Request,
 			StateCode       string `json:"state_code"`
 			AdminName       string `json:"admin_name"`
 			AdminPhone      string `json:"admin_phone"`
+			AdminEmail      string `json:"admin_email"`
 			AICreditBalance int    `json:"ai_credit_balance"`
 			RetailerPortal  bool   `json:"retailer_portal_enabled"`
 			DeploymentMode  string `json:"deployment_mode"`
@@ -633,9 +634,9 @@ func (s *Server) handleSuperAdminTenants(w http.ResponseWriter, r *http.Request,
 				return err
 			}
 			if _, err := tx.Exec(r.Context(), `
-				INSERT INTO users (id, company_id, full_name, phone_e164, role, can_manage_sync, status)
-				VALUES ($1,$2,$3,$4,'ADMIN',TRUE,'ACTIVE')
-			`, adminUserID, companyID, in.AdminName, strings.TrimSpace(in.AdminPhone)); err != nil {
+				INSERT INTO users (id, company_id, full_name, phone_e164, email, role, can_manage_sync, status)
+				VALUES ($1,$2,$3,$4,NULLIF($5,''),'ADMIN',TRUE,'ACTIVE')
+			`, adminUserID, companyID, in.AdminName, strings.TrimSpace(in.AdminPhone), strings.ToLower(strings.TrimSpace(in.AdminEmail))); err != nil {
 				return err
 			}
 			if len(s.LicensePrivKey) > 0 {

@@ -52,6 +52,7 @@ export default function SuperAdminPage() {
   const [legalName, setLegalName] = useState("");
   const [adminName, setAdminName] = useState("");
   const [adminPhone, setAdminPhone] = useState("+91-");
+  const [adminEmail, setAdminEmail] = useState("");
   const [planTier, setPlanTier] = useState("GROWTH");
   const [deployMode, setDeployMode] = useState("SAAS");
   const [maxSeats, setMaxSeats] = useState(25);
@@ -101,6 +102,7 @@ export default function SuperAdminPage() {
             legal_name: legalName,
             admin_name: adminName,
             admin_phone: adminPhone,
+            admin_email: adminEmail.trim() || undefined,
             plan_tier: planTier,
             deployment_mode: deployMode,
             max_active_users: Number(maxSeats),
@@ -120,6 +122,7 @@ export default function SuperAdminPage() {
       setLegalName("");
       setAdminName("");
       setAdminPhone("+91-");
+      setAdminEmail("");
       void loadTenants();
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Could not create tenant");
@@ -319,6 +322,16 @@ export default function SuperAdminPage() {
                   placeholder="+91-98452-00001"
                   required
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono"
+                />
+              </label>
+              <label className="block font-semibold">
+                Initial Admin Email (Optional)
+                <input
+                  type="email"
+                  value={adminEmail}
+                  onChange={(e) => setAdminEmail(e.target.value)}
+                  placeholder="admin@company.com"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5"
                 />
               </label>
               <label className="block font-semibold">

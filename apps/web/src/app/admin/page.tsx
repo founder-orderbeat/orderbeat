@@ -464,6 +464,7 @@ function AdminConsolePageInner() {
   const [platformTeam, setPlatformTeam] = useState<any[]>([]);
   const [teamName, setTeamName] = useState("");
   const [teamPhone, setTeamPhone] = useState("");
+  const [teamEmail, setTeamEmail] = useState("");
   const [teamRole, setTeamRole] = useState("PLATFORM_SALES");
   const [licenseReqs, setLicenseReqs] = useState<any[]>([]);
   const [lrCompanyId, setLrCompanyId] = useState("");
@@ -4740,6 +4741,7 @@ function AdminConsolePageInner() {
                       body: JSON.stringify({
                         full_name: teamName.trim(),
                         phone_e164: teamPhone.trim(),
+                        email: teamEmail.trim() || undefined,
                         role: teamRole,
                       }),
                     },
@@ -4747,6 +4749,7 @@ function AdminConsolePageInner() {
                   );
                   setTeamName("");
                   setTeamPhone("");
+                  setTeamEmail("");
                   showToast(`Added ${teamRole} member`);
                   void loadRoleData();
                 } catch (err) {
@@ -4761,7 +4764,7 @@ function AdminConsolePageInner() {
                   ? "Super Admins can add Platform Admins, Sales, Support, and co-Super Admins."
                   : "Platform Admins can add and manage Sales and Support team members."}
               </p>
-              <div className="mt-3 grid gap-3 sm:grid-cols-4">
+              <div className="mt-3 grid gap-3 sm:grid-cols-5">
                 <input
                   value={teamName}
                   onChange={(e) => setTeamName(e.target.value)}
@@ -4774,6 +4777,13 @@ function AdminConsolePageInner() {
                   onChange={(e) => setTeamPhone(e.target.value)}
                   placeholder="Phone E.164 (+91-...) *"
                   required
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                />
+                <input
+                  type="email"
+                  value={teamEmail}
+                  onChange={(e) => setTeamEmail(e.target.value)}
+                  placeholder="Email (optional)"
                   className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
                 />
                 <select
@@ -4803,6 +4813,7 @@ function AdminConsolePageInner() {
                     <tr className="border-b border-slate-200 text-[11px] uppercase text-slate-500">
                       <th className="py-2 pr-3">Name</th>
                       <th className="py-2 pr-3">Phone</th>
+                      <th className="py-2 pr-3">Email</th>
                       <th className="py-2 pr-3">Role</th>
                       <th className="py-2 pr-3">Status</th>
                       <th className="py-2 text-right">Manage</th>
@@ -4816,6 +4827,7 @@ function AdminConsolePageInner() {
                         <tr key={m.id} className="border-b border-slate-100">
                           <td className="py-2.5 pr-3 font-semibold text-[#0f2744]">{m.full_name}</td>
                           <td className="py-2.5 pr-3 font-mono text-[11px] text-slate-600">{m.phone_e164}</td>
+                          <td className="py-2.5 pr-3 text-[11px] text-slate-600">{m.email || "—"}</td>
                           <td className="py-2.5 pr-3">
                             <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-700">
                               {m.role}

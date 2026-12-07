@@ -1955,6 +1955,7 @@ func (s *Server) handlePlatformTeam(w http.ResponseWriter, r *http.Request, clai
 		var in struct {
 			FullName  string `json:"full_name"`
 			PhoneE164 string `json:"phone_e164"`
+			Email     string `json:"email"`
 			Role      string `json:"role"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
@@ -1963,6 +1964,7 @@ func (s *Server) handlePlatformTeam(w http.ResponseWriter, r *http.Request, clai
 		}
 		in.FullName = strings.TrimSpace(in.FullName)
 		in.PhoneE164 = strings.TrimSpace(in.PhoneE164)
+		in.Email = strings.ToLower(strings.TrimSpace(in.Email))
 		in.Role = strings.ToUpper(strings.TrimSpace(in.Role))
 		if in.FullName == "" || in.PhoneE164 == "" {
 			writeError(w, http.StatusBadRequest, "full_name and phone_e164 are required")
@@ -1975,9 +1977,9 @@ func (s *Server) handlePlatformTeam(w http.ResponseWriter, r *http.Request, clai
 		id := uuid.NewString()
 		err := s.Store.WithTenantTx(r.Context(), platformCompanyID, func(tx pgx.Tx) error {
 			_, err := tx.Exec(r.Context(), `
-				INSERT INTO users (id, company_id, full_name, phone_e164, role, can_manage_sync, status)
-				VALUES ($1, $2, $3, $4, $5, FALSE, 'ACTIVE')
-			`, id, platformCompanyID, in.FullName, in.PhoneE164, in.Role)
+				INSERT INTO users (id, company_id, full_name, phone_e164, email, role, can_manage_sync, status)
+				VALUES ($1, $2, $3, $4, NULLIF($5,''), $6, FALSE, 'ACTIVE')
+			`, id, platformCompanyID, in.FullName, in.PhoneE164, in.Email, in.Role)
 			if err != nil {
 				return err
 			}
@@ -1995,7 +1997,7 @@ func (s *Server) handlePlatformTeam(w http.ResponseWriter, r *http.Request, clai
 	err := s.Store.WithTenantTx(r.Context(), platformCompanyID, func(tx pgx.Tx) error {
 		var qErr error
 		rows, qErr = tx.Query(r.Context(), `
-			SELECT id::text, full_name, phone_e164, role, status, created_at::text
+			SELECT id::text, full_name, phone_e164, COALESCE(email, ''), role, status, created_at::text
 			FROM users
 			WHERE company_id = $1
 			ORDER BY CASE role WHEN 'SUPER_ADMIN' THEN 1 WHEN 'PLATFORM_ADMIN' THEN 2 WHEN 'PLATFORM_SUPPORT' THEN 3 WHEN 'PLATFORM_SALES' THEN 4 ELSE 5 END, created_at ASC
@@ -2010,6 +2012,7 @@ func (s *Server) handlePlatformTeam(w http.ResponseWriter, r *http.Request, clai
 		ID        string `json:"id"`
 		FullName  string `json:"full_name"`
 		PhoneE164 string `json:"phone_e164"`
+		Email     string `json:"email"`
 		Role      string `json:"role"`
 		Status    string `json:"status"`
 		CreatedAt string `json:"created_at"`
@@ -2019,7 +2022,7 @@ func (s *Server) handlePlatformTeam(w http.ResponseWriter, r *http.Request, clai
 		defer rows.Close()
 		for rows.Next() {
 			var it teamRow
-			if err := rows.Scan(&it.ID, &it.FullName, &it.PhoneE164, &it.Role, &it.Status, &it.CreatedAt); err != nil {
+			if err := rows.Scan(&it.ID, &it.FullName, &it.PhoneE164, &it.Email, &it.Role, &it.Status, &it.CreatedAt); err != nil {
 				writeError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
