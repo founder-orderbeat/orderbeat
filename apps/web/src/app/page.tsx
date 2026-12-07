@@ -41,7 +41,7 @@ export default function LoginPage() {
       router.replace(
         session.role === "SUPER_ADMIN"
           ? "/super-admin"
-          : session.role === "PLATFORM_SUPPORT"
+          : session.role === "PLATFORM_ADMIN" || session.role === "PLATFORM_SUPPORT"
           ? "/admin?tab=tenants"
           : session.role === "PLATFORM_SALES"
           ? "/admin?tab=leads"
@@ -75,7 +75,7 @@ export default function LoginPage() {
         nextPath ||
           (verified.role === "SUPER_ADMIN"
             ? "/super-admin"
-            : verified.role === "PLATFORM_SUPPORT"
+            : verified.role === "PLATFORM_ADMIN" || verified.role === "PLATFORM_SUPPORT"
             ? "/admin?tab=tenants"
             : verified.role === "PLATFORM_SALES"
             ? "/admin?tab=leads"

@@ -128,6 +128,12 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("PATCH /v1/super-admin/demo-requests/{id}", s.requireAuth(s.handleSuperAdminUpdateDemoRequest))
 	s.Mux.HandleFunc("GET /v1/super-admin/demo-requests/{id}/timeline", s.requireAuth(s.handleDemoLeadTimeline))
 	s.Mux.HandleFunc("POST /v1/super-admin/demo-requests/{id}/timeline", s.requireAuth(s.handleDemoLeadTimeline))
+	s.Mux.HandleFunc("GET /v1/platform/team", s.requireAuth(s.handlePlatformTeam))
+	s.Mux.HandleFunc("POST /v1/platform/team", s.requireAuth(s.handlePlatformTeam))
+	s.Mux.HandleFunc("PATCH /v1/platform/team/{id}", s.requireAuth(s.handlePlatformTeamUpdate))
+	s.Mux.HandleFunc("GET /v1/platform/license-requests", s.requireAuth(s.handlePlatformLicenseRequests))
+	s.Mux.HandleFunc("POST /v1/platform/license-requests", s.requireAuth(s.handlePlatformLicenseRequests))
+	s.Mux.HandleFunc("POST /v1/platform/license-requests/{id}/decide", s.requireAuth(s.handlePlatformDecideLicenseRequest))
 	s.Mux.HandleFunc("GET /v1/tenant/branding", s.requireAuth(s.handleTenantBranding))
 
 	s.Mux.HandleFunc("POST /v1/auth/otp/request", s.handleOTPRequest)

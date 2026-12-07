@@ -27,14 +27,23 @@ const PLATFORM_NAV_ITEMS = [
   { href: "/admin", label: "Health, Usage, Renewals, Flags & OTA", icon: Key },
 ];
 
+const PLATFORM_ADMIN_NAV_ITEMS = [
+  { href: "/admin?tab=tenants", label: "Tenants & Health", icon: Crown },
+  { href: "/admin?tab=licenses", label: "License Approvals", icon: Key },
+  { href: "/admin?tab=leads", label: "Sales Pipeline & Leads", icon: Users },
+  { href: "/admin?tab=team", label: "Platform Team", icon: ShieldCheck },
+];
+
 const SUPPORT_NAV_ITEMS = [
   { href: "/admin?tab=tenants", label: "Tenants & Health", icon: Crown },
   { href: "/admin?tab=support", label: "Support Access Requests", icon: ShieldCheck },
+  { href: "/admin?tab=licenses", label: "License Extensions", icon: Key },
   { href: "/admin?tab=leads", label: "Demo Leads", icon: Users },
 ];
 
 const SALES_NAV_ITEMS = [
   { href: "/admin?tab=leads", label: "Sales Pipeline & Leads", icon: Users },
+  { href: "/admin?tab=licenses", label: "License Extensions", icon: Key },
 ];
 
 interface OpsNavItem {
@@ -110,6 +119,8 @@ export function AppShell({
   const navItems =
     session.role === "SUPER_ADMIN"
       ? PLATFORM_NAV_ITEMS
+      : session.role === "PLATFORM_ADMIN"
+      ? PLATFORM_ADMIN_NAV_ITEMS
       : session.role === "PLATFORM_SUPPORT"
       ? SUPPORT_NAV_ITEMS
       : session.role === "PLATFORM_SALES"

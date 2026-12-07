@@ -229,7 +229,7 @@ const CONFLICT_SPEC_CARDS: { key: keyof ConflictPriorityRules; label: string; hi
 ];
 
 type TenantTab = "companies" | "sync" | "users" | "field_pol" | "analytics" | "billing";
-type SuperTab = "tenants" | "usage" | "renewals" | "flags_sa" | "tcp" | "integrations" | "support" | "leads";
+type SuperTab = "tenants" | "usage" | "renewals" | "flags_sa" | "tcp" | "integrations" | "support" | "leads" | "licenses" | "team";
 type AdminTab = TenantTab | SuperTab;
 
 const TENANT_TABS: [TenantTab, string][] = [
@@ -250,16 +250,27 @@ const SUPER_TABS: [SuperTab, string][] = [
   ["integrations", "6. Integrations & Providers"],
   ["support", "7. Support Access Requests"],
   ["leads", "8. Demo Leads"],
+  ["licenses", "9. License Approvals"],
+  ["team", "10. Platform Team"],
+];
+
+const PLATFORM_ADMIN_TABS: [SuperTab, string][] = [
+  ["tenants", "1. Tenants & Health"],
+  ["licenses", "2. License Approvals"],
+  ["leads", "3. Demo Leads"],
+  ["team", "4. Platform Team"],
 ];
 
 const SUPPORT_TABS: [SuperTab, string][] = [
   ["tenants", "1. Tenants & Health"],
   ["support", "2. Support Access Requests"],
-  ["leads", "3. Demo Leads"],
+  ["licenses", "3. License Extensions"],
+  ["leads", "4. Demo Leads"],
 ];
 
 const SALES_TABS: [SuperTab, string][] = [
   ["leads", "1. Sales Pipeline & Leads"],
+  ["licenses", "2. License Extensions"],
 ];
 
 const LEAD_STAGES = [
@@ -441,13 +452,23 @@ function AdminConsolePageInner() {
   // Super-admin tabs: tenants, usage, renewals, flags_sa, tcp
   const [tab, setTab] = useState<AdminTab>("companies");
   const isSuper = session?.role === "SUPER_ADMIN";
+  const isPlatformAdmin = session?.role === "PLATFORM_ADMIN";
   const isSupport = session?.role === "PLATFORM_SUPPORT";
   const isSales = session?.role === "PLATFORM_SALES";
   const isAdmin = session?.role === "ADMIN";
-  const canSyncDelegated = Boolean(session && !isSuper && !isSupport && !isSales && !isAdmin && session.can_manage_sync);
-  const noAdminAccess = Boolean(session && !isSuper && !isSupport && !isSales && !isAdmin && !session.can_manage_sync);
+  const canSyncDelegated = Boolean(session && !isSuper && !isPlatformAdmin && !isSupport && !isSales && !isAdmin && session.can_manage_sync);
+  const noAdminAccess = Boolean(session && !isSuper && !isPlatformAdmin && !isSupport && !isSales && !isAdmin && !session.can_manage_sync);
   const [companies, setCompanies] = useState<any[]>([]);
   const [tenants, setTenants] = useState<PlatformTenantRow[]>([]);
+  const [platformTeam, setPlatformTeam] = useState<any[]>([]);
+  const [teamName, setTeamName] = useState("");
+  const [teamPhone, setTeamPhone] = useState("");
+  const [teamRole, setTeamRole] = useState("PLATFORM_SALES");
+  const [licenseReqs, setLicenseReqs] = useState<any[]>([]);
+  const [lrCompanyId, setLrCompanyId] = useState("");
+  const [lrType, setLrType] = useState("RENEWAL");
+  const [lrDays, setLrDays] = useState(30);
+  const [lrReason, setLrReason] = useState("");
   const [demoLeads, setDemoLeads] = useState<any[]>([]);
   const [leadFilter, setLeadFilter] = useState<string>("ALL");
   const [newLeadName, setNewLeadName] = useState("");
@@ -542,6 +563,8 @@ function AdminConsolePageInner() {
     }
     const allowed: AdminTab[] = isSuper
       ? SUPER_TABS.map(([k]) => k)
+      : isPlatformAdmin
+      ? PLATFORM_ADMIN_TABS.map(([k]) => k)
       : isSupport
       ? SUPPORT_TABS.map(([k]) => k)
       : isSales
@@ -552,7 +575,7 @@ function AdminConsolePageInner() {
     if (!allowed.includes(tab)) {
       setTab(queryTab && allowed.includes(queryTab as AdminTab) ? (queryTab as AdminTab) : allowed[0]);
     }
-  }, [session, isSuper, isSupport, isSales, canSyncDelegated, noAdminAccess, tab, queryTab, router]);
+  }, [session, isSuper, isPlatformAdmin, isSupport, isSales, canSyncDelegated, noAdminAccess, tab, queryTab, router]);
 
   const changeTab = (t: AdminTab) => {
     setTab(t);
@@ -566,17 +589,27 @@ function AdminConsolePageInner() {
   const loadRoleData = useCallback(async () => {
     if (!session) return;
     const tk = session.access_token;
-    if (session.role === "SUPER_ADMIN" || session.role === "PLATFORM_SUPPORT" || session.role === "PLATFORM_SALES") {
-      if (session.role !== "PLATFORM_SALES") {
-        try {
-          const res = await apiFetch<{ items: PlatformTenantRow[] }>("/v1/super-admin/tenants", {}, tk);
-          setTenants(res.items || []);
-        } catch { /* ignore */ }
+    if (session.role === "SUPER_ADMIN" || session.role === "PLATFORM_ADMIN" || session.role === "PLATFORM_SUPPORT" || session.role === "PLATFORM_SALES") {
+      try {
+        const res = await apiFetch<{ items: PlatformTenantRow[] }>("/v1/super-admin/tenants", {}, tk);
+        setTenants(res.items || []);
+      } catch { /* ignore */ }
+      if (session.role === "SUPER_ADMIN" || session.role === "PLATFORM_SUPPORT") {
         try {
           const sr = await apiFetch<{ items: any[] }>("/v1/support/requests", {}, tk);
           setSupportReqs(sr.items || []);
         } catch { /* ignore */ }
       }
+      if (session.role === "SUPER_ADMIN" || session.role === "PLATFORM_ADMIN") {
+        try {
+          const pt = await apiFetch<{ items: any[] }>("/v1/platform/team", {}, tk);
+          setPlatformTeam(pt.items || []);
+        } catch { /* ignore */ }
+      }
+      try {
+        const lr = await apiFetch<{ items: any[] }>("/v1/platform/license-requests", {}, tk);
+        setLicenseReqs(lr.items || []);
+      } catch { /* ignore */ }
       try {
         const dl = await apiFetch<{ items: any[] }>("/v1/super-admin/demo-requests", {}, tk);
         setDemoLeads(dl.items || []);
@@ -849,6 +882,8 @@ function AdminConsolePageInner() {
 
   const visibleTabs: [AdminTab, string][] = isSuper
     ? SUPER_TABS
+    : isPlatformAdmin
+    ? PLATFORM_ADMIN_TABS
     : isSupport
     ? SUPPORT_TABS
     : isSales
@@ -3919,7 +3954,7 @@ function AdminConsolePageInner() {
           </div>
         )}
 
-        {tab === "leads" && (isSuper || isSupport || isSales) && (
+        {tab === "leads" && (isSuper || isPlatformAdmin || isSupport || isSales) && (
           <div className="space-y-6">
             {/* Add Outbound Lead Card */}
             <form
@@ -4347,6 +4382,370 @@ function AdminConsolePageInner() {
                 )}
               </div>
             )}
+          </div>
+        )}
+
+        {tab === "licenses" && (isSuper || isPlatformAdmin || isSupport || isSales) && (
+          <div className="space-y-6">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!session || !lrCompanyId || !lrReason.trim()) return;
+                try {
+                  const res = await apiFetch<{ status: string }>(
+                    "/v1/platform/license-requests",
+                    {
+                      method: "POST",
+                      body: JSON.stringify({
+                        company_id: lrCompanyId,
+                        request_type: lrType,
+                        days: Number(lrDays),
+                        reason: lrReason.trim(),
+                      }),
+                    },
+                    session.access_token
+                  );
+                  setLrReason("");
+                  showToast(
+                    res.status === "APPLIED"
+                      ? "License extended & applied immediately"
+                      : "License extension submitted for Admin / Super-Admin approval"
+                  );
+                  void loadRoleData();
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : "Failed to submit license request");
+                }
+              }}
+              className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-[#0f2744]">
+                    {isSuper || isPlatformAdmin
+                      ? "Extend / Renew Tenant License (Applies Immediately)"
+                      : "Request Tenant License Extension / Renewal"}
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    {isSuper || isPlatformAdmin
+                      ? "Super Admin & Platform Admin updates apply immediately without approval."
+                      : "Sales & Support extension requests enter the approval queue for Platform Admin / Super Admin."}
+                  </p>
+                </div>
+                <span
+                  className={`rounded-full px-3 py-1 text-[11px] font-bold ${
+                    isSuper || isPlatformAdmin
+                      ? "bg-emerald-100 text-emerald-800"
+                      : "bg-amber-100 text-amber-800"
+                  }`}
+                >
+                  {isSuper || isPlatformAdmin ? "Direct Apply" : "Requires Approval"}
+                </span>
+              </div>
+
+              <div className="mt-4 grid gap-3 sm:grid-cols-4">
+                <select
+                  value={lrCompanyId}
+                  onChange={(e) => setLrCompanyId(e.target.value)}
+                  required
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                >
+                  <option value="">Select Tenant...</option>
+                  {tenants.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.legal_name} ({t.workspace_code})
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={lrType}
+                  onChange={(e) => setLrType(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                >
+                  <option value="RENEWAL">License Renewal</option>
+                  <option value="TRIAL_EXTENSION">Trial Extension</option>
+                </select>
+                <input
+                  type="number"
+                  min={1}
+                  max={1095}
+                  value={lrDays}
+                  onChange={(e) => setLrDays(Number(e.target.value))}
+                  placeholder="Days"
+                  required
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                />
+                <input
+                  value={lrReason}
+                  onChange={(e) => setLrReason(e.target.value)}
+                  placeholder="Reason / NEFT or deal reference *"
+                  required
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
+              <div className="mt-3 flex justify-end">
+                <button
+                  type="submit"
+                  className="rounded-xl bg-[#0f2744] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                >
+                  {isSuper || isPlatformAdmin ? "Apply Extension Now" : "Submit for Approval"}
+                </button>
+              </div>
+            </form>
+
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+              <h3 className="mb-3 text-sm font-bold text-[#0f2744]">
+                License Extension Queue &amp; History
+              </h3>
+              {licenseReqs.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-500">
+                  No license extension requests yet.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-[11px] uppercase text-slate-500">
+                        <th className="py-2 pr-3">Tenant</th>
+                        <th className="py-2 pr-3">Type &amp; Days</th>
+                        <th className="py-2 pr-3">Requested By</th>
+                        <th className="py-2 pr-3">Reason</th>
+                        <th className="py-2 pr-3">Status</th>
+                        <th className="py-2 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {licenseReqs.map((lr) => (
+                        <tr key={lr.id} className="border-b border-slate-100">
+                          <td className="py-2.5 pr-3">
+                            <div className="font-semibold text-[#0f2744]">{lr.legal_name}</div>
+                            <div className="font-mono text-[11px] text-slate-500">{lr.workspace_code}</div>
+                          </td>
+                          <td className="py-2.5 pr-3 font-medium text-slate-800">
+                            {lr.request_type} · +{lr.days}d
+                          </td>
+                          <td className="py-2.5 pr-3 text-[11px] text-slate-600">
+                            <div>{lr.requested_by_name}</div>
+                            <div className="font-mono text-slate-400">{lr.requested_by_role}</div>
+                          </td>
+                          <td className="max-w-xs py-2.5 pr-3 text-slate-600">{lr.reason}</td>
+                          <td className="py-2.5 pr-3">
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                lr.status === "PENDING"
+                                  ? "bg-amber-100 text-amber-800"
+                                  : lr.status === "APPROVED" || lr.status === "APPLIED"
+                                    ? "bg-emerald-100 text-emerald-800"
+                                    : "bg-rose-100 text-rose-800"
+                              }`}
+                            >
+                              {lr.status}
+                            </span>
+                            {lr.decided_by_name && (
+                              <div className="mt-0.5 text-[10px] text-slate-400">by {lr.decided_by_name}</div>
+                            )}
+                          </td>
+                          <td className="py-2.5 text-right">
+                            {lr.status === "PENDING" && (isSuper || isPlatformAdmin) ? (
+                              <div className="inline-flex gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    if (!session) return;
+                                    try {
+                                      await apiFetch(
+                                        `/v1/platform/license-requests/${lr.id}/decide`,
+                                        { method: "POST", body: JSON.stringify({ action: "APPROVE" }) },
+                                        session.access_token
+                                      );
+                                      showToast(`Approved & applied +${lr.days}d for ${lr.legal_name}`);
+                                      void loadRoleData();
+                                    } catch (err) {
+                                      showToast(err instanceof Error ? err.message : "Failed to approve");
+                                    }
+                                  }}
+                                  className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                                >
+                                  Approve &amp; Apply
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    if (!session) return;
+                                    try {
+                                      await apiFetch(
+                                        `/v1/platform/license-requests/${lr.id}/decide`,
+                                        { method: "POST", body: JSON.stringify({ action: "REJECT" }) },
+                                        session.access_token
+                                      );
+                                      showToast(`Rejected request for ${lr.legal_name}`);
+                                      void loadRoleData();
+                                    } catch (err) {
+                                      showToast(err instanceof Error ? err.message : "Failed to reject");
+                                    }
+                                  }}
+                                  className="rounded-lg border border-rose-300 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
+                                >
+                                  Reject
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-slate-400">
+                                {lr.applied_expires_at ? `Exp: ${String(lr.applied_expires_at).slice(0, 10)}` : "—"}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {tab === "team" && (isSuper || isPlatformAdmin) && (
+          <div className="space-y-6">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!session || !teamName.trim() || !teamPhone.trim()) return;
+                try {
+                  await apiFetch(
+                    "/v1/platform/team",
+                    {
+                      method: "POST",
+                      body: JSON.stringify({
+                        full_name: teamName.trim(),
+                        phone_e164: teamPhone.trim(),
+                        role: teamRole,
+                      }),
+                    },
+                    session.access_token
+                  );
+                  setTeamName("");
+                  setTeamPhone("");
+                  showToast(`Added ${teamRole} member`);
+                  void loadRoleData();
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : "Failed to add team member");
+                }
+              }}
+              className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
+            >
+              <h2 className="text-sm font-bold text-[#0f2744]">Add Platform Team Member (QS-PLATFORM)</h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                {isSuper
+                  ? "Super Admins can add Platform Admins, Sales, Support, and co-Super Admins."
+                  : "Platform Admins can add and manage Sales and Support team members."}
+              </p>
+              <div className="mt-3 grid gap-3 sm:grid-cols-4">
+                <input
+                  value={teamName}
+                  onChange={(e) => setTeamName(e.target.value)}
+                  placeholder="Full Name *"
+                  required
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                />
+                <input
+                  value={teamPhone}
+                  onChange={(e) => setTeamPhone(e.target.value)}
+                  placeholder="Phone E.164 (+91-...) *"
+                  required
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                />
+                <select
+                  value={teamRole}
+                  onChange={(e) => setTeamRole(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                >
+                  <option value="PLATFORM_SALES">PLATFORM_SALES</option>
+                  <option value="PLATFORM_SUPPORT">PLATFORM_SUPPORT</option>
+                  {isSuper && <option value="PLATFORM_ADMIN">PLATFORM_ADMIN</option>}
+                  {isSuper && <option value="SUPER_ADMIN">SUPER_ADMIN</option>}
+                </select>
+                <button
+                  type="submit"
+                  className="rounded-xl bg-[#0f2744] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                >
+                  + Add Team Member
+                </button>
+              </div>
+            </form>
+
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+              <h3 className="mb-3 text-sm font-bold text-[#0f2744]">Platform Staff Directory</h3>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-[11px] uppercase text-slate-500">
+                      <th className="py-2 pr-3">Name</th>
+                      <th className="py-2 pr-3">Phone</th>
+                      <th className="py-2 pr-3">Role</th>
+                      <th className="py-2 pr-3">Status</th>
+                      <th className="py-2 text-right">Manage</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {platformTeam.map((m) => {
+                      const canManage =
+                        isSuper || (isPlatformAdmin && (m.role === "PLATFORM_SALES" || m.role === "PLATFORM_SUPPORT"));
+                      return (
+                        <tr key={m.id} className="border-b border-slate-100">
+                          <td className="py-2.5 pr-3 font-semibold text-[#0f2744]">{m.full_name}</td>
+                          <td className="py-2.5 pr-3 font-mono text-[11px] text-slate-600">{m.phone_e164}</td>
+                          <td className="py-2.5 pr-3">
+                            <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-700">
+                              {m.role}
+                            </span>
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                m.status === "ACTIVE"
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-rose-100 text-rose-800"
+                              }`}
+                            >
+                              {m.status}
+                            </span>
+                          </td>
+                          <td className="py-2.5 text-right">
+                            {canManage && m.id !== session?.user_id ? (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (!session) return;
+                                  const nextStatus = m.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE";
+                                  try {
+                                    await apiFetch(
+                                      `/v1/platform/team/${m.id}`,
+                                      { method: "PATCH", body: JSON.stringify({ status: nextStatus }) },
+                                      session.access_token
+                                    );
+                                    showToast(`${m.full_name} marked ${nextStatus}`);
+                                    void loadRoleData();
+                                  } catch (err) {
+                                    showToast(err instanceof Error ? err.message : "Failed to update member");
+                                  }
+                                }}
+                                className="rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                              >
+                                {m.status === "ACTIVE" ? "Suspend" : "Activate"}
+                              </button>
+                            ) : (
+                              <span className="text-[11px] text-slate-400">
+                                {m.id === session?.user_id ? "You" : "Restricted"}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </div>
         )}
 

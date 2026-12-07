@@ -59,6 +59,28 @@ const SANDBOX_ACCOUNTS: { group: string; items: SandboxAccount[] }[] = [
         ],
       },
       {
+        label: "Co-Founder (Super Admin 2)",
+        role: "SUPER_ADMIN",
+        workspace: "QS-PLATFORM",
+        phone: "+91-90000-00004",
+        desc: "Second Super Admin account with full platform, team, and approval privileges.",
+        icon: Crown,
+        links: SUPER_TAB_LINKS,
+      },
+      {
+        label: "Vikram Mehta (Platform Admin)",
+        role: "PLATFORM_ADMIN",
+        workspace: "QS-PLATFORM",
+        phone: "+91-90000-00005",
+        desc: "Manages Sales & Support teams, applies direct license renewals, and approves Sales/Support extension requests.",
+        icon: ShieldCheck,
+        links: [
+          { label: "Tenants & Health", href: "/admin?tab=tenants" },
+          { label: "License Approvals", href: "/admin?tab=licenses" },
+          { label: "Platform Team", href: "/admin?tab=team" },
+        ],
+      },
+      {
         label: "Rohan Kapoor (Platform Sales)",
         role: "PLATFORM_SALES",
         workspace: "QS-PLATFORM",
@@ -130,6 +152,7 @@ export default function SandboxDirectoryPage() {
     process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_ENABLE_SANDBOX === "true";
   const staffAllowed =
     session?.role === "SUPER_ADMIN" ||
+    session?.role === "PLATFORM_ADMIN" ||
     session?.role === "PLATFORM_SUPPORT" ||
     session?.role === "PLATFORM_SALES";
 

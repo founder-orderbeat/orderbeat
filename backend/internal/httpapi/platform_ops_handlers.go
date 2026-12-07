@@ -1590,7 +1590,7 @@ func (s *Server) handlePublicDemoRequest(w http.ResponseWriter, r *http.Request)
 }
 
 func canAccessDemoLeads(role string) bool {
-	return role == "SUPER_ADMIN" || role == "PLATFORM_SUPPORT" || role == "PLATFORM_SALES"
+	return role == "SUPER_ADMIN" || role == "PLATFORM_ADMIN" || role == "PLATFORM_SUPPORT" || role == "PLATFORM_SALES"
 }
 
 func isValidLeadStage(s string) bool {
@@ -1857,4 +1857,367 @@ func (s *Server) handleDemoLeadTimeline(w http.ResponseWriter, r *http.Request, 
 		items = append(items, it)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+const platformCompanyID = "00000000-0000-0000-0000-0000000000ff"
+
+func canManagePlatformRole(actorRole, targetRole string) bool {
+	if actorRole == "SUPER_ADMIN" {
+		return targetRole == "SUPER_ADMIN" || targetRole == "PLATFORM_ADMIN" || targetRole == "PLATFORM_SALES" || targetRole == "PLATFORM_SUPPORT"
+	}
+	if actorRole == "PLATFORM_ADMIN" {
+		return targetRole == "PLATFORM_SALES" || targetRole == "PLATFORM_SUPPORT"
+	}
+	return false
+}
+
+func (s *Server) handlePlatformTeam(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if claims.Role != "SUPER_ADMIN" && claims.Role != "PLATFORM_ADMIN" {
+		writeError(w, http.StatusForbidden, "super-admin or platform-admin role required")
+		return
+	}
+	if r.Method == http.MethodPost {
+		var in struct {
+			FullName  string `json:"full_name"`
+			PhoneE164 string `json:"phone_e164"`
+			Role      string `json:"role"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid request body")
+			return
+		}
+		in.FullName = strings.TrimSpace(in.FullName)
+		in.PhoneE164 = strings.TrimSpace(in.PhoneE164)
+		in.Role = strings.ToUpper(strings.TrimSpace(in.Role))
+		if in.FullName == "" || in.PhoneE164 == "" {
+			writeError(w, http.StatusBadRequest, "full_name and phone_e164 are required")
+			return
+		}
+		if !canManagePlatformRole(claims.Role, in.Role) {
+			writeError(w, http.StatusForbidden, "insufficient privilege to create "+in.Role)
+			return
+		}
+		id := uuid.NewString()
+		err := s.Store.WithTenantTx(r.Context(), platformCompanyID, func(tx pgx.Tx) error {
+			_, err := tx.Exec(r.Context(), `
+				INSERT INTO users (id, company_id, full_name, phone_e164, role, can_manage_sync, status)
+				VALUES ($1, $2, $3, $4, $5, FALSE, 'ACTIVE')
+			`, id, platformCompanyID, in.FullName, in.PhoneE164, in.Role)
+			if err != nil {
+				return err
+			}
+			return db.LogAudit(r.Context(), tx, platformCompanyID, claims.UserID, "PLATFORM_TEAM_ADDED", "USER", id, in)
+		})
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"id": id, "role": in.Role, "status": "ACTIVE"})
+		return
+	}
+
+	var rows pgx.Rows
+	err := s.Store.WithTenantTx(r.Context(), platformCompanyID, func(tx pgx.Tx) error {
+		var qErr error
+		rows, qErr = tx.Query(r.Context(), `
+			SELECT id::text, full_name, phone_e164, role, status, created_at::text
+			FROM users
+			WHERE company_id = $1
+			ORDER BY CASE role WHEN 'SUPER_ADMIN' THEN 1 WHEN 'PLATFORM_ADMIN' THEN 2 WHEN 'PLATFORM_SUPPORT' THEN 3 WHEN 'PLATFORM_SALES' THEN 4 ELSE 5 END, created_at ASC
+		`, platformCompanyID)
+		return qErr
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	type teamRow struct {
+		ID        string `json:"id"`
+		FullName  string `json:"full_name"`
+		PhoneE164 string `json:"phone_e164"`
+		Role      string `json:"role"`
+		Status    string `json:"status"`
+		CreatedAt string `json:"created_at"`
+	}
+	items := make([]teamRow, 0)
+	if rows != nil {
+		defer rows.Close()
+		for rows.Next() {
+			var it teamRow
+			if err := rows.Scan(&it.ID, &it.FullName, &it.PhoneE164, &it.Role, &it.Status, &it.CreatedAt); err != nil {
+				writeError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			items = append(items, it)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) handlePlatformTeamUpdate(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if claims.Role != "SUPER_ADMIN" && claims.Role != "PLATFORM_ADMIN" {
+		writeError(w, http.StatusForbidden, "super-admin or platform-admin role required")
+		return
+	}
+	targetID := r.PathValue("id")
+	var in struct {
+		Role   string `json:"role"`
+		Status string `json:"status"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	in.Role = strings.ToUpper(strings.TrimSpace(in.Role))
+	in.Status = strings.ToUpper(strings.TrimSpace(in.Status))
+
+	err := s.Store.WithTenantTx(r.Context(), platformCompanyID, func(tx pgx.Tx) error {
+		var curRole, curStatus string
+		if err := tx.QueryRow(r.Context(), `SELECT role, status FROM users WHERE id = $1 AND company_id = $2`, targetID, platformCompanyID).Scan(&curRole, &curStatus); err != nil {
+			return fmt.Errorf("platform team member not found")
+		}
+		if !canManagePlatformRole(claims.Role, curRole) {
+			return fmt.Errorf("forbidden: cannot manage %s", curRole)
+		}
+		nextRole := curRole
+		if in.Role != "" {
+			if !canManagePlatformRole(claims.Role, in.Role) {
+				return fmt.Errorf("forbidden: cannot assign %s", in.Role)
+			}
+			nextRole = in.Role
+		}
+		nextStatus := curStatus
+		if in.Status != "" {
+			if in.Status != "ACTIVE" && in.Status != "SUSPENDED" {
+				return fmt.Errorf("status must be ACTIVE or SUSPENDED")
+			}
+			nextStatus = in.Status
+		}
+		if _, err := tx.Exec(r.Context(), `UPDATE users SET role = $2, status = $3 WHERE id = $1`, targetID, nextRole, nextStatus); err != nil {
+			return err
+		}
+		return db.LogAudit(r.Context(), tx, platformCompanyID, claims.UserID, "PLATFORM_TEAM_UPDATED", "USER", targetID, map[string]string{"role": nextRole, "status": nextStatus})
+	})
+	if err != nil {
+		code := http.StatusBadRequest
+		if strings.Contains(err.Error(), "forbidden") {
+			code = http.StatusForbidden
+		}
+		writeError(w, code, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": targetID, "updated": true})
+}
+
+func (s *Server) handlePlatformLicenseRequests(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if !canAccessDemoLeads(claims.Role) {
+		writeError(w, http.StatusForbidden, "platform role required")
+		return
+	}
+	if r.Method == http.MethodPost {
+		var in struct {
+			CompanyID   string `json:"company_id"`
+			RequestType string `json:"request_type"` // RENEWAL | TRIAL_EXTENSION
+			Days        int    `json:"days"`
+			Reason      string `json:"reason"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid request body")
+			return
+		}
+		in.CompanyID = strings.TrimSpace(in.CompanyID)
+		in.RequestType = strings.ToUpper(strings.TrimSpace(in.RequestType))
+		if in.RequestType == "" {
+			in.RequestType = "RENEWAL"
+		}
+		if in.RequestType != "RENEWAL" && in.RequestType != "TRIAL_EXTENSION" {
+			writeError(w, http.StatusBadRequest, "request_type must be RENEWAL or TRIAL_EXTENSION")
+			return
+		}
+		if in.CompanyID == "" || in.Days < 1 || in.Days > 1095 || strings.TrimSpace(in.Reason) == "" {
+			writeError(w, http.StatusBadRequest, "company_id, days (1..1095), and reason are required")
+			return
+		}
+		var actorName string
+		_ = s.Store.Pool.QueryRow(r.Context(), `SELECT COALESCE(full_name, '') FROM users WHERE id = $1`, claims.UserID).Scan(&actorName)
+		if actorName == "" {
+			actorName = claims.Role
+		}
+
+		directApply := claims.Role == "SUPER_ADMIN" || claims.Role == "PLATFORM_ADMIN"
+		reqID := uuid.NewString()
+		status := "PENDING"
+		var appliedExp *time.Time
+
+		if directApply {
+			status = "APPLIED"
+			err := s.Store.WithTenantTx(r.Context(), in.CompanyID, func(tx pgx.Tx) error {
+				exp, err := s.applyLicenseExtensionTx(r, tx, in.CompanyID, in.RequestType, in.Days)
+				if err != nil {
+					return err
+				}
+				appliedExp = &exp
+				return db.LogAudit(r.Context(), tx, in.CompanyID, "", "LICENSE_EXTENDED_DIRECT", "TENANT_LICENSE", reqID, map[string]any{
+					"actor":        actorName,
+					"actor_role":   claims.Role,
+					"request_type": in.RequestType,
+					"days":         in.Days,
+					"reason":       strings.TrimSpace(in.Reason),
+				})
+			})
+			if err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+		}
+
+		_, err := s.Store.Pool.Exec(r.Context(), `
+			INSERT INTO license_extension_requests (
+				id, company_id, requested_by_user_id, requested_by_name, requested_by_role,
+				request_type, days, reason, status, decided_by_user_id, decided_by_name, applied_expires_at, decided_at
+			) VALUES (
+				$1, $2, $3, $4, $5, $6, $7, $8, $9,
+				CASE WHEN $9 = 'APPLIED' THEN $3 ELSE NULL END,
+				CASE WHEN $9 = 'APPLIED' THEN $4 ELSE '' END,
+				$10,
+				CASE WHEN $9 = 'APPLIED' THEN NOW() ELSE NULL END
+			)
+		`, reqID, in.CompanyID, claims.UserID, actorName, claims.Role, in.RequestType, in.Days, strings.TrimSpace(in.Reason), status, appliedExp)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"id": reqID, "status": status, "applied_expires_at": appliedExp})
+		return
+	}
+
+	rows, err := s.Store.Pool.Query(r.Context(), `
+		SELECT lr.id::text, lr.company_id::text, c.legal_name, COALESCE(c.workspace_code, c.code, ''),
+		       lr.requested_by_name, lr.requested_by_role, lr.request_type, lr.days, lr.reason,
+		       lr.status, COALESCE(lr.decided_by_name,''), COALESCE(lr.decision_note,''),
+		       COALESCE(lr.applied_expires_at::text,''), lr.created_at::text
+		FROM license_extension_requests lr
+		JOIN companies c ON c.id = lr.company_id
+		ORDER BY CASE lr.status WHEN 'PENDING' THEN 0 ELSE 1 END, lr.created_at DESC
+		LIMIT 100
+	`)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+	type lrDTO struct {
+		ID               string `json:"id"`
+		CompanyID        string `json:"company_id"`
+		LegalName        string `json:"legal_name"`
+		WorkspaceCode    string `json:"workspace_code"`
+		RequestedByName  string `json:"requested_by_name"`
+		RequestedByRole  string `json:"requested_by_role"`
+		RequestType      string `json:"request_type"`
+		Days             int    `json:"days"`
+		Reason           string `json:"reason"`
+		Status           string `json:"status"`
+		DecidedByName    string `json:"decided_by_name"`
+		DecisionNote     string `json:"decision_note"`
+		AppliedExpiresAt string `json:"applied_expires_at"`
+		CreatedAt        string `json:"created_at"`
+	}
+	items := make([]lrDTO, 0)
+	for rows.Next() {
+		var it lrDTO
+		if err := rows.Scan(&it.ID, &it.CompanyID, &it.LegalName, &it.WorkspaceCode, &it.RequestedByName, &it.RequestedByRole, &it.RequestType, &it.Days, &it.Reason, &it.Status, &it.DecidedByName, &it.DecisionNote, &it.AppliedExpiresAt, &it.CreatedAt); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		items = append(items, it)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) applyLicenseExtensionTx(r *http.Request, tx pgx.Tx, companyID, reqType string, days int) (time.Time, error) {
+	if reqType == "TRIAL_EXTENSION" {
+		var curTrial *time.Time
+		_ = tx.QueryRow(r.Context(), `SELECT trial_ends_at FROM companies WHERE id = $1`, companyID).Scan(&curTrial)
+		base := time.Now().UTC()
+		if curTrial != nil && curTrial.After(base) {
+			base = *curTrial
+		}
+		nextTrial := base.Add(time.Duration(days) * 24 * time.Hour)
+		if _, err := tx.Exec(r.Context(), `UPDATE companies SET trial_ends_at = $2 WHERE id = $1`, companyID, nextTrial); err != nil {
+			return time.Time{}, err
+		}
+		return nextTrial, nil
+	}
+	return s.renewLicenseTx(r, tx, companyID, days)
+}
+
+func (s *Server) handlePlatformDecideLicenseRequest(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if claims.Role != "SUPER_ADMIN" && claims.Role != "PLATFORM_ADMIN" {
+		writeError(w, http.StatusForbidden, "super-admin or platform-admin role required")
+		return
+	}
+	reqID := r.PathValue("id")
+	var in struct {
+		Action string `json:"action"` // APPROVE | REJECT
+		Note   string `json:"note"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	action := strings.ToUpper(strings.TrimSpace(in.Action))
+	if action != "APPROVE" && action != "REJECT" {
+		writeError(w, http.StatusBadRequest, "action must be APPROVE or REJECT")
+		return
+	}
+	var companyID, reqType, status string
+	var days int
+	err := s.Store.Pool.QueryRow(r.Context(), `
+		SELECT company_id::text, request_type, days, status FROM license_extension_requests WHERE id = $1
+	`, reqID).Scan(&companyID, &reqType, &days, &status)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "license extension request not found")
+		return
+	}
+	if status != "PENDING" {
+		writeError(w, http.StatusConflict, "request already decided")
+		return
+	}
+	var actorName string
+	_ = s.Store.Pool.QueryRow(r.Context(), `SELECT COALESCE(full_name, '') FROM users WHERE id = $1`, claims.UserID).Scan(&actorName)
+	if actorName == "" {
+		actorName = claims.Role
+	}
+
+	nextStatus := "REJECTED"
+	var appliedExp *time.Time
+	if action == "APPROVE" {
+		nextStatus = "APPROVED"
+		err = s.Store.WithTenantTx(r.Context(), companyID, func(tx pgx.Tx) error {
+			exp, err := s.applyLicenseExtensionTx(r, tx, companyID, reqType, days)
+			if err != nil {
+				return err
+			}
+			appliedExp = &exp
+			return db.LogAudit(r.Context(), tx, companyID, "", "LICENSE_EXTENSION_APPROVED", "TENANT_LICENSE", reqID, map[string]any{
+				"approved_by":  actorName,
+				"request_type": reqType,
+				"days":         days,
+			})
+		})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	_, err = s.Store.Pool.Exec(r.Context(), `
+		UPDATE license_extension_requests
+		SET status = $2, decided_by_user_id = $3, decided_by_name = $4, decision_note = $5, applied_expires_at = $6, decided_at = NOW()
+		WHERE id = $1
+	`, reqID, nextStatus, claims.UserID, actorName, strings.TrimSpace(in.Note), appliedExp)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": reqID, "status": nextStatus, "applied_expires_at": appliedExp})
 }
