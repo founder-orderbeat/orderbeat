@@ -13,12 +13,14 @@ import {
 } from "@/components/ops/PresenceAndSessionTabs";
 import { LiveFieldMap, MapOutletPin, MapRepPin, MapTrailPoint } from "@/components/ops/LiveFieldMap";
 import { useAuth } from "@/lib/auth-context";
+import { firstLoadError, LoadErrorBanner } from "@/components/LoadErrorBanner";
 import { apiFetch } from "@/lib/api";
 
 export default function OpsPresencePage() {
   const router = useRouter();
   const { session, loading } = useAuth();
   const [presence, setPresence] = useState<PresenceRow[]>([]);
+  const [loadError, setLoadError] = useState("");
   const [auditEvents, setAuditEvents] = useState<AuditEventRow[]>([]);
   const [authLogs, setAuthLogs] = useState<AuthLogRow[]>([]);
   const [mapReps, setMapReps] = useState<MapRepPin[]>([]);
@@ -42,6 +44,7 @@ export default function OpsPresencePage() {
       apiFetch<{ reps: MapRepPin[]; outlets: MapOutletPin[]; trail: MapTrailPoint[] }>("/v1/presence/map", {}, tk),
       apiFetch<{ flags: Record<string, boolean> }>("/v1/admin/feature-flags", {}, tk),
     ]);
+    setLoadError(firstLoadError([pr, au, al, mp]));
     if (pr.status === "fulfilled") setPresence(pr.value.items || []);
     if (au.status === "fulfilled") setAuditEvents(au.value.items || []);
     if (al.status === "fulfilled") setAuthLogs(al.value.items || []);
@@ -75,6 +78,7 @@ export default function OpsPresencePage() {
         </button>
       }
     >
+      <LoadErrorBanner message={loadError} onRetry={() => void load()} />
       {session && (
         <div className="space-y-6">
           {/* GPS & App Compliance Alerts */}

@@ -29,10 +29,11 @@ type requestAuditMeta struct {
 }
 
 type ipRateLimiter struct {
-	mu      sync.Mutex
-	buckets map[string][]time.Time
-	limit   int
-	window  time.Duration
+	mu        sync.Mutex
+	buckets   map[string][]time.Time
+	limit     int
+	window    time.Duration
+	lastSweep time.Time
 }
 
 func newIPRateLimiter(limit int, window time.Duration) *ipRateLimiter {
@@ -44,6 +45,15 @@ func (rl *ipRateLimiter) allow(ip string) bool {
 	cutoff := now.Add(-rl.window)
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
+	// Drop idle clients now and then so the map cannot grow without bound.
+	if now.Sub(rl.lastSweep) > rl.window {
+		for k, v := range rl.buckets {
+			if len(v) == 0 || !v[len(v)-1].After(cutoff) {
+				delete(rl.buckets, k)
+			}
+		}
+		rl.lastSweep = now
+	}
 	hits := rl.buckets[ip]
 	kept := hits[:0]
 	for _, t := range hits {
@@ -59,11 +69,20 @@ func (rl *ipRateLimiter) allow(ip string) bool {
 	return true
 }
 
+// trustProxyHeaders is set from TRUST_PROXY_HEADERS. Only enable it when the API
+// sits behind a load balancer that appends the client address to X-Forwarded-For.
+var trustProxyHeaders bool
+
+// clientIP returns the caller's address. X-Forwarded-For is client-controlled,
+// so it is only used behind a trusted proxy, and then only its last entry (the
+// one our own load balancer appended), never the first.
 func clientIP(r *http.Request) string {
-	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-		parts := strings.Split(xff, ",")
-		if p := strings.TrimSpace(parts[0]); p != "" {
-			return p
+	if trustProxyHeaders {
+		if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+			parts := strings.Split(xff, ",")
+			if p := strings.TrimSpace(parts[len(parts)-1]); p != "" {
+				return p
+			}
 		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -101,10 +120,10 @@ func (s *Server) withProductionMiddleware(next http.Handler) http.Handler {
 		w.Header().Set("X-Frame-Options", "DENY")
 
 		origin := r.Header.Get("Origin")
-		if origin != "" && (allowed[origin] || allowed["*"] || s.Cfg.AppEnv == "dev") {
+		if origin != "" && (allowed[origin] || allowed["*"] || s.Cfg.IsDev()) {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
-		} else if s.Cfg.AppEnv == "dev" {
+		} else if s.Cfg.IsDev() {
 			w.Header().Set("Access-Control-Allow-Origin", "*")
 		}
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Idempotency-Key, X-Payload-Hash, X-Request-ID, X-Company-ID")
@@ -114,9 +133,11 @@ func (s *Server) withProductionMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
-		if (r.URL.Path == "/v1/auth/otp/request" || r.URL.Path == "/v1/auth/otp/verify") && !authLimiter.allow(clientIP(r)) {
-			writeError(w, http.StatusTooManyRequests, "too many authentication attempts; please retry shortly")
-			return
+		if strings.HasPrefix(r.URL.Path, "/v1/auth/otp/") || strings.HasPrefix(r.URL.Path, "/v1/auth/passkeys/login/") {
+			if !authLimiter.allow(clientIP(r)) {
+				writeError(w, http.StatusTooManyRequests, "too many authentication attempts; please retry shortly")
+				return
+			}
 		}
 
 		defer func() {
@@ -125,6 +146,12 @@ func (s *Server) withProductionMiddleware(next http.Handler) http.Handler {
 				writeError(w, http.StatusInternalServerError, "internal server error")
 			}
 		}()
+
+		// Cap request bodies so one client cannot exhaust memory. A few routes
+		// legitimately carry larger payloads (signed TDL builds, photos, Tally batches).
+		if r.Body != nil {
+			r.Body = http.MaxBytesReader(w, r.Body, bodyLimitFor(r))
+		}
 
 		meta := &requestAuditMeta{}
 		r = r.WithContext(context.WithValue(r.Context(), reqAuditMetaKey, meta))
@@ -215,11 +242,32 @@ func (s *Server) resolveAgentCompany(r *http.Request, requestedCompanyID string)
 		}
 	}
 
-	if s.Cfg.AppEnv == "dev" && rawTok == s.Cfg.AgentLANToken {
+	if s.Cfg.IsDev() && rawTok == s.Cfg.AgentLANToken {
 		if companyID != "" {
 			return companyID, true
 		}
 		return "00000000-0000-0000-0000-000000000001", true
 	}
 	return "", false
+}
+
+const (
+	defaultBodyLimit = 2 << 20  // 2 MiB: JSON APIs, including a 250 KB logo data URL
+	mediaBodyLimit   = 6 << 20  // photo uploads (handler caps at 5 MiB)
+	syncBodyLimit    = 10 << 20 // Tally agent batches
+	tcpBuildLimit    = 2*maxTCPArtifactBytes + (1 << 20)
+)
+
+func bodyLimitFor(r *http.Request) int64 {
+	p := r.URL.Path
+	switch {
+	case strings.HasPrefix(p, "/v1/super-admin/tcp-builds"):
+		return tcpBuildLimit
+	case p == "/v1/media/upload":
+		return mediaBodyLimit
+	case strings.HasPrefix(p, "/v1/sync/"):
+		return syncBodyLimit
+	default:
+		return defaultBodyLimit
+	}
 }

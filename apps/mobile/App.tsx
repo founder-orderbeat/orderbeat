@@ -1,12 +1,12 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, SafeAreaView, StatusBar as RNStatusBar } from "react-native";
 import NetInfo from "@react-native-community/netinfo";
 import * as SecureStore from "expo-secure-store";
 import { StatusBar } from "expo-status-bar";
-import { mobileFetch, MobileSession } from "./src/lib/api";
+import { mobileFetch, MobileSession, refreshAccessToken, setAuthRefresher } from "./src/lib/api";
 import { SQLiteMasterCache } from "./src/lib/masterCache";
 import { SQLiteWalStorage } from "./src/lib/sqliteWalStorage";
-import { WalQueue } from "./src/lib/wal";
+import { TokenSource, WalQueue } from "./src/lib/wal";
 import { LoginScreen } from "./src/screens/LoginScreen";
 import { FieldRepScreen } from "./src/screens/FieldRepScreen";
 import {
@@ -25,6 +25,52 @@ export default function App() {
   const wal = useMemo(() => new WalQueue(new SQLiteWalStorage()), []);
   const masterCache = useMemo(() => new SQLiteMasterCache(), []);
 
+  // Latest session for callbacks that outlive a render (refresh, background flush).
+  const sessionRef = useRef<MobileSession | null>(null);
+  sessionRef.current = session;
+
+  const persistSession = useCallback(async (next: MobileSession | null) => {
+    sessionRef.current = next;
+    setSession(next);
+    try {
+      if (next) await SecureStore.setItemAsync(SESSION_KEY, JSON.stringify(next));
+      else await SecureStore.deleteItemAsync(SESSION_KEY);
+    } catch {
+      // SecureStore unavailable in web/test runtime
+    }
+  }, []);
+
+  // Swap the refresh token for a new access token. Returns null when the session
+  // is gone (revoked, expired after 30 days); queued work stays on the device.
+  useEffect(() => {
+    setAuthRefresher(async () => {
+      const cur = sessionRef.current;
+      if (!cur?.refreshToken) return null;
+      try {
+        const res = await fetch(`${cur.serverUrl.replace(/\/+$/, "")}/v1/auth/refresh`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ refresh_token: cur.refreshToken }),
+        });
+        if (!res.ok) return null;
+        const data = (await res.json()) as { access_token: string; refresh_token: string; session_id?: string };
+        await persistSession({ ...cur, accessToken: data.access_token, refreshToken: data.refresh_token });
+        return data.access_token;
+      } catch {
+        return null; // offline: try again on the next flush
+      }
+    });
+    return () => setAuthRefresher(null);
+  }, [persistSession]);
+
+  const tokenSource: TokenSource = useMemo(
+    () => ({
+      getToken: () => sessionRef.current?.accessToken ?? "",
+      refresh: () => refreshAccessToken(),
+    }),
+    []
+  );
+
   useEffect(() => {
     void (async () => {
       try {
@@ -42,20 +88,16 @@ export default function App() {
     const unsub = NetInfo.addEventListener((state) => {
       const isOnline = Boolean(state.isConnected && state.isInternetReachable !== false);
       setNetworkOffline(!isOnline);
-      if (isOnline && session) {
-        void wal.flush(session.serverUrl, session.accessToken);
+      const cur = sessionRef.current;
+      if (isOnline && cur) {
+        void wal.flush(cur.serverUrl, tokenSource);
       }
     });
     return () => unsub();
-  }, [session, wal]);
+  }, [wal, tokenSource]);
 
   async function handleLoggedIn(next: MobileSession) {
-    setSession(next);
-    try {
-      await SecureStore.setItemAsync(SESSION_KEY, JSON.stringify(next));
-    } catch {
-      // ignore
-    }
+    await persistSession(next);
   }
 
   async function handleLogout(pendingWal: number, force: boolean) {
@@ -73,12 +115,7 @@ export default function App() {
     } catch {
       // Session revoked or offline
     }
-    try {
-      await SecureStore.deleteItemAsync(SESSION_KEY);
-    } catch {
-      // ignore
-    }
-    setSession(null);
+    await persistSession(null);
   }
 
   return (
@@ -114,6 +151,7 @@ export default function App() {
           session={session}
           wal={wal}
           masterCache={masterCache}
+          tokenSource={tokenSource}
           networkOffline={networkOffline}
           onLogout={handleLogout}
         />

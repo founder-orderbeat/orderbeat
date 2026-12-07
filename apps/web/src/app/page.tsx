@@ -5,6 +5,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Building2, KeyRound, Mail, Smartphone, ShieldCheck, ArrowRight } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
+import { passkeysSupported } from "@/lib/passkeys";
+
+// The sandbox lists demo accounts and the dev OTP, so it is linked only where it is enabled.
+const SANDBOX_ENABLED =
+  process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_ENABLE_SANDBOX === "true";
 
 const COUNTRY_CODES = [
   { code: "+91", label: "🇮🇳 +91" },
@@ -16,7 +21,9 @@ const COUNTRY_CODES = [
 
 export default function LoginPage() {
   const router = useRouter();
-  const { session, loading, requestOTP, verifyOTPAndLogin } = useAuth();
+  const { session, loading, requestOTP, verifyOTPAndLogin, signInWithPasskey } = useAuth();
+  const [passkeyReady, setPasskeyReady] = useState(false);
+  useEffect(() => setPasskeyReady(passkeysSupported()), []);
   const [step, setStep] = useState<"phone" | "otp">("phone");
   const [workspaceCode, setWorkspaceCode] = useState("");
   const [countryCode, setCountryCode] = useState("+91");
@@ -83,6 +90,42 @@ export default function LoginPage() {
     }
   }
 
+  function landingPathFor(role: string) {
+    return (
+      nextPath ||
+      (role === "SUPER_ADMIN"
+        ? "/super-admin"
+        : role === "PLATFORM_ADMIN" || role === "PLATFORM_SUPPORT"
+        ? "/admin?tab=tenants"
+        : role === "PLATFORM_SALES"
+        ? "/admin?tab=leads"
+        : "/ops")
+    );
+  }
+
+  async function handlePasskey() {
+    if (!workspaceCode.trim()) {
+      setError("Enter your Workspace Code first, then use your passkey.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const signedIn = await signInWithPasskey(workspaceCode.trim());
+      router.push(landingPathFor(signedIn.role));
+    } catch (err) {
+      setError(
+        err instanceof DOMException && err.name === "NotAllowedError"
+          ? "Passkey sign-in was cancelled or no passkey is saved on this device for this workspace."
+          : err instanceof Error
+          ? err.message
+          : "Passkey sign-in failed"
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleVerify(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -124,23 +167,29 @@ export default function LoginPage() {
 
         <div className="space-y-4">
           <h1 className="text-3xl font-bold leading-tight">
-            Tally-Native Field Sales, Delivery POD &amp; AI Operations.
+            Orders, deliveries and collections that land straight in Tally.
           </h1>
           <p className="max-w-md text-sm text-slate-300">
-            Deterministic GST, FEFO batch allocation, 150m perimeter enforcement, bidirectional TallyPrime sync, and tenant-isolated analytics.
+            Your field team takes orders at the outlet, delivery staff record proof of delivery,
+            and everything syncs to TallyPrime with the right GST — even when the phone is offline.
           </p>
           <div className="flex items-center gap-2 text-xs text-teal-300">
-            <ShieldCheck className="h-4 w-4" /> PostgreSQL 16 Row-Level Security &amp; Ed25519 Licensing
+            <ShieldCheck className="h-4 w-4" /> Each company&apos;s data is kept separate and private
           </div>
         </div>
 
         <div className="text-xs text-slate-400">
-          Managed Cloud SaaS with Lightweight TallyPrime LAN Connector
+          Works with TallyPrime through a small connector on your office PC
         </div>
       </div>
 
       <div className="flex items-center justify-center bg-slate-50 p-6">
         <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
+          <div className="mb-6 flex items-center gap-3 lg:hidden">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/brand-icon.png" alt="" className="h-9 w-9 rounded-lg object-cover" />
+            <div className="text-base font-bold text-[#0f2744]">OrderBeat</div>
+          </div>
           <h2 className="text-xl font-bold text-[#0f2744]">Sign in to Workspace</h2>
           <p className="mt-1 text-xs text-slate-500">
             Enter your company Workspace Code and registered mobile number.
@@ -268,14 +317,27 @@ export default function LoginPage() {
             </form>
           )}
 
-          <div className="mt-6 flex items-center justify-between border-t border-slate-100 pt-4 text-[11px] text-slate-400">
-            <span>Device-bound OTP authentication</span>
-            <Link
-              href="/sandbox"
-              className="font-semibold text-teal-700 hover:text-[#0f2744] hover:underline"
+          {step === "phone" && passkeyReady && (
+            <button
+              type="button"
+              onClick={() => void handlePasskey()}
+              disabled={busy}
+              className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
             >
-              Sandbox Accounts &rarr;
-            </Link>
+              <KeyRound className="h-4 w-4" /> Sign in with a passkey
+            </button>
+          )}
+
+          <div className="mt-6 flex items-center justify-between border-t border-slate-100 pt-4 text-xs text-slate-500">
+            <span>Sign in with a one-time code or a passkey</span>
+            {SANDBOX_ENABLED && (
+              <Link
+                href="/sandbox"
+                className="font-semibold text-teal-700 hover:text-[#0f2744] hover:underline"
+              >
+                Sandbox Accounts &rarr;
+              </Link>
+            )}
           </div>
         </div>
       </div>

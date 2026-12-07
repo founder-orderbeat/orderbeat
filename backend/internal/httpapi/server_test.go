@@ -26,6 +26,7 @@ func setupTestServer(t *testing.T) (*Server, ed25519.PrivateKey) {
 		t.Fatalf("keygen: %v", err)
 	}
 	cfg := config.Load()
+	cfg.AppEnv = "dev"
 	cfg.LicensePublicKeyB64 = base64.StdEncoding.EncodeToString(pub)
 	cfg.LicensePrivateKeyB64 = base64.StdEncoding.EncodeToString(priv)
 
@@ -210,8 +211,15 @@ func TestWorkspaceRLSIsolationAndAuthLifecycle(t *testing.T) {
 		t.Fatalf("idempotency mismatch: first=%+v second=%+v", sr1, sr2)
 	}
 
-	aiRec := doReq(t, h, http.MethodPost, "/v1/ai/drafts/sales-order", "", map[string]string{
+	// Unauthenticated AI drafting must be refused, even with a company_id in the body.
+	anonAI := doReq(t, h, http.MethodPost, "/v1/ai/drafts/sales-order", "", map[string]string{
 		"company_id":  "00000000-0000-0000-0000-000000000001",
+		"prompt_text": "10 box premium tea",
+	})
+	if anonAI.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous AI draft must be 401, got %d %s", anonAI.Code, anonAI.Body.String())
+	}
+	aiRec := doReq(t, h, http.MethodPost, "/v1/ai/drafts/sales-order", t1RepToken2, map[string]string{
 		"prompt_text": "10 box premium tea",
 	})
 	if aiRec.Code != http.StatusOK {
@@ -402,8 +410,21 @@ func TestPhase3AICoPilotDraftsTriageAndDatedFilters(t *testing.T) {
 		"chart_type":   "DONUT",
 		"summary_text": "Indiranagar East lead",
 	})
-	if pinRec.Code != http.StatusCreated {
+	if pinRec.Code != http.StatusCreated && pinRec.Code != http.StatusOK {
 		t.Fatalf("pin chart failed: %d %s", pinRec.Code, pinRec.Body.String())
+	}
+	// Pinning the same card again must not create a duplicate.
+	pinAgain := doReq(t, h, http.MethodPost, "/v1/analytics/pins", mgrToken, map[string]any{
+		"title":        "AI Territory Comparison",
+		"chart_type":   "DONUT",
+		"summary_text": "Indiranagar East lead",
+	})
+	var pinOut struct {
+		AlreadyPinned bool `json:"already_pinned"`
+	}
+	_ = json.Unmarshal(pinAgain.Body.Bytes(), &pinOut)
+	if pinAgain.Code != http.StatusOK || !pinOut.AlreadyPinned {
+		t.Fatalf("duplicate pin should return the existing card: %d %s", pinAgain.Code, pinAgain.Body.String())
 	}
 	useRec := doReq(t, h, http.MethodGet, "/v1/ai/usage", mgrToken, nil)
 	if useRec.Code != http.StatusOK {
@@ -456,13 +477,32 @@ func TestPhase4CompletenessTerritoriesVansRoutesIRNPasskeysAndSuperAdmin(t *test
 	}
 
 	// 2. Passkeys, Audit Events, Auth Logs, and Platform Super-Admin RBAC
-	pkRec := doReq(t, h, http.MethodPost, "/v1/auth/passkeys", adminToken, map[string]string{
-		"credential_id": "cred-" + uuid.NewString()[:8], "label": "MacBook TouchID",
+	// Passkey registration issues a real WebAuthn challenge; a forged response is rejected
+	// and nothing is stored (the old stub accepted any credential_id).
+	pkBegin := doReq(t, h, http.MethodPost, "/v1/auth/passkeys/register/begin", adminToken, nil)
+	var pkOpts struct {
+		SessionID string `json:"session_id"`
+		Options   struct {
+			PublicKey struct {
+				Challenge string `json:"challenge"`
+			} `json:"publicKey"`
+		} `json:"options"`
+	}
+	_ = json.Unmarshal(pkBegin.Body.Bytes(), &pkOpts)
+	if pkBegin.Code != http.StatusOK || pkOpts.SessionID == "" || pkOpts.Options.PublicKey.Challenge == "" {
+		t.Fatalf("passkey register/begin failed: %d %s", pkBegin.Code, pkBegin.Body.String())
+	}
+	forged := doReq(t, h, http.MethodPost, "/v1/auth/passkeys/register/finish?session_id="+pkOpts.SessionID, adminToken, map[string]string{
+		"id": "cred-" + uuid.NewString()[:8], "type": "public-key",
 	})
+	if forged.Code != http.StatusUnauthorized {
+		t.Fatalf("forged passkey must be rejected with 401, got %d %s", forged.Code, forged.Body.String())
+	}
+	pkRec := doReq(t, h, http.MethodGet, "/v1/auth/passkeys", adminToken, nil)
 	auRec := doReq(t, h, http.MethodGet, "/v1/audit-events", adminToken, nil)
 	alRec := doReq(t, h, http.MethodGet, "/v1/auth/logs", adminToken, nil)
 	deniedSARec := doReq(t, h, http.MethodGet, "/v1/super-admin/tenants", adminToken, nil)
-	if pkRec.Code != http.StatusCreated || auRec.Code != http.StatusOK || alRec.Code != http.StatusOK || deniedSARec.Code != http.StatusForbidden {
+	if pkRec.Code != http.StatusOK || auRec.Code != http.StatusOK || alRec.Code != http.StatusOK || deniedSARec.Code != http.StatusForbidden {
 		t.Fatalf("passkey/audit/logs/superadmin RBAC failed: pk=%d au=%d al=%d sa_denied=%d", pkRec.Code, auRec.Code, alRec.Code, deniedSARec.Code)
 	}
 
@@ -609,13 +649,29 @@ func TestStage1ProductionHardeningRefreshAnalyticsBootstrapMediaAndAgentKeys(t *
 		t.Fatalf("expected non-empty analytics items: rt=%s ts=%s", rtAnaRec.Body.String(), tsAnaRec.Body.String())
 	}
 
-	medReq := httptest.NewRequest(http.MethodPost, "/v1/media/upload", bytes.NewBufferString("fake-jpeg-bytes"))
-	medReq.Header.Set("Authorization", "Bearer "+refOut.AccessToken)
-	medReq.Header.Set("Content-Type", "image/jpeg")
-	medRec := httptest.NewRecorder()
-	h.ServeHTTP(medRec, medReq)
+	upload := func(body []byte) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/media/upload", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+refOut.AccessToken)
+		req.Header.Set("Content-Type", "image/jpeg") // not trusted: the bytes decide
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	jpegBytes := append([]byte{0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x00}, bytes.Repeat([]byte{0x11}, 64)...)
+	medRec := upload(jpegBytes)
 	if medRec.Code != http.StatusCreated {
 		t.Fatalf("media upload failed: %d %s", medRec.Code, medRec.Body.String())
+	}
+	if bad := upload([]byte("<html><script>alert(1)</script></html>")); bad.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("non-image upload must be 415, got %d", bad.Code)
+	}
+	var medOut struct {
+		ObjectKey string `json:"object_key"`
+	}
+	_ = json.Unmarshal(medRec.Body.Bytes(), &medOut)
+	getRec := doReq(t, h, http.MethodGet, "/v1/media/"+medOut.ObjectKey, refOut.AccessToken, nil)
+	if getRec.Code != http.StatusOK || !bytes.Equal(getRec.Body.Bytes(), jpegBytes) {
+		t.Fatalf("media download failed: %d (%d bytes)", getRec.Code, getRec.Body.Len())
 	}
 
 	// 5. Revoke device -> token must immediately fail with 401

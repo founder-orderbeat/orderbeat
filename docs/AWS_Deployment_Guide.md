@@ -28,9 +28,12 @@ openssl rand -hex 32
 # 2. Generate Ed25519 License Keypair (for tenant_licenses)
 cd /path/to/quicksilver
 go run ./backend/cmd/licensegen -keygen
+
+# 3. Generate the key that encrypts stored provider API keys (32 random bytes, base64)
+openssl rand -base64 32
 ```
 
-Save the generated `JWT_SECRET`, `LICENSE_PUBLIC_KEY_B64`, and `LICENSE_PRIVATE_KEY_B64` in a password manager / AWS Secrets Manager.
+Save the generated `JWT_SECRET`, `LICENSE_PUBLIC_KEY_B64`, `LICENSE_PRIVATE_KEY_B64` and `SECRETS_ENCRYPTION_KEY` in a password manager / AWS Secrets Manager. If `SECRETS_ENCRYPTION_KEY` is lost, provider keys saved in Super Admin → Integrations must be re-entered.
 
 ---
 
@@ -88,18 +91,83 @@ docker build -t orderbeat-api .
 
 cat > ~/.orderbeat.env << 'EOF'
 PORT=8080
-APP_ENV=prod
+# Production is the default; APP_ENV=dev is only for local development.
+APP_ENV=production
 DATABASE_URL=postgres://orderbeat_app:<PASSWORD>@<RDS_ENDPOINT>:5432/orderbeat-prod?sslmode=require
 JWT_SECRET=<generated_64_char_hex>
 LICENSE_PUBLIC_KEY_B64=<generated_ed25519_pub>
 LICENSE_PRIVATE_KEY_B64=<generated_ed25519_priv>
+SECRETS_ENCRYPTION_KEY=<generated_base64_32_bytes>
 CORS_ALLOWED_ORIGINS=https://app.orderbeat.in,https://orderbeat.in,https://www.orderbeat.in
 AI_PROVIDER=auto
+# Caddy/ALB sits in front of the API and appends the client IP to X-Forwarded-For.
+TRUST_PROXY_HEADERS=true
+# Passkeys: the web app's domain, and every origin users sign in from.
+WEBAUTHN_RP_ID=app.orderbeat.in
+WEBAUTHN_ORIGINS=https://app.orderbeat.in
+# Photos (delivery proof, shop-closed). Without a bucket they go to local disk and are lost on redeploy.
+MEDIA_S3_BUCKET=<your-bucket-name>
+MEDIA_S3_PREFIX=media
+AWS_REGION=ap-south-1
 EOF
 
 docker run -d --name orderbeat-api --restart unless-stopped \
   --env-file ~/.orderbeat.env -p 127.0.0.1:8080:8080 orderbeat-api
 ```
+
+#### Photo storage: S3 bucket and EC2 role (one-time)
+
+Delivery-proof and shop-closed photos are stored in a private S3 bucket. Without `MEDIA_S3_BUCKET` the API still starts, but photos go to the container's disk and are lost on every redeploy.
+
+**1. Create the bucket (S3 console)**
+- Region: **Asia Pacific (Mumbai) `ap-south-1`**, same as the EC2 instance.
+- Name: e.g. `orderbeat-media-prod` (any globally unique name).
+- Keep **Block all public access** turned on. Users get 10-minute signed download links from the API; photos are never public.
+- Encryption: leave the default (SSE-S3). The API also requests encryption on every upload.
+- Leave the **bucket policy empty**. Access is granted through the EC2 role below. (A bucket policy needs a `Principal`; pasting the role policy there fails with "Missing required field Principal".)
+
+**2. Create the EC2 role (IAM console)**
+1. IAM → **Roles** → **Create role**.
+2. Trusted entity: **AWS service**, use case **EC2** → **Next**.
+3. Skip the permissions list → **Next** → role name `orderbeat-api-ec2` → **Create role**.
+4. Open the role → **Add permissions** → **Create inline policy** → **JSON** tab, paste (replace the bucket name):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:GetObject"],
+      "Resource": "arn:aws:s3:::orderbeat-media-prod/media/*"
+    }
+  ]
+}
+```
+
+5. **Next** → name it `orderbeat-media-access` → **Create policy**.
+
+**3. Attach the role to the instance (EC2 console)**
+- EC2 → **Instances** → select `orderbeat-api` → **Actions** → **Security** → **Modify IAM role** → choose `orderbeat-api-ec2` → **Update IAM role**.
+- Check: the instance's **Security** tab now shows the role under **IAM role**. No restart is needed; the API picks up the role's credentials automatically. Do not put AWS access keys in the env file.
+
+**4. Settings** (already in `~/.orderbeat.env` above): `MEDIA_S3_BUCKET=<bucket name>`, `MEDIA_S3_PREFIX=media`, `AWS_REGION=ap-south-1`.
+
+Only Amazon S3 is supported. S3-compatible services (Cloudflare R2, DigitalOcean Spaces, MinIO) would need a custom endpoint setting in `backend/internal/media`.
+
+#### Security group check
+
+In the instance's **Security** tab, inbound rules should be:
+
+| Port | Source | Why |
+| --- | --- | --- |
+| 22 (SSH) | **My IP** only | Admin access. Never `0.0.0.0/0` |
+| 80 (HTTP) | Anywhere | Caddy redirects to HTTPS and renews certificates |
+| 443 (HTTPS) | Anywhere | The API |
+
+To fix an open SSH rule: click the security group (e.g. `launch-wizard-1`) → **Edit inbound rules** → port 22 rule → Source **My IP** → **Save rules**. Update it again if your office IP changes.
+
+Run database migrations as the RDS master user (the schema owner), never as `orderbeat_app`. The API must connect as `orderbeat_app` so row-level security applies to it.
 
 5. Configure Caddy for automatic free HTTPS (`api.orderbeat.in`):
 

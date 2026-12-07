@@ -318,6 +318,12 @@ export function AppShell({
               Exit Support Session
             </button>
           )}
+          <Link
+            href="/account"
+            className="mb-2 flex w-full items-center justify-center gap-2 rounded-lg py-2 text-xs font-semibold text-slate-300 hover:bg-white/10"
+          >
+            <Key className="h-3.5 w-3.5" aria-hidden /> Account &amp; passkeys
+          </Link>
           <button
             onClick={() => void handleLogout(Boolean(logoutError))}
             className="flex w-full items-center justify-center gap-2 rounded-lg border border-white/15 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10"

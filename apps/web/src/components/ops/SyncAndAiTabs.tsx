@@ -14,6 +14,17 @@ export interface SyncHaltState {
   failed_dlq_count?: number;
 }
 
+const CONFLICT_LABELS: Record<string, string> = {
+  OPEN: "Needs a decision",
+  KEPT_APP: "Resolved · kept app version",
+  KEPT_TALLY: "Resolved · kept Tally version",
+};
+const DLQ_LABELS: Record<string, string> = {
+  FAILED_DLQ: "Failed",
+  RETRY_QUEUED: "Retry queued",
+  RESOLVED: "Resolved",
+};
+
 export function SyncCenterTab({
   token,
   conflicts,
@@ -31,6 +42,11 @@ export function SyncCenterTab({
   onRefresh: () => void;
   onToast: (m: string) => void;
 }) {
+  // Resolved conflicts (KEPT_APP / KEPT_TALLY) are history, not work to do.
+  const openConflicts = conflicts.filter((c) => c.resolution_status === "OPEN");
+  const resolvedConflicts = conflicts.filter((c) => c.resolution_status !== "OPEN");
+  // FAILED_DLQ and RETRY_QUEUED both still need to reach Tally; only RESOLVED is done.
+  const unresolvedDlq = dlq.filter((d) => d.status !== "RESOLVED");
   async function resolve(id: string, resolution: "KEPT_APP" | "KEPT_TALLY") {
     try {
       await apiFetch(
@@ -124,14 +140,22 @@ export function SyncCenterTab({
 
       <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-4">
         <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-amber-900">
-          <AlertTriangle className="h-4 w-4" /> Financial Edit Collisions ({conflicts.length})
+          <AlertTriangle className="h-4 w-4" /> Amount mismatches with Tally — {openConflicts.length} open
+          {resolvedConflicts.length > 0 && (
+            <span className="font-normal text-amber-800">· {resolvedConflicts.length} resolved</span>
+          )}
         </div>
+        {openConflicts.length === 0 && (
+          <p className="text-xs text-slate-600">Nothing to resolve. Resolved items stay listed below for reference.</p>
+        )}
         <div className="grid gap-3 md:grid-cols-2">
-          {conflicts.map((c) => (
+          {[...openConflicts, ...resolvedConflicts].map((c) => (
             <div key={c.id} className="rounded-xl border border-amber-200 bg-white p-3 text-xs">
               <div className="flex justify-between font-mono text-[11px]">
                 <strong>{c.app_sync_txn_id}</strong>
-                <span className="font-semibold text-amber-700">{c.resolution_status}</span>
+                <span className={`font-semibold ${c.resolution_status === "OPEN" ? "text-amber-700" : "text-emerald-700"}`}>
+                  {CONFLICT_LABELS[c.resolution_status] ?? c.resolution_status}
+                </span>
               </div>
               <p className="mt-1 text-slate-700">{c.reason_summary}</p>
               {c.resolution_status === "OPEN" && (
@@ -158,7 +182,7 @@ export function SyncCenterTab({
       <div className="grid gap-4 md:grid-cols-2">
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <h4 className="mb-2 text-xs font-bold text-[#0f2744]">
-            Failed Outbox Quarantine (FAILED_DLQ · {dlq.length})
+            Failed syncs — {unresolvedDlq.length} need attention
           </h4>
           <div className="space-y-2">
             {dlq.map((d) => (
@@ -180,7 +204,7 @@ export function SyncCenterTab({
                     <RefreshCw className="h-3 w-3" /> Mark Fixed / Retry
                   </button>
                 ) : (
-                  <span className="font-mono text-[11px] text-emerald-700">{d.status}</span>
+                  <span className="text-[11px] font-semibold text-emerald-700">{DLQ_LABELS[d.status] ?? d.status}</span>
                 )}
               </div>
             ))}
@@ -189,7 +213,7 @@ export function SyncCenterTab({
 
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <h4 className="mb-2 text-xs font-bold text-[#0f2744]">
-            Per-Stream $AlterID Watermarks ({watermarks.length})
+            Last synced position per data stream ({watermarks.length})
           </h4>
           <table className="w-full text-left text-xs">
             <thead className="text-slate-500">

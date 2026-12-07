@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
 import { SyncCenterTab, SyncHaltState } from "@/components/ops/SyncAndAiTabs";
 import { useAuth } from "@/lib/auth-context";
+import { firstLoadError, LoadErrorBanner } from "@/components/LoadErrorBanner";
 import { apiFetch, SyncConflict, SyncDLQItem, Watermark } from "@/lib/api";
 
 export default function OpsSyncPage() {
@@ -19,6 +20,7 @@ export default function OpsSyncPage() {
     failed_dlq_count: 0,
   });
   const [toast, setToast] = useState("");
+  const [loadError, setLoadError] = useState("");
 
   const showToast = useCallback((m: string) => {
     setToast(m);
@@ -37,6 +39,7 @@ export default function OpsSyncPage() {
         } & SyncHaltState
       >("/v1/sync/watermarks", {}, tk),
     ]);
+    setLoadError(firstLoadError([cf, dq, wm]));
     if (cf.status === "fulfilled") setConflicts(cf.value.items || []);
     if (dq.status === "fulfilled") setDlq(dq.value.items || []);
     if (wm.status === "fulfilled") {
@@ -60,9 +63,10 @@ export default function OpsSyncPage() {
 
   return (
     <AppShell
-      title="Tally Sync Center & Conflict Quarantine"
-      subtitle="Pause/resume Tally sync, resolve order conflicts side-by-side, retry failed syncs, and monitor sync checkpoints"
+      title="Tally Sync Center"
+      subtitle="Resolve mismatches with Tally, retry failed syncs, and pause or resume syncing"
     >
+      <LoadErrorBanner message={loadError} onRetry={() => void load()} />
       {session && (
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
           <SyncCenterTab

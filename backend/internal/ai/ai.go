@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"sync"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/orderbeat/backend-api/backend/internal/db"
+	"github.com/orderbeat/backend-api/backend/internal/money"
 	"github.com/orderbeat/backend-api/backend/internal/rules"
 )
 
@@ -245,12 +247,28 @@ func (a *AnthropicProvider) CompleteJSON(ctx context.Context, systemPrompt, user
 }
 
 type Service struct {
-	Store    *db.Store
-	Provider Provider
+	Store *db.Store
+
+	mu       sync.RWMutex
+	provider Provider
 }
 
 func NewService(store *db.Store, provider Provider) *Service {
-	return &Service{Store: store, Provider: provider}
+	return &Service{Store: store, provider: provider}
+}
+
+// SetProvider swaps the live LLM provider; safe while requests are running.
+func (s *Service) SetProvider(p Provider) {
+	s.mu.Lock()
+	s.provider = p
+	s.mu.Unlock()
+}
+
+// Provider returns the live LLM provider (nil means deterministic fallback only).
+func (s *Service) Provider() Provider {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.provider
 }
 
 type DraftOrderLine struct {
@@ -361,15 +379,15 @@ func (s *Service) DraftSalesOrder(ctx context.Context, companyID, userID, partyI
 	parsed := parseOrderFallback(prompt)
 	modelUsed := "deterministic-fallback"
 
-	if s.Provider != nil {
-		if raw, err := s.Provider.CompleteJSON(ctx,
+	if provider := s.Provider(); provider != nil {
+		if raw, err := provider.CompleteJSON(ctx,
 			`Extract B2B order intent as JSON: {"party_hint":"","item_hint":"","boxes":10,"confidence":0.95,"ambiguity_flag":false}`,
 			prompt,
 		); err == nil {
 			var llmOut llmParsedOrder
 			if json.Unmarshal([]byte(raw), &llmOut) == nil && llmOut.Boxes > 0 {
 				parsed = llmOut
-				modelUsed = s.Provider.Name()
+				modelUsed = provider.Name()
 			}
 		}
 	}
@@ -441,7 +459,7 @@ func (s *Service) DraftSalesOrder(ctx context.Context, companyID, userID, partyI
 			}
 		}
 		sch := rules.EvaluateScheme(parsed.Boxes, slabs)
-		gst := rules.ComputeGST(companyStateCode, partyStateCode, float64(parsed.Boxes)*rate, gstRate)
+		gst := rules.ComputeGSTPaise(companyStateCode, partyStateCode, money.LineAmount(money.FromRupees(rate), parsed.Boxes, 0, 1), gstRate)
 
 		reasons := []string{"AI_DRAFT_REQUIRES_USER_CONFIRMATION", rules.ReasonDeterministicGST}
 		reasons = append(reasons, sch.ReasonCodes...)

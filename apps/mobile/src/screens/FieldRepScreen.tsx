@@ -15,9 +15,27 @@ import { fmtINR, mobileFetch, MobileSession, uploadPhotoBinary } from "../lib/ap
 import { checkPerimeter } from "../lib/geofence";
 import { BootstrapBundle, CachedItem, CachedParty, CachedSlab, SQLiteMasterCache } from "../lib/masterCache";
 import { computeOrderPreview } from "../lib/pricing";
-import { WalEntry, WalQueue } from "../lib/wal";
+import { TokenSource, WAL_TTL_MS, WalEntry, WalQueue } from "../lib/wal";
 
 const IS_DEV = typeof __DEV__ !== "undefined" ? __DEV__ : process.env.NODE_ENV !== "production";
+
+const TAB_LABELS = { beat: "Beat", order: "Order", expense: "Expense", wal: "Pending" } as const;
+
+const WAL_STATUS_LABELS: Record<WalEntry["status"], string> = {
+  WAL_QUEUED: "Waiting to send",
+  SYNCED: "Sent",
+  FAILED: "Needs attention",
+};
+
+/** Turns a stored server response into one readable line. */
+function friendlyError(raw: string): string {
+  try {
+    const parsed = JSON.parse(raw) as { error?: string; message?: string };
+    return parsed.error || parsed.message || "rejected by server";
+  } catch {
+    return raw.slice(0, 80) || "rejected by server";
+  }
+}
 
 interface CartLine {
   sku: string;
@@ -38,12 +56,14 @@ export function FieldRepScreen({
   session,
   wal,
   masterCache,
+  tokenSource,
   networkOffline,
   onLogout,
 }: {
   session: MobileSession;
   wal: WalQueue;
   masterCache: SQLiteMasterCache;
+  tokenSource: TokenSource;
   networkOffline: boolean;
   onLogout: (pendingWal: number, force: boolean) => Promise<void>;
 }) {
@@ -314,7 +334,7 @@ export function FieldRepScreen({
         <View>
           <Text style={styles.hTitle}>{session.fullName}</Text>
           <Text style={styles.hSub}>
-            {session.workspaceCode} · {offline ? "Offline (72h WAL)" : "Online"} · WAL: {pendingCount}
+            {session.workspaceCode} · {offline ? "Offline" : "Online"} · {pendingCount} waiting to send
           </Text>
         </View>
         <TouchableOpacity style={styles.smallBtn} onPress={() => void handleLogoutTap()}>
@@ -324,7 +344,7 @@ export function FieldRepScreen({
 
       {offline && (
         <View style={styles.offlineBar}>
-          <Text style={styles.offlineTxt}>Offline mode active — orders &amp; visits queue safely in SQLite WAL (72h)</Text>
+          <Text style={styles.offlineTxt}>You're offline. Orders and visits are saved on this phone and will send when you're back online.</Text>
         </View>
       )}
 
@@ -341,7 +361,10 @@ export function FieldRepScreen({
             }}
             style={[styles.navBtn, tab === k && styles.navBtnActive]}
           >
-            <Text style={[styles.navTxt, tab === k && styles.navTxtActive]}>{k.toUpperCase()}</Text>
+            <Text style={[styles.navTxt, tab === k && styles.navTxtActive]}>
+              {TAB_LABELS[k]}
+              {k === "wal" && pendingCount > 0 ? ` (${pendingCount})` : ""}
+            </Text>
           </TouchableOpacity>
         ))}
       </View>
@@ -572,24 +595,50 @@ export function FieldRepScreen({
         {tab === "wal" && (
           <View style={styles.card}>
             <View style={styles.rowGap}>
-              <Text style={styles.cardTitle}>Offline WAL Outbox ({walRows.length})</Text>
+              <Text style={styles.cardTitle}>Pending sync ({pendingCount})</Text>
               <TouchableOpacity
                 style={styles.primaryBtn}
                 onPress={async () => {
-                  const res = await wal.flush(session.serverUrl, session.accessToken);
+                  const res = await wal.flush(session.serverUrl, tokenSource);
                   await refreshWal();
-                  setStatusMsg(`Synced ${res.synced}, failed ${res.failed}, remaining ${res.remaining}.`);
+                  if (res.authRequired) {
+                    setStatusMsg("Your sign-in has expired. Sign in again to send saved work — nothing has been lost.");
+                  } else {
+                    setStatusMsg(`Sent ${res.synced}. ${res.remaining} still waiting${res.failed ? `, ${res.failed} need attention` : ""}.`);
+                  }
                 }}
               >
-                <Text style={styles.primaryTxt}>Sync Now</Text>
+                <Text style={styles.primaryTxt}>Send now</Text>
               </TouchableOpacity>
             </View>
-            {walRows.map((w) => (
-              <View key={w.appSyncTxnId} style={styles.partyRow}>
-                <Text style={{ fontSize: 12 }}>{w.summary}</Text>
-                <Text style={{ fontWeight: "700", fontSize: 11 }}>{w.status}</Text>
-              </View>
-            ))}
+            {walRows.length === 0 && <Text style={styles.walEmpty}>Nothing waiting to send.</Text>}
+            {walRows.map((w) => {
+              const overdue = w.status === "WAL_QUEUED" && Date.now() - w.createdAtMs > WAL_TTL_MS;
+              const needsAttention = w.status === "FAILED" || overdue;
+              return (
+                <View key={w.appSyncTxnId} style={[styles.walRow, needsAttention && styles.walRowAttention]}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.walSummary}>{w.summary}</Text>
+                    <Text style={styles.walMeta}>
+                      {WAL_STATUS_LABELS[w.status]}
+                      {overdue ? " · waiting over 3 days" : ""}
+                      {w.status === "FAILED" && w.lastError ? ` · ${friendlyError(w.lastError)}` : ""}
+                    </Text>
+                  </View>
+                  {w.status === "FAILED" && (
+                    <TouchableOpacity
+                      style={styles.smallBtn}
+                      onPress={async () => {
+                        await wal.retry(w.appSyncTxnId);
+                        await refreshWal();
+                      }}
+                    >
+                      <Text style={styles.smallBtnText}>Retry</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              );
+            })}
           </View>
         )}
 
@@ -644,6 +693,11 @@ const styles = StyleSheet.create({
   btnLbl: { fontSize: 11, fontWeight: "700", color: "#0f2744" },
   primaryBtn: { backgroundColor: "#0d6e6e", borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, alignItems: "center" },
   primaryTxt: { color: "#ffffff", fontWeight: "700", fontSize: 12 },
+  walEmpty: { fontSize: 14, color: "#64748b" },
+  walRow: { flexDirection: "row", alignItems: "center", gap: 10, padding: 12, borderRadius: 10, backgroundColor: "#f8fafc", borderWidth: 1, borderColor: "#e2e8f0" },
+  walRowAttention: { backgroundColor: "#fff7ed", borderColor: "#fdba74" },
+  walSummary: { fontSize: 15, fontWeight: "600", color: "#0f172a" },
+  walMeta: { fontSize: 13, color: "#475569", marginTop: 2 },
   partyRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", padding: 10, borderRadius: 8, backgroundColor: "#f8fafc", borderWidth: 1, borderColor: "#e2e8f0" },
   partyRowActive: { borderColor: "#0d6e6e", backgroundColor: "#f0fdfa" },
   input: { borderWidth: 1, borderColor: "#cbd5e1", borderRadius: 8, padding: 9, backgroundColor: "#ffffff" },

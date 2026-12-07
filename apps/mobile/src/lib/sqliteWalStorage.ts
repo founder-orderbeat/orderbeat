@@ -85,10 +85,11 @@ export class SQLiteWalStorage implements WalStorage {
     );
   }
 
-  async pruneExpired(nowMs: number): Promise<number> {
+  async pruneSynced(nowMs: number): Promise<number> {
     const db = await this.dbPromise;
+    // Only synced history is cleaned up. Unsynced orders are never deleted.
     const res = await db.runAsync(
-      "DELETE FROM wal_outbox WHERE status != 'SYNCED' AND expires_at_ms <= ?",
+      "DELETE FROM wal_outbox WHERE status = 'SYNCED' AND expires_at_ms <= ?",
       nowMs
     );
     return res.changes ?? 0;

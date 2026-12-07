@@ -58,7 +58,7 @@ export function DeliveryExecScreen({
     };
     if (offline) {
       await wal.enqueue({ opType: "POD", endpoint: "/v1/deliveries/pod", summary: `POD +${cratesIn}/-${cratesOut}`, payload });
-      setMsg("Offline: POD queued to 72h WAL.");
+      setMsg("Offline: delivery proof saved on this phone; it will send when you are back online.");
       return;
     }
     try {
@@ -85,7 +85,7 @@ export function DeliveryExecScreen({
     };
     if (offline) {
       await wal.enqueue({ opType: "VAN_EOD", endpoint: "/v1/deliveries/van-eod", summary: `Van EOD (${remark})`, payload });
-      setMsg("Offline: Van EOD queued to 72h WAL.");
+      setMsg("Offline: van end-of-day saved on this phone; it will send when you are back online.");
       return;
     }
     try {

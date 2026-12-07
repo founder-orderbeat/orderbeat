@@ -1,7 +1,7 @@
 package httpapi
 
 import (
-	"encoding/base64"
+	"errors"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -39,7 +39,7 @@ func (s *Server) handleTerritories(w http.ResponseWriter, r *http.Request, claim
 			`, id, claims.CompanyID, in.CityName, in.AreaName, in.AssignedRepID, in.DefaultVanLabel).Scan(&id)
 		})
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			s.clientError(w, r, http.StatusBadRequest, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{"id": id, "city_name": in.CityName, "area_name": in.AreaName})
@@ -73,7 +73,7 @@ func (s *Server) handleTerritories(w http.ResponseWriter, r *http.Request, claim
 		return rows.Err()
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
@@ -105,7 +105,7 @@ func (s *Server) handleVans(w http.ResponseWriter, r *http.Request, claims *auth
 			`, id, claims.CompanyID, in.VanLabel, in.VehicleNumber, in.TallyGodownName, in.DriverUserID).Scan(&id)
 		})
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			s.clientError(w, r, http.StatusBadRequest, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{"id": id, "van_label": in.VanLabel})
@@ -140,7 +140,7 @@ func (s *Server) handleVans(w http.ResponseWriter, r *http.Request, claims *auth
 		return rows.Err()
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
@@ -175,7 +175,7 @@ func (s *Server) handleRoutes(w http.ResponseWriter, r *http.Request, claims *au
 			`, id, claims.CompanyID, in.TerritoryID, in.RouteName, in.RepUserID, in.VanID, in.OptimizationMode).Scan(&id)
 		})
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			s.clientError(w, r, http.StatusBadRequest, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{"id": id, "route_name": in.RouteName})
@@ -217,7 +217,7 @@ func (s *Server) handleRoutes(w http.ResponseWriter, r *http.Request, claims *au
 		return rows.Err()
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
@@ -233,21 +233,42 @@ func (s *Server) handleRouteReassign(w http.ResponseWriter, r *http.Request, cla
 		writeError(w, http.StatusBadRequest, "route_id required")
 		return
 	}
+	errNotFound := errors.New("route, rep or van not found in this company")
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
-		_, err := tx.Exec(r.Context(), `
+		// Foreign keys don't check tenancy, so confirm the rep and van belong to this company.
+		if in.RepUserID != "" {
+			var ok bool
+			if err := tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM users WHERE id::text = $1 AND company_id = $2)`, in.RepUserID, claims.CompanyID).Scan(&ok); err != nil || !ok {
+				return errNotFound
+			}
+		}
+		if in.VanID != "" {
+			var ok bool
+			if err := tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM vans_godowns WHERE id::text = $1 AND company_id = $2)`, in.VanID, claims.CompanyID).Scan(&ok); err != nil || !ok {
+				return errNotFound
+			}
+		}
+		tag, err := tx.Exec(r.Context(), `
 			UPDATE routes
 			SET rep_user_id = COALESCE(NULLIF($2,'')::uuid, rep_user_id),
 			    van_id = COALESCE(NULLIF($3,'')::uuid, van_id),
 			    updated_at = NOW()
-			WHERE id = $1
-		`, in.RouteID, in.RepUserID, in.VanID)
+			WHERE id::text = $1 AND company_id = $4
+		`, in.RouteID, in.RepUserID, in.VanID, claims.CompanyID)
 		if err != nil {
 			return err
 		}
+		if tag.RowsAffected() == 0 {
+			return errNotFound
+		}
 		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "ROUTE_REASSIGNED", "ROUTE", in.RouteID, in)
 	})
+	if errors.Is(err, errNotFound) {
+		s.clientError(w, r, http.StatusNotFound, err)
+		return
+	}
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"route_id": in.RouteID, "reassigned": true})
@@ -287,7 +308,7 @@ func (s *Server) handleSaveRouteStops(w http.ResponseWriter, r *http.Request, cl
 		return nil
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"route_id": routeID, "saved_stops": len(in.Stops)})
@@ -321,51 +342,54 @@ func (s *Server) handleListIRNs(w http.ResponseWriter, r *http.Request, claims *
 		return rows.Err()
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
 }
 
+// handleIRNCancelOrCreditNote cancels an invoice's active IRN within 24 hours of
+// generation, or marks it for a credit note after that. It never creates IRN records:
+// an invoice without an active IRN returns 404.
 func (s *Server) handleIRNCancelOrCreditNote(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
 	voucherID := r.PathValue("id")
 	var actionTaken string
+	errNoIRN := errors.New("this invoice has no active IRN")
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		var irnID string
 		var genAt time.Time
-		err := tx.QueryRow(r.Context(), `
-			SELECT id::text, generated_at FROM invoice_irn_records WHERE voucher_id = $1 AND status = 'ACTIVE'
-		`, voucherID).Scan(&irnID, &genAt)
-		if err != nil {
-			// Ensure an active IRN record exists if testing against a fresh invoice
-			irnID = uuid.NewString()
-			genAt = time.Now().UTC()
-			_, err = tx.Exec(r.Context(), `
-				INSERT INTO invoice_irn_records (id, company_id, voucher_id, irn_hash, status, generated_at)
-				VALUES ($1,$2,$3,$4,'ACTIVE',$5)
-			`, irnID, claims.CompanyID, voucherID, "IRN-"+strings.ToUpper(irnID[:12]), genAt)
-			if err != nil {
-				return err
+		if err := tx.QueryRow(r.Context(), `
+			SELECT id::text, generated_at FROM invoice_irn_records
+			WHERE voucher_id::text = $1 AND company_id = $2 AND status = 'ACTIVE'
+		`, voucherID, claims.CompanyID).Scan(&irnID, &genAt); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errNoIRN
 			}
+			return err
 		}
+		var err error
 		if time.Since(genAt) <= 24*time.Hour {
 			actionTaken = "CANCELLED"
 			_, err = tx.Exec(r.Context(), `
-				UPDATE invoice_irn_records SET status = 'CANCELLED', cancelled_at = NOW() WHERE id = $1
-			`, irnID)
+				UPDATE invoice_irn_records SET status = 'CANCELLED', cancelled_at = NOW() WHERE id = $1 AND company_id = $2
+			`, irnID, claims.CompanyID)
 		} else {
 			actionTaken = "CREDIT_NOTE_ISSUED"
 			_, err = tx.Exec(r.Context(), `
-				UPDATE invoice_irn_records SET status = 'CREDIT_NOTE_ISSUED' WHERE id = $1
-			`, irnID)
+				UPDATE invoice_irn_records SET status = 'CREDIT_NOTE_ISSUED' WHERE id = $1 AND company_id = $2
+			`, irnID, claims.CompanyID)
 		}
 		if err != nil {
 			return err
 		}
 		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "IRN_"+actionTaken, "VOUCHER", voucherID, map[string]any{"irn_id": irnID})
 	})
+	if errors.Is(err, errNoIRN) {
+		s.clientError(w, r, http.StatusNotFound, err)
+		return
+	}
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"voucher_id": voucherID, "irn_status": actionTaken})
@@ -405,7 +429,7 @@ func (s *Server) handleCommitAIProposal(w http.ResponseWriter, r *http.Request, 
 		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "AI_PROPOSAL_COMMITTED", "AI_PROPOSAL", propID, map[string]any{"type": pType})
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"proposal_id": propID, "workflow_state": "COMMITTED"})
@@ -414,11 +438,11 @@ func (s *Server) handleCommitAIProposal(w http.ResponseWriter, r *http.Request, 
 func (s *Server) handleDeleteAnalyticsPin(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
 	pinID := r.PathValue("id")
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
-		_, err := tx.Exec(r.Context(), `DELETE FROM pinned_analytics_cards WHERE id = $1`, pinID)
+		_, err := tx.Exec(r.Context(), `DELETE FROM pinned_analytics_cards WHERE id::text = $1 AND user_id = $2`, pinID, claims.UserID)
 		return err
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": pinID})
@@ -456,7 +480,7 @@ func (s *Server) handleAuditEvents(w http.ResponseWriter, r *http.Request, claim
 		return rows.Err()
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
@@ -474,8 +498,8 @@ func (s *Server) handleAuthLogs(w http.ResponseWriter, r *http.Request, claims *
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(r.Context(), `
 			SELECT id, action, pending_wal_count, COALESCE(detail,''), created_at::text
-			FROM auth_login_logs ORDER BY id DESC LIMIT 50
-		`)
+			FROM auth_login_logs WHERE company_id = $1 ORDER BY id DESC LIMIT 50
+		`, claims.CompanyID)
 		if err != nil {
 			return err
 		}
@@ -490,75 +514,84 @@ func (s *Server) handleAuthLogs(w http.ResponseWriter, r *http.Request, claims *
 		return rows.Err()
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
 }
 
-func (s *Server) handlePasskeys(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
-	if r.Method == http.MethodPost {
-		var in struct {
-			CredentialID string `json:"credential_id"`
-			PublicKeyB64 string `json:"public_key_b64"`
-			Label        string `json:"label"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.CredentialID == "" {
-			writeError(w, http.StatusBadRequest, "credential_id required")
-			return
-		}
-		pubBytes, err := base64.StdEncoding.DecodeString(in.PublicKeyB64)
-		if err != nil || len(pubBytes) == 0 {
-			pubBytes = []byte("passkey-cbor-placeholder")
-		}
-		if in.Label == "" {
-			in.Label = "Primary Passkey"
-		}
-		id := uuid.NewString()
-		err = s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
-			_, err := tx.Exec(r.Context(), `
-				INSERT INTO user_passkeys (id, company_id, user_id, credential_id, public_key_cbor, label)
-				VALUES ($1,$2,$3,$4,$5,$6)
-			`, id, claims.CompanyID, claims.UserID, in.CredentialID, pubBytes, in.Label)
-			return err
-		})
-		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		writeJSON(w, http.StatusCreated, map[string]any{"passkey_id": id, "label": in.Label})
-		return
-	}
-
-	type pkDTO struct {
-		ID           string `json:"id"`
-		CredentialID string `json:"credential_id"`
-		Label        string `json:"label"`
-		SignCount    int64  `json:"sign_count"`
-	}
-	var out []pkDTO
-	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(r.Context(), `
-			SELECT id::text, credential_id, label, sign_count FROM user_passkeys WHERE user_id = $1
-		`, claims.UserID)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var p pkDTO
-			if err := rows.Scan(&p.ID, &p.CredentialID, &p.Label, &p.SignCount); err != nil {
-				return err
-			}
-			out = append(out, p)
-		}
-		return rows.Err()
-	})
+func (s *Server) handleListPasskeys(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	items, err := s.Auth.ListPasskeys(r.Context(), claims)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	opts, sessionID, err := s.Auth.BeginPasskeyRegistration(r.Context(), claims)
+	if err != nil {
+		s.clientError(w, r, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"session_id": sessionID, "options": opts})
+}
+
+func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	q := r.URL.Query()
+	id, err := s.Auth.FinishPasskeyRegistration(r.Context(), claims, q.Get("session_id"), q.Get("label"), r.Body)
+	if err != nil {
+		s.clientError(w, r, passkeyStatus(err), err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"passkey_id": id})
+}
+
+func (s *Server) handleDeletePasskey(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if err := s.Auth.DeletePasskey(r.Context(), claims, r.PathValue("id")); err != nil {
+		s.clientError(w, r, passkeyStatus(err), err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
+}
+
+func (s *Server) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		WorkspaceCode string `json:"workspace_code"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || strings.TrimSpace(in.WorkspaceCode) == "" {
+		writeError(w, http.StatusBadRequest, "workspace_code is required")
+		return
+	}
+	opts, sessionID, err := s.Auth.BeginPasskeyLogin(r.Context(), in.WorkspaceCode)
+	if err != nil {
+		s.clientError(w, r, passkeyStatus(err), err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"session_id": sessionID, "options": opts})
+}
+
+func (s *Server) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	res, err := s.Auth.FinishPasskeyLogin(r.Context(), q.Get("workspace_code"), q.Get("session_id"),
+		q.Get("device_fingerprint"), q.Get("device_label"), r.Body)
+	if err != nil {
+		s.clientError(w, r, passkeyStatus(err), err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func passkeyStatus(err error) int {
+	switch {
+	case errors.Is(err, auth.ErrForbidden):
+		return http.StatusForbidden
+	case errors.Is(err, auth.ErrUnauthorized), errors.Is(err, auth.ErrPasskeySession):
+		return http.StatusUnauthorized
+	default:
+		return http.StatusBadRequest
+	}
 }
 
 func (s *Server) handleSuperAdminTenants(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
@@ -628,7 +661,7 @@ func (s *Server) handleSuperAdminTenants(w http.ResponseWriter, r *http.Request,
 			VALUES ($1,$2,$2,$3,$4,$5,$6,$7,'ACTIVE')
 		`, companyID, ws, legal, in.FYLabel, in.StateCode, in.RetailerPortal, in.AICreditBalance)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			s.clientError(w, r, http.StatusBadRequest, err)
 			return
 		}
 
@@ -674,7 +707,7 @@ func (s *Server) handleSuperAdminTenants(w http.ResponseWriter, r *http.Request,
 			}
 			return nil
 		}); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			s.internalError(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{
@@ -709,7 +742,7 @@ func (s *Server) handleSuperAdminTenants(w http.ResponseWriter, r *http.Request,
 			WHERE id = $1
 		`, in.CompanyID, in.RetailerPortalEnabled, in.IsReadOnly, strings.TrimSpace(derefStr(in.LicenseStatus)), in.AddAICredits, in.AddWACredits)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			s.clientError(w, r, http.StatusBadRequest, err)
 			return
 		}
 		if in.AddAICredits > 0 || in.AddWACredits > 0 {
@@ -759,7 +792,7 @@ func (s *Server) handleSuperAdminTenants(w http.ResponseWriter, r *http.Request,
 		FROM companies ORDER BY (COALESCE(workspace_code, code) = 'QS-PLATFORM') ASC, legal_name ASC
 	`)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	defer rows.Close()
@@ -767,7 +800,7 @@ func (s *Server) handleSuperAdminTenants(w http.ResponseWriter, r *http.Request,
 	for rows.Next() {
 		var t tenantDTO
 		if err := rows.Scan(&t.ID, &t.WorkspaceCode, &t.LegalName, &t.FYLabel, &t.IsReadOnly, &t.RetailerPortalEnabled, &t.AICreditBalance, &t.LicenseStatus, &t.WACreditBalance, &t.TrialEndsAt, &t.SyncHalted); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			s.internalError(w, r, err)
 			return
 		}
 		t.IsPlatformHQ = t.WorkspaceCode == "QS-PLATFORM"
@@ -833,7 +866,7 @@ func (s *Server) handleSuperAdminTenantLicense(w http.ResponseWriter, r *http.Re
 		}
 		verified, err := licensing.VerifyToken(s.LicensePubKey, rawToken)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			s.clientError(w, r, http.StatusBadRequest, err)
 			return
 		}
 		p = *verified
@@ -877,7 +910,7 @@ func (s *Server) handleSuperAdminTenantLicense(w http.ResponseWriter, r *http.Re
 		}
 		tok, err := licensing.SignPayload(s.LicensePrivKey, p)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			s.internalError(w, r, err)
 			return
 		}
 		rawToken = tok
@@ -885,7 +918,7 @@ func (s *Server) handleSuperAdminTenantLicense(w http.ResponseWriter, r *http.Re
 
 	status, evalErr := licensing.EvaluateStatus(p, time.Now().UTC(), time.Time{})
 	if evalErr != nil {
-		writeError(w, http.StatusBadRequest, evalErr.Error())
+		s.clientError(w, r, http.StatusBadRequest, evalErr)
 		return
 	}
 	entJSON, _ := json.Marshal(p.Entitlements)
@@ -912,7 +945,7 @@ func (s *Server) handleSuperAdminTenantLicense(w http.ResponseWriter, r *http.Re
 		return err
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{

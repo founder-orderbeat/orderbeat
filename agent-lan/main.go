@@ -1,6 +1,8 @@
 package main
 
 import (
+	"sort"
+	"errors"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
@@ -24,6 +26,7 @@ type Config struct {
 	AgentToken      string
 	TDLDir          string
 	TDLPublicKeyB64 string
+	Dev             bool
 	PollInterval    time.Duration
 	HTTPClient      *http.Client
 }
@@ -60,19 +63,55 @@ type OutboxVoucher struct {
 	Lines         []OutboxLine `json:"lines"`
 }
 
+// loadConfig reads the agent's settings. Outside AGENT_DEV=1 there are no demo
+// defaults: a missing company, token or cloud URL stops the agent at start-up.
 func loadConfig() Config {
+	dev := os.Getenv("AGENT_DEV") == "1"
+	def := func(key, devFallback string) string {
+		if dev {
+			return getenvDefault(key, devFallback)
+		}
+		return strings.TrimSpace(os.Getenv(key))
+	}
 	return Config{
 		TallyHTTPURL:    getenvDefault("TALLY_HTTP_URL", "http://127.0.0.1:9000"),
-		CloudBaseURL:    getenvDefault("CLOUD_API_URL", "http://127.0.0.1:8080"),
-		CompanyID:       getenvDefault("COMPANY_ID", "00000000-0000-0000-0000-000000000001"),
-		CompanyName:     getenvDefault("TALLY_COMPANY_NAME", "Acme Distribution Pvt Ltd"),
-		CompanyGUID:     getenvDefault("TALLY_COMPANY_GUID", "ACME-GUID-2627"),
-		AgentToken:      getenvDefault("AGENT_LAN_TOKEN", "dev-lan-token"),
+		CloudBaseURL:    strings.TrimRight(def("CLOUD_API_URL", "http://127.0.0.1:8080"), "/"),
+		CompanyID:       def("COMPANY_ID", "00000000-0000-0000-0000-000000000001"),
+		CompanyName:     def("TALLY_COMPANY_NAME", "Acme Distribution Pvt Ltd"),
+		CompanyGUID:     def("TALLY_COMPANY_GUID", "ACME-GUID-2627"),
+		AgentToken:      def("AGENT_LAN_TOKEN", "dev-lan-token"),
 		TDLDir:          getenvDefault("TDL_INSTALL_DIR", "./tdl-ota"),
 		TDLPublicKeyB64: os.Getenv("TDL_PUBLIC_KEY_B64"),
 		PollInterval:    10 * time.Second,
 		HTTPClient:      &http.Client{Timeout: 15 * time.Second},
+		Dev:             dev,
 	}
+}
+
+// validateConfig reports settings that are missing or unsafe for a real install.
+func validateConfig(c Config) error {
+	var missing []string
+	for name, v := range map[string]string{
+		"CLOUD_API_URL": c.CloudBaseURL, "COMPANY_ID": c.CompanyID, "AGENT_LAN_TOKEN": c.AgentToken,
+		"TALLY_COMPANY_NAME": c.CompanyName, "TALLY_COMPANY_GUID": c.CompanyGUID,
+	} {
+		if v == "" {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) > 0 {
+		sort.Strings(missing)
+		return fmt.Errorf("missing required settings: %s", strings.Join(missing, ", "))
+	}
+	if !c.Dev {
+		if !strings.HasPrefix(c.CloudBaseURL, "https://") {
+			return errors.New("CLOUD_API_URL must use https:// (set AGENT_DEV=1 only for local testing)")
+		}
+		if c.AgentToken == "dev-lan-token" {
+			return errors.New("AGENT_LAN_TOKEN is the dev token; generate a real agent key in Admin")
+		}
+	}
+	return nil
 }
 
 func getenvDefault(key, fallback string) string {
@@ -508,6 +547,9 @@ func pullTallyDeltas(cfg Config, watermarks map[string]int64, alterID *int64, ma
 
 func main() {
 	cfg := loadConfig()
+	if err := validateConfig(cfg); err != nil {
+		log.Fatalf("[AGENT_LAN] invalid configuration: %v", err)
+	}
 	var alterID int64 = 48963
 	if wm := fetchWatermarks(cfg); wm != nil {
 		for _, v := range wm {

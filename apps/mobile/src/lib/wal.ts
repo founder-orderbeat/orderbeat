@@ -16,10 +16,26 @@ export interface WalStorage {
   list(): Promise<WalEntry[]>;
   put(entry: WalEntry): Promise<void>;
   updateStatus(appSyncTxnId: string, status: WalStatus, lastError?: string): Promise<void>;
-  pruneExpired(nowMs: number): Promise<number>;
+  /** Deletes SYNCED entries older than their expiry. Unsynced work is never deleted. */
+  pruneSynced(nowMs: number): Promise<number>;
 }
 
-const WAL_TTL_MS = 72 * 60 * 60 * 1000;
+/** How long synced entries stay visible as history, and when queued work is flagged as overdue. */
+export const WAL_TTL_MS = 72 * 60 * 60 * 1000;
+
+/** Supplies the current access token and can refresh it once after a 401. */
+export interface TokenSource {
+  getToken(): string;
+  refresh(): Promise<string | null>;
+}
+
+export interface FlushResult {
+  synced: number;
+  failed: number;
+  remaining: number;
+  /** True when the session could not be refreshed; the user must sign in again. Nothing was lost. */
+  authRequired: boolean;
+}
 
 export class MemoryWalStorage implements WalStorage {
   private rows: WalEntry[] = [];
@@ -34,9 +50,9 @@ export class MemoryWalStorage implements WalStorage {
       r.appSyncTxnId === id ? { ...r, status, lastError } : r
     );
   }
-  async pruneExpired(nowMs: number): Promise<number> {
+  async pruneSynced(nowMs: number): Promise<number> {
     const before = this.rows.length;
-    this.rows = this.rows.filter((r) => r.status === "SYNCED" || r.expiresAtMs > nowMs);
+    this.rows = this.rows.filter((r) => r.status !== "SYNCED" || r.expiresAtMs > nowMs);
     return before - this.rows.length;
   }
 }
@@ -82,13 +98,26 @@ export class WalQueue {
     return all.filter((e) => e.status === "WAL_QUEUED").length;
   }
 
+  /** Items that need the user's attention: rejected by the server, or queued past 72 hours. */
+  async needsAttention(nowMs = Date.now()): Promise<WalEntry[]> {
+    const all = await this.storage.list();
+    return all.filter((e) => e.status === "FAILED" || (e.status === "WAL_QUEUED" && e.expiresAtMs <= nowMs));
+  }
+
+  /** Puts a failed item back in the queue so the next flush retries it. */
+  async retry(appSyncTxnId: string): Promise<void> {
+    await this.storage.updateStatus(appSyncTxnId, "WAL_QUEUED");
+  }
+
   async flush(
     apiBaseUrl: string,
-    token: string,
+    auth: string | TokenSource,
     fetchFn: typeof fetch = fetch,
     nowMs = Date.now()
-  ): Promise<{ synced: number; failed: number; remaining: number }> {
-    await this.storage.pruneExpired(nowMs);
+  ): Promise<FlushResult> {
+    const tokens: TokenSource =
+      typeof auth === "string" ? { getToken: () => auth, refresh: async () => null } : auth;
+    await this.storage.pruneSynced(nowMs);
     const all = await this.storage.list();
     const queued = all
       .filter((e) => e.status === "WAL_QUEUED")
@@ -96,30 +125,52 @@ export class WalQueue {
 
     let synced = 0;
     let failed = 0;
+    let authRequired = false;
+    const send = (item: WalEntry, token: string) =>
+      fetchFn(`${apiBaseUrl}${item.endpoint}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+          "Idempotency-Key": item.appSyncTxnId,
+        },
+        body: item.payloadJson,
+      });
+
     for (const item of queued) {
       try {
-        const res = await fetchFn(`${apiBaseUrl}${item.endpoint}`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-            "Idempotency-Key": item.appSyncTxnId,
-          },
-          body: item.payloadJson,
-        });
+        let res = await send(item, tokens.getToken());
+        if (res.status === 401) {
+          // Access token expired while offline: refresh once and retry.
+          const fresh = await tokens.refresh();
+          if (!fresh) {
+            authRequired = true;
+            break; // keep everything queued until the user signs in again
+          }
+          res = await send(item, fresh);
+          if (res.status === 401) {
+            authRequired = true;
+            break;
+          }
+        }
         if (res.ok || res.status === 409) {
           await this.storage.updateStatus(item.appSyncTxnId, "SYNCED");
           synced++;
-        } else if (res.status >= 400 && res.status < 500) {
+        } else if (res.status === 403 || res.status === 408 || res.status === 429 || res.status >= 500) {
+          // Temporary or permission problems: leave queued and try again later.
+          continue;
+        } else if (res.status >= 400) {
+          // The server rejected this item (e.g. validation). Keep it, visibly, for retry.
           const txt = await res.text();
           await this.storage.updateStatus(item.appSyncTxnId, "FAILED", txt);
           failed++;
         }
       } catch {
-        // Network still unavailable — leave item queued in WAL
+        // Network still unavailable: stop and leave the rest queued.
+        break;
       }
     }
     const remaining = await this.pendingCount();
-    return { synced, failed, remaining };
+    return { synced, failed, remaining, authRequired };
   }
 }

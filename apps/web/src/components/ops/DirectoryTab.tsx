@@ -20,9 +20,11 @@ interface Props {
   onPrintVoucher?: (id: string) => void;
   onRefresh: () => void;
   onToast: (msg: string) => void;
+  /** Lets the page show only the pager for the list on screen. */
+  onTabChange?: (tab: DirTab) => void;
 }
 
-type DirTab = "parties" | "items" | "orders" | "invoices" | "receipts";
+export type DirTab = "parties" | "items" | "orders" | "invoices" | "receipts";
 
 export function DirectoryTab({
   token,
@@ -40,6 +42,7 @@ export function DirectoryTab({
   onPrintVoucher,
   onRefresh,
   onToast,
+  onTabChange,
 }: Props) {
   const [subTab, setSubTab] = useState<DirTab>("orders");
   const [search, setSearch] = useState("");
@@ -251,7 +254,10 @@ export function DirectoryTab({
           ).map(([k, label]) => (
             <button
               key={k}
-              onClick={() => setSubTab(k)}
+              onClick={() => {
+                setSubTab(k);
+                onTabChange?.(k);
+              }}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
                 subTab === k
                   ? "bg-[#0f2744] text-white"

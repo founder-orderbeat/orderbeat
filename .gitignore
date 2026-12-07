@@ -1,3 +1,11 @@
 node_modules/
 .next/
 *.tsbuildinfo
+.DS_Store
+.verify/
+.env
+.env.*
+!.env.example
+dist/
+.expo/
+Claude outputs/

@@ -6,12 +6,14 @@ import { AppShell } from "@/components/AppShell";
 import { RouteItem, TeamAndFleetTab, TeamUser, VanItem } from "@/components/ops/TeamAndFleetTab";
 import { RoutesTab, TerritoryItem } from "@/components/ops/RoutesAndAnalyticsTab";
 import { useAuth } from "@/lib/auth-context";
+import { firstLoadError, LoadErrorBanner } from "@/components/LoadErrorBanner";
 import { apiFetch, Party } from "@/lib/api";
 
 export default function OpsRoutesPage() {
   const router = useRouter();
   const { session, loading } = useAuth();
   const [users, setUsers] = useState<TeamUser[]>([]);
+  const [loadError, setLoadError] = useState("");
   const [vans, setVans] = useState<VanItem[]>([]);
   const [routes, setRoutes] = useState<RouteItem[]>([]);
   const [territories, setTerritories] = useState<TerritoryItem[]>([]);
@@ -43,6 +45,7 @@ export default function OpsRoutesPage() {
       apiFetch<{ items: any[] }>("/v1/pjp/requests", {}, tk),
       apiFetch<{ flags: Record<string, boolean> }>("/v1/admin/feature-flags", {}, tk),
     ]);
+    setLoadError(firstLoadError([us, vn, rt, tr, pt, ad, pj]));
     if (us.status === "fulfilled") setUsers(us.value.items || []);
     if (vn.status === "fulfilled") setVans(vn.value.items || []);
     if (rt.status === "fulfilled") setRoutes(rt.value.items || []);
@@ -60,9 +63,10 @@ export default function OpsRoutesPage() {
 
   return (
     <AppShell
-      title="Routes, Fleet & Territory Mind-Map"
+      title="Routes, Vans & Territories"
       subtitle="Manage delivery vans, godown mappings, route ownership, and recency-based stop sequences"
     >
+      <LoadErrorBanner message={loadError} onRetry={() => void load()} />
       {session && (
         <div className="space-y-6">
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">

@@ -3,6 +3,7 @@ package auth
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,18 +11,21 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"net/smtp"
 	"net/url"
-	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/orderbeat/backend-api/backend/internal/config"
+	"github.com/orderbeat/backend-api/backend/internal/platformcfg"
+	"github.com/orderbeat/backend-api/backend/internal/secrets"
 	"github.com/orderbeat/backend-api/backend/internal/db"
 )
 
@@ -29,6 +33,15 @@ var (
 	ErrUnauthorized   = errors.New("unauthorized")
 	ErrForbidden      = errors.New("forbidden")
 	ErrWALPendingWarn = errors.New("unsynced wal items exist; pass force=true to confirm logout")
+	ErrTooManyOTP     = errors.New("too many OTP attempts for this number; please wait 15 minutes")
+)
+
+// OTP abuse limits, counted per phone/email across all challenges so that
+// requesting a fresh OTP does not reset the failed-attempt count.
+const (
+	otpMaxRequestsPerWindow = 5
+	otpMaxFailuresPerWindow = 10
+	otpWindow               = 15 * time.Minute
 )
 
 type Claims struct {
@@ -73,9 +86,25 @@ func (w *WebhookSMSProvider) SendOTP(ctx context.Context, phoneE164, code string
 }
 
 type Service struct {
-	Store *db.Store
-	Cfg   config.Config
-	SMS   SMSProvider
+	Store   *db.Store
+	Cfg     config.Config
+	Secrets *secrets.Box // decrypts stored provider credentials
+
+	smsMu sync.RWMutex
+	sms   SMSProvider
+}
+
+// SetSMS swaps the live SMS provider; safe while requests are running.
+func (s *Service) SetSMS(p SMSProvider) {
+	s.smsMu.Lock()
+	s.sms = p
+	s.smsMu.Unlock()
+}
+
+func (s *Service) smsProvider() SMSProvider {
+	s.smsMu.RLock()
+	defer s.smsMu.RUnlock()
+	return s.sms
 }
 
 func NewService(store *db.Store, cfg config.Config) *Service {
@@ -83,12 +112,15 @@ func NewService(store *db.Store, cfg config.Config) *Service {
 	if cfg.SMSWebhookURL != "" {
 		sms = &WebhookSMSProvider{WebhookURL: cfg.SMSWebhookURL, Client: &http.Client{Timeout: 5 * time.Second}}
 	}
-	return &Service{Store: store, Cfg: cfg, SMS: sms}
+	return &Service{Store: store, Cfg: cfg, sms: sms}
 }
 
-func hashOTP(phone, code string) string {
-	sum := sha256.Sum256([]byte(strings.TrimSpace(phone) + ":" + strings.TrimSpace(code)))
-	return hex.EncodeToString(sum[:])
+// hashOTP keys the hash with the server secret, so a leaked otp_challenges table
+// cannot be brute-forced offline (there are only 900,000 possible codes).
+func (s *Service) hashOTP(phone, code string) string {
+	mac := hmac.New(sha256.New, []byte(s.Cfg.JWTSecret))
+	mac.Write([]byte(strings.TrimSpace(phone) + ":" + strings.TrimSpace(code)))
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 func generate6DigitOTP() (string, error) {
@@ -125,54 +157,30 @@ func (s *Service) loadRuntimeSMSConfig(ctx context.Context) runtimeSMSConfig {
 	if out.SMSWebhookURL != "" {
 		out.SMSProvider = "webhook"
 	}
-	const platformCoID = "00000000-0000-0000-0000-0000000000ff"
-	var ledgerRaw []byte
-	_ = s.Store.WithTenantTx(ctx, platformCoID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT COALESCE(ledger_mappings, '{}'::jsonb) FROM company_policies WHERE company_id = $1`, platformCoID).Scan(&ledgerRaw)
-	})
-	ledgerMap := map[string]any{}
-	if len(ledgerRaw) > 0 && json.Unmarshal(ledgerRaw, &ledgerMap) == nil {
-		if rawInt, ok := ledgerMap["_platform_integrations"]; ok {
-			if b, err := json.Marshal(rawInt); err == nil {
-				var stored runtimeSMSConfig
-				if json.Unmarshal(b, &stored) == nil {
-					if stored.SMSProvider != "" {
-						out.SMSProvider = strings.ToLower(strings.TrimSpace(stored.SMSProvider))
-					}
-					if stored.SMSWebhookURL != "" {
-						out.SMSWebhookURL = strings.TrimSpace(stored.SMSWebhookURL)
-					}
-					out.SMSSenderID = strings.TrimSpace(stored.SMSSenderID)
-					out.SMSAPIKey = strings.TrimSpace(stored.SMSAPIKey)
-					if stored.EmailProvider != "" {
-						out.EmailProvider = strings.ToLower(strings.TrimSpace(stored.EmailProvider))
-					}
-					out.EmailFrom = strings.TrimSpace(stored.EmailFrom)
-					out.EmailSMTPHost = strings.TrimSpace(stored.EmailSMTPHost)
-					out.EmailSMTPPort = strings.TrimSpace(stored.EmailSMTPPort)
-					out.EmailAPIKey = strings.TrimSpace(stored.EmailAPIKey)
-				}
-			}
-		}
+	if s.Secrets == nil {
+		return out
 	}
+	var stored runtimeSMSConfig
+	if err := platformcfg.LoadIntegrations(ctx, s.Store, s.Secrets, &stored); err != nil {
+		slog.Error("load SMS/email integrations", "error", err)
+		return out
+	}
+	if stored.SMSProvider != "" {
+		out.SMSProvider = strings.ToLower(strings.TrimSpace(stored.SMSProvider))
+	}
+	if stored.SMSWebhookURL != "" {
+		out.SMSWebhookURL = strings.TrimSpace(stored.SMSWebhookURL)
+	}
+	out.SMSSenderID = strings.TrimSpace(stored.SMSSenderID)
+	out.SMSAPIKey = strings.TrimSpace(stored.SMSAPIKey)
+	if stored.EmailProvider != "" {
+		out.EmailProvider = strings.ToLower(strings.TrimSpace(stored.EmailProvider))
+	}
+	out.EmailFrom = strings.TrimSpace(stored.EmailFrom)
+	out.EmailSMTPHost = strings.TrimSpace(stored.EmailSMTPHost)
+	out.EmailSMTPPort = strings.TrimSpace(stored.EmailSMTPPort)
+	out.EmailAPIKey = strings.TrimSpace(stored.EmailAPIKey)
 	return out
-}
-
-func (s *Service) isSuperAdminIdentifier(ctx context.Context, identifier string) bool {
-	const platformCoID = "00000000-0000-0000-0000-0000000000ff"
-	var ok bool
-	_ = s.Store.WithTenantTx(ctx, platformCoID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `
-			SELECT EXISTS(
-				SELECT 1 FROM users
-				WHERE company_id = $1
-				  AND (phone_e164 = $2 OR (email IS NOT NULL AND LOWER(email) = LOWER($2)))
-				  AND role = 'SUPER_ADMIN'
-				  AND status = 'ACTIVE'
-			)
-		`, platformCoID, identifier).Scan(&ok)
-	})
-	return ok
 }
 
 func (s *Service) deliverViaConfiguredEmail(ctx context.Context, cfg runtimeSMSConfig, toEmail, code string) error {
@@ -339,9 +347,9 @@ func (s *Service) RequestOTP(ctx context.Context, phone string) (*OTPRequestResu
 		phone = strings.ToLower(phone)
 	}
 	smsCfg := s.loadRuntimeSMSConfig(ctx)
-	isSuperAdmin := s.isSuperAdminIdentifier(ctx, phone)
-	allowDummy := s.Cfg.AppEnv == "dev" ||
-		(isSuperAdmin && (strings.EqualFold(os.Getenv("ALLOW_DUMMY_OTP"), "true") || smsCfg.SMSProvider == "dev_console"))
+	// The fixed dev OTP and the hint in the response exist only in explicit dev mode.
+	// There is deliberately no production override (previously super-admins could get one).
+	allowDummy := s.Cfg.IsDev()
 
 	code := s.Cfg.DevOTPBypass
 	if !allowDummy || code == "" {
@@ -351,12 +359,22 @@ func (s *Service) RequestOTP(ctx context.Context, phone string) (*OTPRequestResu
 			return nil, err
 		}
 	}
+	var recent int
+	if err := s.Store.Pool.QueryRow(ctx, `
+		SELECT count(*) FROM otp_challenges WHERE phone_e164 = $1 AND created_at > NOW() - make_interval(secs => $2)
+	`, phone, otpWindow.Seconds()).Scan(&recent); err != nil {
+		return nil, fmt.Errorf("check otp rate: %w", err)
+	}
+	// Local dev and the integration tests sign in many times a minute with the dev code.
+	if recent >= otpMaxRequestsPerWindow && !s.Cfg.IsDev() {
+		return nil, ErrTooManyOTP
+	}
 	challengeID := uuid.NewString()
 	expiresAt := time.Now().UTC().Add(10 * time.Minute)
 	_, err := s.Store.Pool.Exec(ctx, `
 		INSERT INTO otp_challenges (id, phone_e164, otp_hash, purpose, expires_at)
 		VALUES ($1, $2, $3, 'LOGIN', $4)
-	`, challengeID, phone, hashOTP(phone, code), expiresAt)
+	`, challengeID, phone, s.hashOTP(phone, code), expiresAt)
 	if err != nil {
 		return nil, fmt.Errorf("create otp challenge: %w", err)
 	}
@@ -368,8 +386,8 @@ func (s *Service) RequestOTP(ctx context.Context, phone string) (*OTPRequestResu
 		} else if !allowDummy {
 			return nil, errors.New("Email OTP not configured in Admin -> Integrations")
 		}
-	} else if s.SMS != nil {
-		if err := s.SMS.SendOTP(ctx, phone, code); err != nil {
+	} else if sms := s.smsProvider(); sms != nil {
+		if err := sms.SendOTP(ctx, phone, code); err != nil {
 			return nil, fmt.Errorf("deliver otp: %w", err)
 		}
 	} else if smsCfg.SMSProvider != "dev_console" {
@@ -441,7 +459,7 @@ func (s *Service) VerifyOTPAndBind(ctx context.Context, in VerifyOTPInput) (*Log
 	}
 
 	// Validate OTP challenge with attempt lockout (or dev bypass code in dev environment).
-	if !(s.Cfg.AppEnv == "dev" && in.OTPCode == s.Cfg.DevOTPBypass) {
+	if !(s.Cfg.IsDev() && in.OTPCode == s.Cfg.DevOTPBypass) {
 		var chID, storedHash string
 		var attempts int
 		err := s.Store.Pool.QueryRow(ctx, `
@@ -459,7 +477,17 @@ func (s *Service) VerifyOTPAndBind(ctx context.Context, in VerifyOTPInput) (*Log
 		if attempts >= 5 {
 			return nil, fmt.Errorf("%w: otp locked after 5 failed attempts", ErrForbidden)
 		}
-		if storedHash != hashOTP(in.PhoneE164, in.OTPCode) {
+		var recentFailures int
+		if err := s.Store.Pool.QueryRow(ctx, `
+			SELECT COALESCE(SUM(attempts), 0) FROM otp_challenges
+			WHERE phone_e164 = $1 AND created_at > NOW() - make_interval(secs => $2)
+		`, in.PhoneE164, otpWindow.Seconds()).Scan(&recentFailures); err != nil {
+			return nil, fmt.Errorf("check otp failures: %w", err)
+		}
+		if recentFailures >= otpMaxFailuresPerWindow {
+			return nil, ErrTooManyOTP
+		}
+		if !hmac.Equal([]byte(storedHash), []byte(s.hashOTP(in.PhoneE164, in.OTPCode))) {
 			_, _ = s.Store.Pool.Exec(ctx, `UPDATE otp_challenges SET attempts = attempts + 1 WHERE id = $1`, chID)
 			return nil, fmt.Errorf("%w: invalid otp code", ErrUnauthorized)
 		}
@@ -482,59 +510,7 @@ func (s *Service) VerifyOTPAndBind(ctx context.Context, in VerifyOTPInput) (*Log
 			return fmt.Errorf("%w: user status is %s", ErrForbidden, status)
 		}
 
-		// Upsert bound device inside tenant RLS context.
-		var devStatus string
-		err = tx.QueryRow(ctx, `
-			INSERT INTO user_devices (user_id, company_id, device_fingerprint, device_label, status, last_seen_at)
-			VALUES ($1, $2, $3, $4, 'ACTIVE', NOW())
-			ON CONFLICT (user_id, device_fingerprint)
-			DO UPDATE SET last_seen_at = NOW(), device_label = EXCLUDED.device_label
-			RETURNING id::text, status
-		`, out.UserID, companyID, in.DeviceFingerprint, in.DeviceLabel).Scan(&out.DeviceID, &devStatus)
-		if err != nil {
-			return fmt.Errorf("bind device: %w", err)
-		}
-		if devStatus != "ACTIVE" {
-			return fmt.Errorf("%w: device is %s", ErrForbidden, devStatus)
-		}
-
-		out.SessionID = uuid.NewString()
-		tokenJTI := uuid.NewString()
-		refreshJTI := uuid.NewString()
-		refreshExp := time.Now().UTC().Add(30 * 24 * time.Hour)
-		_, err = tx.Exec(ctx, `
-			INSERT INTO user_sessions (id, company_id, user_id, device_id, token_jti, refresh_token_jti, refresh_expires_at, state)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, 'LOGGED_IN')
-		`, out.SessionID, companyID, out.UserID, out.DeviceID, tokenJTI, refreshJTI, refreshExp)
-		if err != nil {
-			return fmt.Errorf("create session: %w", err)
-		}
-
-		_, err = tx.Exec(ctx, `
-			INSERT INTO auth_login_logs (company_id, user_id, device_id, session_id, action, detail)
-			VALUES ($1, $2, $3, $4, 'LOGIN_SUCCESS', $5)
-		`, companyID, out.UserID, out.DeviceID, out.SessionID, "Verified ACTIVE user & bound device "+in.DeviceLabel)
-		if err != nil {
-			return fmt.Errorf("log auth event: %w", err)
-		}
-
-		if err := db.LogAudit(ctx, tx, companyID, out.UserID, "LOGIN_SUCCESS", "USER_SESSION", out.SessionID, map[string]any{
-			"device_id":          out.DeviceID,
-			"device_fingerprint": in.DeviceFingerprint,
-		}); err != nil {
-			return err
-		}
-
-		signed, refreshSigned, expiresInSec, err := s.mintTokens(out.UserID, companyID, out.Role, out.CanManageSync, out.SessionID, out.DeviceID, tokenJTI, refreshJTI, refreshExp)
-		if err != nil {
-			return err
-		}
-		out.AccessToken = signed
-		out.RefreshToken = refreshSigned
-		out.TokenType = "Bearer"
-		out.ExpiresInSec = expiresInSec
-		out.CompanyID = companyID
-		return nil
+		return s.issueSession(ctx, tx, companyID, &out, in.DeviceFingerprint, in.DeviceLabel, "OTP")
 	})
 	if err != nil {
 		return nil, err
@@ -691,18 +667,26 @@ func (s *Service) AuthenticateRequest(r *http.Request) (*Claims, error) {
 		return nil, ErrUnauthorized
 	}
 
-	var sessionState, userStatus, devStatus string
+	// Role and sync permission are read fresh on every request, so a demotion or a
+	// revoked sync delegation takes effect immediately instead of when the token expires.
+	var sessionState, userStatus, devStatus, role string
+	var canSync bool
 	err = s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		return tx.QueryRow(r.Context(), `
-			SELECT us.state, u.status, COALESCE(ud.status, 'ACTIVE')
+			SELECT us.state, u.status, COALESCE(ud.status, 'ACTIVE'), u.role, u.can_manage_sync
 			FROM user_sessions us
 			JOIN users u ON u.id = us.user_id
 			LEFT JOIN user_devices ud ON ud.id = us.device_id
 			WHERE us.id = $1 AND us.token_jti = $2
-		`, claims.SessionID, claims.ID).Scan(&sessionState, &userStatus, &devStatus)
+		`, claims.SessionID, claims.ID).Scan(&sessionState, &userStatus, &devStatus, &role, &canSync)
 	})
 	if err != nil || sessionState != "LOGGED_IN" || userStatus != "ACTIVE" || devStatus != "ACTIVE" {
 		return nil, ErrUnauthorized
+	}
+	// Support sessions keep the scoped role they were granted; normal sessions use the live role.
+	if claims.SupportRequestID == "" {
+		claims.Role = role
+		claims.CanManageSync = canSync
 	}
 	return &claims, nil
 }
@@ -749,4 +733,64 @@ func (s *Service) Logout(ctx context.Context, claims *Claims, pendingWAL int, fo
 			"forced":                force,
 		})
 	})
+}
+
+// issueSession binds the device, opens a session and mints tokens for a user that
+// has already been authenticated (by OTP or passkey). out must carry UserID,
+// Role and CanManageSync; it is completed in place.
+func (s *Service) issueSession(ctx context.Context, tx pgx.Tx, companyID string, out *LoginResponse, fingerprint, label, method string) error {
+	// Upsert bound device inside tenant RLS context.
+	var devStatus string
+	err := tx.QueryRow(ctx, `
+		INSERT INTO user_devices (user_id, company_id, device_fingerprint, device_label, status, last_seen_at)
+		VALUES ($1, $2, $3, $4, 'ACTIVE', NOW())
+		ON CONFLICT (user_id, device_fingerprint)
+		DO UPDATE SET last_seen_at = NOW(), device_label = EXCLUDED.device_label
+		RETURNING id::text, status
+	`, out.UserID, companyID, fingerprint, label).Scan(&out.DeviceID, &devStatus)
+	if err != nil {
+		return fmt.Errorf("bind device: %w", err)
+	}
+	if devStatus != "ACTIVE" {
+		return fmt.Errorf("%w: device is %s", ErrForbidden, devStatus)
+	}
+
+	out.SessionID = uuid.NewString()
+	tokenJTI := uuid.NewString()
+	refreshJTI := uuid.NewString()
+	refreshExp := time.Now().UTC().Add(30 * 24 * time.Hour)
+	_, err = tx.Exec(ctx, `
+		INSERT INTO user_sessions (id, company_id, user_id, device_id, token_jti, refresh_token_jti, refresh_expires_at, state)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, 'LOGGED_IN')
+	`, out.SessionID, companyID, out.UserID, out.DeviceID, tokenJTI, refreshJTI, refreshExp)
+	if err != nil {
+		return fmt.Errorf("create session: %w", err)
+	}
+
+	_, err = tx.Exec(ctx, `
+		INSERT INTO auth_login_logs (company_id, user_id, device_id, session_id, action, detail)
+		VALUES ($1, $2, $3, $4, 'LOGIN_SUCCESS', $5)
+	`, companyID, out.UserID, out.DeviceID, out.SessionID, "Verified ACTIVE user via "+method+" & bound device "+label)
+	if err != nil {
+		return fmt.Errorf("log auth event: %w", err)
+	}
+
+	if err := db.LogAudit(ctx, tx, companyID, out.UserID, "LOGIN_SUCCESS", "USER_SESSION", out.SessionID, map[string]any{
+		"device_id":          out.DeviceID,
+		"device_fingerprint": fingerprint,
+		"method":             method,
+	}); err != nil {
+		return err
+	}
+
+	signed, refreshSigned, expiresInSec, err := s.mintTokens(out.UserID, companyID, out.Role, out.CanManageSync, out.SessionID, out.DeviceID, tokenJTI, refreshJTI, refreshExp)
+	if err != nil {
+		return err
+	}
+	out.AccessToken = signed
+	out.RefreshToken = refreshSigned
+	out.TokenType = "Bearer"
+	out.ExpiresInSec = expiresInSec
+	out.CompanyID = companyID
+	return nil
 }

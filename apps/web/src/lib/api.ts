@@ -168,7 +168,40 @@ export function registerUnauthorizedRefresher(
   unauthorizedRefresher = fn;
 }
 
-export async function apiFetch<T>(
+export const NETWORK_ERROR_MESSAGE =
+  "Can't reach OrderBeat right now. Check your connection and try again.";
+
+// Identical writes still waiting for a response share one request, so a
+// double-click on "Save", "Approve" or "Pay" can never submit twice.
+const inFlightWrites = new Map<string, Promise<unknown>>();
+
+export function apiFetch<T>(
+  path: string,
+  options: RequestInit = {},
+  token?: string
+): Promise<T> {
+  const method = (options.method || "GET").toUpperCase();
+  if (method === "GET" || method === "HEAD") {
+    return apiFetchOnce<T>(path, options, token);
+  }
+  const key = `${method} ${path} ${typeof options.body === "string" ? options.body : ""}`;
+  const pending = inFlightWrites.get(key);
+  if (pending) return pending as Promise<T>;
+  const p = apiFetchOnce<T>(path, options, token).finally(() => inFlightWrites.delete(key));
+  inFlightWrites.set(key, p);
+  return p;
+}
+
+async function send(path: string, options: RequestInit, headers: Headers): Promise<Response> {
+  try {
+    return await fetch(`${API_BASE_URL}${path}`, { ...options, headers, cache: "no-store" });
+  } catch {
+    // fetch only throws when the request never got a response (offline, DNS, server down).
+    throw new ApiError(0, NETWORK_ERROR_MESSAGE);
+  }
+}
+
+async function apiFetchOnce<T>(
   path: string,
   options: RequestInit = {},
   token?: string
@@ -180,11 +213,7 @@ export async function apiFetch<T>(
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
   }
-  let res = await fetch(`${API_BASE_URL}${path}`, {
-    ...options,
-    headers,
-    cache: "no-store",
-  });
+  let res = await send(path, options, headers);
   if (
     res.status === 401 &&
     token &&
@@ -199,11 +228,7 @@ export async function apiFetch<T>(
     const nextToken = await inFlightRefresh;
     if (nextToken) {
       headers.set("Authorization", `Bearer ${nextToken}`);
-      res = await fetch(`${API_BASE_URL}${path}`, {
-        ...options,
-        headers,
-        cache: "no-store",
-      });
+      res = await send(path, options, headers);
     }
   }
   const text = await res.text();

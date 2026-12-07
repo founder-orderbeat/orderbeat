@@ -19,6 +19,7 @@ import (
 	"github.com/orderbeat/backend-api/backend/internal/auth"
 	"github.com/orderbeat/backend-api/backend/internal/db"
 	"github.com/orderbeat/backend-api/backend/internal/licensing"
+	"github.com/orderbeat/backend-api/backend/internal/platformcfg"
 )
 
 const maxTCPArtifactBytes = 20 << 20
@@ -142,7 +143,7 @@ func (s *Server) handleSuperAdminPricing(w http.ResponseWriter, r *http.Request,
 		}
 		tx, err := s.Store.Pool.Begin(r.Context())
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			s.internalError(w, r, err)
 			return
 		}
 		defer func() { _ = tx.Rollback(r.Context()) }()
@@ -167,7 +168,7 @@ func (s *Server) handleSuperAdminPricing(w http.ResponseWriter, r *http.Request,
 				INSERT INTO platform_plan_prices (plan_tier, seat_price_inr_month) VALUES ($1,$2)
 				ON CONFLICT (plan_tier) DO UPDATE SET seat_price_inr_month = EXCLUDED.seat_price_inr_month, updated_at = NOW()
 			`, tier, p.SeatPriceINRMonth); err != nil {
-				writeError(w, http.StatusBadRequest, err.Error())
+				s.clientError(w, r, http.StatusBadRequest, err)
 				return
 			}
 		}
@@ -182,18 +183,18 @@ func (s *Server) handleSuperAdminPricing(w http.ResponseWriter, r *http.Request,
 				ON CONFLICT (pack_code) DO UPDATE SET credit_type = EXCLUDED.credit_type, credits = EXCLUDED.credits,
 					price_inr = EXCLUDED.price_inr, active = EXCLUDED.active
 			`, code, p.CreditType, p.Credits, p.PriceINR, p.Active); err != nil {
-				writeError(w, http.StatusBadRequest, err.Error())
+				s.clientError(w, r, http.StatusBadRequest, err)
 				return
 			}
 		}
 		if err := tx.Commit(r.Context()); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			s.internalError(w, r, err)
 			return
 		}
 	}
 	out, err := s.loadPricing(r)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -256,7 +257,7 @@ func (s *Server) handleSuperAdminUsage(w http.ResponseWriter, r *http.Request, c
 	}
 	pricing, err := s.loadPricing(r)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	seatPrice := map[string]float64{}
@@ -265,7 +266,7 @@ func (s *Server) handleSuperAdminUsage(w http.ResponseWriter, r *http.Request, c
 	}
 	tenants, err := s.listTenantRefs(r)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	since := time.Now().UTC().Add(-time.Duration(days) * 24 * time.Hour)
@@ -286,7 +287,7 @@ func (s *Server) handleSuperAdminUsage(w http.ResponseWriter, r *http.Request, c
 			return nil
 		})
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			s.internalError(w, r, err)
 			return
 		}
 		u.StorageMB = round2(float64(storageBytes) / (1 << 20))
@@ -446,7 +447,7 @@ func (s *Server) handleAdminPayments(w http.ResponseWriter, r *http.Request, cla
 			return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "PAYMENT_SUBMITTED", "TENANT_PAYMENT", p.ID, in)
 		})
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			s.clientError(w, r, http.StatusBadRequest, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, p)
@@ -459,7 +460,7 @@ func (s *Server) handleAdminPayments(w http.ResponseWriter, r *http.Request, cla
 		return err
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
@@ -472,7 +473,7 @@ func (s *Server) handleSuperAdminPayments(w http.ResponseWriter, r *http.Request
 	status := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("status")))
 	tenants, err := s.listTenantRefs(r)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	out := make([]paymentDTO, 0)
@@ -483,7 +484,7 @@ func (s *Server) handleSuperAdminPayments(w http.ResponseWriter, r *http.Request
 			items, err = listPaymentsTx(r, tx, status)
 			return err
 		}); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			s.internalError(w, r, err)
 			return
 		}
 		for i := range items {
@@ -562,7 +563,7 @@ func (s *Server) handleSuperAdminReviewPayment(w http.ResponseWriter, r *http.Re
 		return db.LogAudit(r.Context(), tx, in.CompanyID, "", "PAYMENT_"+in.Decision, "TENANT_PAYMENT", p.ID, in)
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
@@ -627,7 +628,7 @@ func (s *Server) handleAdminBilling(w http.ResponseWriter, r *http.Request, clai
 	}
 	pricing, err := s.loadPricing(r)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	out := map[string]any{"packs": pricing.Packs}
@@ -662,7 +663,7 @@ func (s *Server) handleAdminBilling(w http.ResponseWriter, r *http.Request, clai
 		return rows.Err()
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	out["ai_credit_balance"] = aiBal
@@ -775,13 +776,13 @@ func (s *Server) handleAdminFeatureFlags(w http.ResponseWriter, r *http.Request,
 			return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "TENANT_MODULE_TOGGLED", "FEATURE_FLAG", in.FlagKey, in)
 		})
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			s.clientError(w, r, http.StatusBadRequest, err)
 			return
 		}
 	}
 	defs, err := s.loadFlagDefs(r)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	var eff map[string]bool
@@ -791,7 +792,7 @@ func (s *Server) handleAdminFeatureFlags(w http.ResponseWriter, r *http.Request,
 		return err
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"flags": eff, "definitions": defs})
@@ -850,18 +851,18 @@ func (s *Server) handleSuperAdminFeatureFlags(w http.ResponseWriter, r *http.Req
 			})
 		}
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			s.clientError(w, r, http.StatusBadRequest, err)
 			return
 		}
 	}
 	defs, err := s.loadFlagDefs(r)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	tenants, err := s.listTenantRefs(r)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	type tenantFlags struct {
@@ -883,7 +884,7 @@ func (s *Server) handleSuperAdminFeatureFlags(w http.ResponseWriter, r *http.Req
 			tf.TallySyncConfig = loadTallySyncLicenseTx(r.Context(), tx, t.ID, tf.Flags["tally_sync"])
 			return nil
 		}); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			s.internalError(w, r, err)
 			return
 		}
 		items = append(items, tf)
@@ -970,7 +971,7 @@ func (s *Server) handleSuperAdminTCPBuilds(w http.ResponseWriter, r *http.Reques
 	}
 	rows, err := s.Store.Pool.Query(r.Context(), `SELECT `+tcpCols+` FROM tcp_builds ORDER BY created_at DESC LIMIT 100`)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	defer rows.Close()
@@ -978,7 +979,7 @@ func (s *Server) handleSuperAdminTCPBuilds(w http.ResponseWriter, r *http.Reques
 	for rows.Next() {
 		var b tcpBuildDTO
 		if err := scanTCP(rows, &b); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			s.internalError(w, r, err)
 			return
 		}
 		out = append(out, b)
@@ -1055,7 +1056,7 @@ func (s *Server) handleSuperAdminTenantOTAChannel(w http.ResponseWriter, r *http
 		return nil
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"company_id": companyID, "ota_channel": in.Channel})
@@ -1088,7 +1089,7 @@ func (s *Server) respondLatestTDL(w http.ResponseWriter, r *http.Request, compan
 	})
 	rows, err := s.Store.Pool.Query(r.Context(), `SELECT `+tcpCols+` FROM tcp_builds WHERE channel <> 'REVOKED' ORDER BY created_at DESC LIMIT 50`)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	builds := make([]tcpBuildDTO, 0)
@@ -1096,7 +1097,7 @@ func (s *Server) respondLatestTDL(w http.ResponseWriter, r *http.Request, compan
 		var b tcpBuildDTO
 		if err := scanTCP(rows, &b); err != nil {
 			rows.Close()
-			writeError(w, http.StatusInternalServerError, err.Error())
+			s.internalError(w, r, err)
 			return
 		}
 		builds = append(builds, b)
@@ -1179,7 +1180,8 @@ func resolveUpdatedSecret(incoming, existing string) string {
 	return trimmed
 }
 
-func (s *Server) loadPlatformIntegrations(r *http.Request, companyID string) platformIntegrationsDTO {
+// mergeIntegrations layers saved settings over the environment defaults.
+func (s *Server) mergeIntegrations(stored platformIntegrationsDTO) platformIntegrationsDTO {
 	out := platformIntegrationsDTO{
 		AIProvider:      s.Cfg.AIProvider,
 		GeminiAPIKey:    s.Cfg.GeminiAPIKey,
@@ -1192,79 +1194,76 @@ func (s *Server) loadPlatformIntegrations(r *http.Request, companyID string) pla
 		SMSProvider:     "dev_console",
 		SMSWebhookURL:   s.Cfg.SMSWebhookURL,
 		WAProvider:      "disabled",
+		EmailProvider:   "disabled",
 	}
 	if s.Cfg.SMSWebhookURL != "" {
 		out.SMSProvider = "webhook"
 	}
-	var ledgerRaw []byte
-	_ = s.Store.WithTenantTx(r.Context(), companyID, func(tx pgx.Tx) error {
-		return tx.QueryRow(r.Context(), `SELECT COALESCE(ledger_mappings, '{}'::jsonb) FROM company_policies WHERE company_id = $1`, companyID).Scan(&ledgerRaw)
-	})
-	ledgerMap := map[string]any{}
-	if len(ledgerRaw) > 0 && json.Unmarshal(ledgerRaw, &ledgerMap) == nil {
-		if rawInt, ok := ledgerMap["_platform_integrations"]; ok {
-			if b, err := json.Marshal(rawInt); err == nil {
-				var stored platformIntegrationsDTO
-				if json.Unmarshal(b, &stored) == nil {
-					if stored.AIProvider != "" {
-						out.AIProvider = stored.AIProvider
-					}
-					if stored.GeminiAPIKey != "" {
-						out.GeminiAPIKey = stored.GeminiAPIKey
-					}
-					if stored.GeminiModel != "" {
-						out.GeminiModel = stored.GeminiModel
-					}
-					if stored.OpenAIAPIKey != "" {
-						out.OpenAIAPIKey = stored.OpenAIAPIKey
-					}
-					if stored.OpenAIBaseURL != "" {
-						out.OpenAIBaseURL = stored.OpenAIBaseURL
-					}
-					if stored.OpenAIModel != "" {
-						out.OpenAIModel = stored.OpenAIModel
-					}
-					if stored.AnthropicAPIKey != "" {
-						out.AnthropicAPIKey = stored.AnthropicAPIKey
-					}
-					if stored.AnthropicModel != "" {
-						out.AnthropicModel = stored.AnthropicModel
-					}
-					if stored.SMSProvider != "" {
-						out.SMSProvider = stored.SMSProvider
-					}
-					if stored.SMSWebhookURL != "" {
-						out.SMSWebhookURL = stored.SMSWebhookURL
-					}
-					out.SMSSenderID = stored.SMSSenderID
-					out.SMSAPIKey = stored.SMSAPIKey
-					if stored.WAProvider != "" {
-						out.WAProvider = stored.WAProvider
-					}
-					out.WAPhoneNumberID = stored.WAPhoneNumberID
-					out.WAEndpointURL = stored.WAEndpointURL
-					out.WAAccessToken = stored.WAAccessToken
-					if stored.EmailProvider != "" {
-						out.EmailProvider = stored.EmailProvider
-					} else {
-						out.EmailProvider = "disabled"
-					}
-					out.EmailFrom = stored.EmailFrom
-					out.EmailSMTPHost = stored.EmailSMTPHost
-					out.EmailSMTPPort = stored.EmailSMTPPort
-					out.EmailAPIKey = stored.EmailAPIKey
-				}
-			}
+	set := func(dst *string, v string) {
+		if v != "" {
+			*dst = v
 		}
 	}
+	set(&out.AIProvider, stored.AIProvider)
+	set(&out.GeminiAPIKey, stored.GeminiAPIKey)
+	set(&out.GeminiModel, stored.GeminiModel)
+	set(&out.OpenAIAPIKey, stored.OpenAIAPIKey)
+	set(&out.OpenAIBaseURL, stored.OpenAIBaseURL)
+	set(&out.OpenAIModel, stored.OpenAIModel)
+	set(&out.AnthropicAPIKey, stored.AnthropicAPIKey)
+	set(&out.AnthropicModel, stored.AnthropicModel)
+	set(&out.SMSProvider, stored.SMSProvider)
+	set(&out.SMSWebhookURL, stored.SMSWebhookURL)
+	set(&out.WAProvider, stored.WAProvider)
+	set(&out.EmailProvider, stored.EmailProvider)
+	out.SMSSenderID = stored.SMSSenderID
+	out.SMSAPIKey = stored.SMSAPIKey
+	out.WAPhoneNumberID = stored.WAPhoneNumberID
+	out.WAEndpointURL = stored.WAEndpointURL
+	out.WAAccessToken = stored.WAAccessToken
+	out.EmailFrom = stored.EmailFrom
+	out.EmailSMTPHost = stored.EmailSMTPHost
+	out.EmailSMTPPort = stored.EmailSMTPPort
+	out.EmailAPIKey = stored.EmailAPIKey
 	return out
+}
+
+func (s *Server) loadPlatformIntegrations(r *http.Request) (platformIntegrationsDTO, error) {
+	var stored platformIntegrationsDTO
+	if s.Secrets == nil {
+		return s.mergeIntegrations(stored), errors.New("SECRETS_ENCRYPTION_KEY is not configured")
+	}
+	if err := platformcfg.LoadIntegrations(r.Context(), s.Store, s.Secrets, &stored); err != nil {
+		return s.mergeIntegrations(stored), err
+	}
+	return s.mergeIntegrations(stored), nil
+}
+
+// applyIntegrations swaps the live AI and SMS providers. It never mutates s.Cfg,
+// which other requests read concurrently.
+func (s *Server) applyIntegrations(in platformIntegrationsDTO) {
+	live := s.Cfg
+	live.AIProvider = in.AIProvider
+	live.GeminiAPIKey, live.GeminiModel = in.GeminiAPIKey, in.GeminiModel
+	live.OpenAIAPIKey, live.OpenAIBaseURL, live.OpenAIModel = in.OpenAIAPIKey, in.OpenAIBaseURL, in.OpenAIModel
+	live.AnthropicAPIKey, live.AnthropicModel = in.AnthropicAPIKey, in.AnthropicModel
+	s.AI.SetProvider(selectAIProvider(live))
+	if in.SMSProvider == "webhook" && strings.TrimSpace(in.SMSWebhookURL) != "" {
+		s.Auth.SetSMS(&auth.WebhookSMSProvider{WebhookURL: strings.TrimSpace(in.SMSWebhookURL), Client: &http.Client{Timeout: 5 * time.Second}})
+	} else {
+		s.Auth.SetSMS(nil)
+	}
 }
 
 func (s *Server) handleSuperAdminIntegrations(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
 	if !requireSuperAdmin(w, claims) {
 		return
 	}
-	cur := s.loadPlatformIntegrations(r, claims.CompanyID)
+	cur, err := s.loadPlatformIntegrations(r)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
 	if r.Method == http.MethodPut {
 		var in platformIntegrationsDTO
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
@@ -1290,15 +1289,7 @@ func (s *Server) handleSuperAdminIntegrations(w http.ResponseWriter, r *http.Req
 			in.EmailProvider = "disabled"
 		}
 		err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
-			var ledgerRaw []byte
-			_ = tx.QueryRow(r.Context(), `SELECT COALESCE(ledger_mappings, '{}'::jsonb) FROM company_policies WHERE company_id = $1`, claims.CompanyID).Scan(&ledgerRaw)
-			ledgerMap := map[string]any{}
-			if len(ledgerRaw) > 0 {
-				_ = json.Unmarshal(ledgerRaw, &ledgerMap)
-			}
-			ledgerMap["_platform_integrations"] = in
-			raw, _ := json.Marshal(ledgerMap)
-			if _, err := tx.Exec(r.Context(), `UPDATE company_policies SET ledger_mappings = $2::jsonb, updated_at = NOW() WHERE company_id = $1`, claims.CompanyID, string(raw)); err != nil {
+			if err := platformcfg.SaveIntegrations(r.Context(), tx, s.Secrets, in); err != nil {
 				return err
 			}
 			return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "PLATFORM_INTEGRATIONS_UPDATED", "INTEGRATIONS", claims.CompanyID, map[string]string{
@@ -1308,27 +1299,12 @@ func (s *Server) handleSuperAdminIntegrations(w http.ResponseWriter, r *http.Req
 			})
 		})
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			s.internalError(w, r, err)
 			return
 		}
 
 		// Hot-swap live AI and SMS providers without restarting the server.
-		s.Cfg.AIProvider = in.AIProvider
-		s.Cfg.GeminiAPIKey = in.GeminiAPIKey
-		s.Cfg.GeminiModel = in.GeminiModel
-		s.Cfg.OpenAIAPIKey = in.OpenAIAPIKey
-		s.Cfg.OpenAIBaseURL = in.OpenAIBaseURL
-		s.Cfg.OpenAIModel = in.OpenAIModel
-		s.Cfg.AnthropicAPIKey = in.AnthropicAPIKey
-		s.Cfg.AnthropicModel = in.AnthropicModel
-		s.AI.Provider = selectAIProvider(s.Cfg)
-
-		s.Cfg.SMSWebhookURL = in.SMSWebhookURL
-		if in.SMSProvider == "webhook" && strings.TrimSpace(in.SMSWebhookURL) != "" {
-			s.Auth.SMS = &auth.WebhookSMSProvider{WebhookURL: strings.TrimSpace(in.SMSWebhookURL), Client: &http.Client{Timeout: 5 * time.Second}}
-		} else {
-			s.Auth.SMS = nil
-		}
+		s.applyIntegrations(in)
 		cur = in
 	}
 
@@ -1398,7 +1374,7 @@ func (s *Server) handleSupportRequests(w http.ResponseWriter, r *http.Request, c
 			return db.LogAudit(r.Context(), tx, in.CompanyID, "", "SUPPORT_ACCESS_REQUESTED", "SUPPORT_REQUEST", reqID, in)
 		})
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			s.clientError(w, r, http.StatusBadRequest, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{"id": reqID, "status": "PENDING"})
@@ -1415,7 +1391,7 @@ func (s *Server) handleSupportRequests(w http.ResponseWriter, r *http.Request, c
 		LIMIT 50
 	`)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	defer rows.Close()
@@ -1423,7 +1399,7 @@ func (s *Server) handleSupportRequests(w http.ResponseWriter, r *http.Request, c
 	for rows.Next() {
 		var it supportRequestDTO
 		if err := rows.Scan(&it.ID, &it.CompanyID, &it.LegalName, &it.WorkspaceCode, &it.SupportUserID, &it.SupportUserName, &it.Reason, &it.AccessScope, &it.DurationHours, &it.Status, &it.ExpiresAt, &it.CreatedAt); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			s.internalError(w, r, err)
 			return
 		}
 		items = append(items, it)
@@ -1467,7 +1443,7 @@ func (s *Server) handleSupportEnterTenant(w http.ResponseWriter, r *http.Request
 	ttl := time.Until(expiresAt)
 	tok, expSec, err := s.Auth.MintSupportSessionToken(companyID, claims.UserID, scopedRole, reqID, ttl)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	_ = s.Store.WithTenantTx(r.Context(), companyID, func(tx pgx.Tx) error {
@@ -1509,7 +1485,7 @@ func (s *Server) handleAdminSupportRequests(w http.ResponseWriter, r *http.Reque
 		LIMIT 25
 	`, claims.CompanyID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	defer rows.Close()
@@ -1517,7 +1493,7 @@ func (s *Server) handleAdminSupportRequests(w http.ResponseWriter, r *http.Reque
 	for rows.Next() {
 		var it supportRequestDTO
 		if err := rows.Scan(&it.ID, &it.CompanyID, &it.LegalName, &it.WorkspaceCode, &it.SupportUserID, &it.SupportUserName, &it.Reason, &it.AccessScope, &it.DurationHours, &it.Status, &it.ExpiresAt, &it.CreatedAt); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			s.internalError(w, r, err)
 			return
 		}
 		items = append(items, it)
@@ -1586,7 +1562,7 @@ func (s *Server) handleAdminDecideSupportRequest(w http.ResponseWriter, r *http.
 		}
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": reqID, "action": action})
@@ -1656,7 +1632,7 @@ func (s *Server) handlePublicDemoRequest(w http.ResponseWriter, r *http.Request)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, 'WEBSITE', 'NEW')
 	`, id, in.Name, in.Company, in.Phone, in.TallySetup, in.Notes, ip)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	_, _ = s.Store.Pool.Exec(r.Context(), `
@@ -1696,7 +1672,7 @@ func (s *Server) handleSuperAdminDemoRequests(w http.ResponseWriter, r *http.Req
 		LIMIT 100
 	`)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	defer rows.Close()
@@ -1718,7 +1694,7 @@ func (s *Server) handleSuperAdminDemoRequests(w http.ResponseWriter, r *http.Req
 	for rows.Next() {
 		var it demoReqDTO
 		if err := rows.Scan(&it.ID, &it.Name, &it.Company, &it.Phone, &it.TallySetup, &it.Notes, &it.SourceIP, &it.Source, &it.AssignedTo, &it.NextFollowUp, &it.Status, &it.CreatedAt); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			s.internalError(w, r, err)
 			return
 		}
 		items = append(items, it)
@@ -1777,7 +1753,7 @@ func (s *Server) handleSuperAdminCreateDemoRequest(w http.ResponseWriter, r *htt
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'NEW')
 	`, id, in.Name, in.Company, in.Phone, in.TallySetup, in.Notes, clientIP(r), in.Source, in.AssignedTo, in.NextFollowUp)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	_, _ = s.Store.Pool.Exec(r.Context(), `
@@ -1832,7 +1808,7 @@ func (s *Server) handleSuperAdminUpdateDemoRequest(w http.ResponseWriter, r *htt
 		UPDATE demo_requests SET status = $2, assigned_to = $3, next_follow_up = $4 WHERE id = $1
 	`, id, nextStatus, nextAssigned, nextFollow)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
 	var actorName string
@@ -1898,7 +1874,7 @@ func (s *Server) handleDemoLeadTimeline(w http.ResponseWriter, r *http.Request, 
 			VALUES ($1, $2, $3, $4, $5, $6)
 		`, id, leadID, claims.UserID, actorName, actType, in.Note)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			s.clientError(w, r, http.StatusBadRequest, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{"id": id})
@@ -1913,7 +1889,7 @@ func (s *Server) handleDemoLeadTimeline(w http.ResponseWriter, r *http.Request, 
 		LIMIT 100
 	`, leadID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	defer rows.Close()
@@ -1931,7 +1907,7 @@ func (s *Server) handleDemoLeadTimeline(w http.ResponseWriter, r *http.Request, 
 	for rows.Next() {
 		var it actDTO
 		if err := rows.Scan(&it.ID, &it.LeadID, &it.ActorName, &it.ActivityType, &it.StageFrom, &it.StageTo, &it.Note, &it.CreatedAt); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			s.internalError(w, r, err)
 			return
 		}
 		items = append(items, it)
@@ -1991,7 +1967,7 @@ func (s *Server) handlePlatformTeam(w http.ResponseWriter, r *http.Request, clai
 			return db.LogAudit(r.Context(), tx, platformCompanyID, claims.UserID, "PLATFORM_TEAM_ADDED", "USER", id, in)
 		})
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			s.clientError(w, r, http.StatusBadRequest, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{"id": id, "role": in.Role, "status": "ACTIVE"})
@@ -2010,7 +1986,7 @@ func (s *Server) handlePlatformTeam(w http.ResponseWriter, r *http.Request, clai
 		return qErr
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	type teamRow struct {
@@ -2028,7 +2004,7 @@ func (s *Server) handlePlatformTeam(w http.ResponseWriter, r *http.Request, clai
 		for rows.Next() {
 			var it teamRow
 			if err := rows.Scan(&it.ID, &it.FullName, &it.PhoneE164, &it.Email, &it.Role, &it.Status, &it.CreatedAt); err != nil {
-				writeError(w, http.StatusInternalServerError, err.Error())
+				s.internalError(w, r, err)
 				return
 			}
 			items = append(items, it)
@@ -2086,7 +2062,7 @@ func (s *Server) handlePlatformTeamUpdate(w http.ResponseWriter, r *http.Request
 		if strings.Contains(err.Error(), "forbidden") {
 			code = http.StatusForbidden
 		}
-		writeError(w, code, err.Error())
+		s.clientError(w, r, code, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": targetID, "updated": true})
@@ -2149,7 +2125,7 @@ func (s *Server) handlePlatformLicenseRequests(w http.ResponseWriter, r *http.Re
 				})
 			})
 			if err != nil {
-				writeError(w, http.StatusBadRequest, err.Error())
+				s.clientError(w, r, http.StatusBadRequest, err)
 				return
 			}
 		}
@@ -2172,7 +2148,7 @@ func (s *Server) handlePlatformLicenseRequests(w http.ResponseWriter, r *http.Re
 			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 		`, reqID, in.CompanyID, claims.UserID, actorName, claims.Role, in.RequestType, in.Days, strings.TrimSpace(in.Reason), status, decidedByID, decidedByName, appliedExp, decidedAt)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			s.clientError(w, r, http.StatusBadRequest, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{"id": reqID, "status": status, "applied_expires_at": appliedExp})
@@ -2190,7 +2166,7 @@ func (s *Server) handlePlatformLicenseRequests(w http.ResponseWriter, r *http.Re
 		LIMIT 100
 	`)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	defer rows.Close()
@@ -2214,7 +2190,7 @@ func (s *Server) handlePlatformLicenseRequests(w http.ResponseWriter, r *http.Re
 	for rows.Next() {
 		var it lrDTO
 		if err := rows.Scan(&it.ID, &it.CompanyID, &it.LegalName, &it.WorkspaceCode, &it.RequestedByName, &it.RequestedByRole, &it.RequestType, &it.Days, &it.Reason, &it.Status, &it.DecidedByName, &it.DecisionNote, &it.AppliedExpiresAt, &it.CreatedAt); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			s.internalError(w, r, err)
 			return
 		}
 		items = append(items, it)
@@ -2294,7 +2270,7 @@ func (s *Server) handlePlatformDecideLicenseRequest(w http.ResponseWriter, r *ht
 			})
 		})
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			s.internalError(w, r, err)
 			return
 		}
 	}
@@ -2304,7 +2280,7 @@ func (s *Server) handlePlatformDecideLicenseRequest(w http.ResponseWriter, r *ht
 		WHERE id = $1
 	`, reqID, nextStatus, claims.UserID, actorName, strings.TrimSpace(in.Note), appliedExp)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": reqID, "status": nextStatus, "applied_expires_at": appliedExp})

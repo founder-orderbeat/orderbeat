@@ -392,7 +392,8 @@ export default function SuperAdminPage() {
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
                 <Building2 className="h-4 w-4 text-teal-700" /> Provisioned Workspaces (
-                {filteredTenants.length})
+                {filteredTenants.filter((t) => !t.is_platform_hq).length} customers
+                {filteredTenants.some((t) => t.is_platform_hq) ? " + OrderBeat HQ" : ""})
               </div>
               <input
                 value={search}

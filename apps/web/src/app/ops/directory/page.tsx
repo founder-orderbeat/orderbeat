@@ -4,7 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Printer, X } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
-import { DirectoryTab } from "@/components/ops/DirectoryTab";
+import { DirectoryTab, DirTab } from "@/components/ops/DirectoryTab";
+import { firstLoadError, LoadErrorBanner } from "@/components/LoadErrorBanner";
 import { useAuth } from "@/lib/auth-context";
 import { apiFetch, fmtINR, Party, StockBatch, StockItem, Voucher, VoucherDetail } from "@/lib/api";
 
@@ -24,6 +25,8 @@ export default function OpsDirectoryPage() {
   const [itemOffset, setItemOffset] = useState(0);
   const [itemTotal, setItemTotal] = useState(0);
   const [orderOffset, setOrderOffset] = useState(0);
+  const [activeTab, setActiveTab] = useState<DirTab>("orders");
+  const [loadError, setLoadError] = useState("");
   const [orderTotal, setOrderTotal] = useState(0);
   const [invoiceTotal, setInvoiceTotal] = useState(0);
   const [receiptTotal, setReceiptTotal] = useState(0);
@@ -68,6 +71,7 @@ export default function OpsDirectoryPage() {
       setItemTotal(it.value.total ?? it.value.items?.length ?? 0);
     }
     if (bt.status === "fulfilled") setBatches(bt.value.items || []);
+    setLoadError(firstLoadError([p, it, bt, so, inv, rcp]));
 
     const combined: Voucher[] = [];
     if (so.status === "fulfilled") {
@@ -124,6 +128,7 @@ export default function OpsDirectoryPage() {
     >
       {session && (
         <div className="no-print space-y-4">
+          <LoadErrorBanner message={loadError} onRetry={() => void load()} />
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
             <DirectoryTab
               token={session.access_token}
@@ -141,10 +146,12 @@ export default function OpsDirectoryPage() {
               onPrintVoucher={(id) => void openPrintSheet(id)}
               onRefresh={() => void load()}
               onToast={showToast}
+              onTabChange={setActiveTab}
             />
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 text-xs text-slate-600">
+              {activeTab === "orders" && (
               <div className="flex items-center gap-2">
-                <span className="font-semibold">Sales Orders:</span>
+                <span className="font-semibold">Sales orders:</span>
                 <span>{orderTotal === 0 ? "0" : `${orderOffset + 1}-${Math.min(orderOffset + PAGE_SIZE, orderTotal)} of ${orderTotal}`}</span>
                 <button
                   disabled={orderOffset === 0}
@@ -157,8 +164,10 @@ export default function OpsDirectoryPage() {
                   className="rounded border border-slate-200 px-2 py-0.5 disabled:opacity-40"
                 >Next</button>
               </div>
+              )}
+              {activeTab === "parties" && (
               <div className="flex items-center gap-2">
-                <span className="font-semibold">Parties:</span>
+                <span className="font-semibold">Customers:</span>
                 <span>{partyTotal === 0 ? "0" : `${partyOffset + 1}-${Math.min(partyOffset + PAGE_SIZE, partyTotal)} of ${partyTotal}`}</span>
                 <button
                   disabled={partyOffset === 0}
@@ -171,6 +180,8 @@ export default function OpsDirectoryPage() {
                   className="rounded border border-slate-200 px-2 py-0.5 disabled:opacity-40"
                 >Next</button>
               </div>
+              )}
+              {activeTab === "items" && (
               <div className="flex items-center gap-2">
                 <span className="font-semibold">Items:</span>
                 <span>{itemTotal === 0 ? "0" : `${itemOffset + 1}-${Math.min(itemOffset + PAGE_SIZE, itemTotal)} of ${itemTotal}`}</span>
@@ -185,6 +196,7 @@ export default function OpsDirectoryPage() {
                   className="rounded border border-slate-200 px-2 py-0.5 disabled:opacity-40"
                 >Next</button>
               </div>
+              )}
             </div>
           </div>
 

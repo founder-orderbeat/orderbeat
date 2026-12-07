@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"log/slog"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -19,6 +21,9 @@ import (
 	"github.com/orderbeat/backend-api/backend/internal/auth"
 	"github.com/orderbeat/backend-api/backend/internal/config"
 	"github.com/orderbeat/backend-api/backend/internal/db"
+	"github.com/orderbeat/backend-api/backend/internal/media"
+	"github.com/orderbeat/backend-api/backend/internal/platformcfg"
+	"github.com/orderbeat/backend-api/backend/internal/secrets"
 	"github.com/orderbeat/backend-api/backend/internal/licensing"
 )
 
@@ -30,6 +35,8 @@ type Server struct {
 	LicensePubKey  ed25519.PublicKey
 	LicensePrivKey ed25519.PrivateKey
 	Mux            *http.ServeMux
+	Secrets        *secrets.Box
+	Media          media.Store
 }
 
 func NewServer(cfg config.Config, store *db.Store) *Server {
@@ -48,12 +55,13 @@ func NewServer(cfg config.Config, store *db.Store) *Server {
 			}
 		}
 	}
-	if cfg.AppEnv == "dev" && len(privKey) == 0 && len(pubKey) == 0 {
+	if cfg.IsDev() && len(privKey) == 0 && len(pubKey) == 0 {
 		if genPub, genPriv, err := ed25519.GenerateKey(rand.Reader); err == nil {
 			pubKey = genPub
 			privKey = genPriv
 		}
 	}
+	trustProxyHeaders = cfg.TrustProxyHeaders
 	provider := selectAIProvider(cfg)
 	s := &Server{
 		Cfg:            cfg,
@@ -64,8 +72,37 @@ func NewServer(cfg config.Config, store *db.Store) *Server {
 		LicensePrivKey: privKey,
 		Mux:            http.NewServeMux(),
 	}
+	box, err := cfg.SecretsBox()
+	if err != nil {
+		// Validate() already refuses to start production without a key; this only
+		// happens in a misconfigured non-dev test setup.
+		slog.Error("secrets encryption unavailable; stored provider keys will not load", "error", err)
+	}
+	s.Secrets = box
+	s.Media = newMediaStore(cfg)
+	s.Auth.Secrets = box
+	s.applyStoredIntegrations()
 	s.registerRoutes()
 	return s
+}
+
+// applyStoredIntegrations encrypts any legacy plain-text provider keys and switches
+// the live AI/SMS providers to what the super-admin saved, so saved keys survive restarts.
+func (s *Server) applyStoredIntegrations() {
+	if s.Secrets == nil || s.Store == nil || s.Store.Pool == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := platformcfg.SealLegacyPlaintext(ctx, s.Store, s.Secrets); err != nil {
+		slog.Error("encrypt legacy integration secrets", "error", err)
+	}
+	var stored platformIntegrationsDTO
+	if err := platformcfg.LoadIntegrations(ctx, s.Store, s.Secrets, &stored); err != nil {
+		slog.Error("load stored integrations", "error", err)
+		return
+	}
+	s.applyIntegrations(s.mergeIntegrations(stored))
 }
 
 func selectAIProvider(cfg config.Config) ai.Provider {
@@ -143,7 +180,7 @@ func (s *Server) registerRoutes() {
 
 	s.Mux.HandleFunc("POST /v1/shifts/start", s.requireAuth(s.handleShiftStart))
 	s.Mux.HandleFunc("POST /v1/shifts/end", s.requireAuth(s.handleShiftEnd))
-	s.Mux.HandleFunc("GET /v1/presence", s.requireAuth(s.handlePresence))
+	s.Mux.HandleFunc("GET /v1/presence", s.requireAuth(requireRoles(rolesManagers, s.handlePresence)))
 	s.Mux.HandleFunc("POST /v1/presence/ping", s.requireAuth(s.handlePresencePing))
 	s.Mux.HandleFunc("GET /v1/presence/map", s.requireAuth(s.handlePresenceMap))
 	s.Mux.HandleFunc("GET /v1/targets", s.requireAuth(s.handleTargets))
@@ -152,7 +189,7 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("POST /v1/pjp/requests", s.requireAuth(s.handlePJPRequests))
 	s.Mux.HandleFunc("POST /v1/pjp/requests/{id}/decide", s.requireAuth(s.handleDecidePJPRequest))
 	s.Mux.HandleFunc("GET /v1/pjp/adherence", s.requireAuth(s.handleBeatAdherence))
-	s.Mux.HandleFunc("GET /v1/reports/csv", s.requireAuth(s.handleReportCSV))
+	s.Mux.HandleFunc("GET /v1/reports/csv", s.requireAuth(requireRoles(rolesBackOffice, s.handleReportCSV)))
 	s.Mux.HandleFunc("GET /v1/expenses", s.requireAuth(s.handleExpenses))
 	s.Mux.HandleFunc("POST /v1/expenses", s.requireAuth(s.handleExpenses))
 	s.Mux.HandleFunc("POST /v1/expenses/{id}/decide", s.requireAuth(s.handleDecideExpense))
@@ -164,12 +201,12 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("POST /v1/chat/messages", s.requireAuth(s.handleTeamChatMessages))
 
 	s.Mux.HandleFunc("GET /v1/parties", s.requireAuth(s.handleListParties))
-	s.Mux.HandleFunc("POST /v1/parties", s.requireAuth(s.handleCreateParty))
+	s.Mux.HandleFunc("POST /v1/parties", s.requireAuth(requireRoles(rolesCustomers, s.handleCreateParty)))
 	s.Mux.HandleFunc("GET /v1/items", s.requireAuth(s.handleListItems))
-	s.Mux.HandleFunc("POST /v1/items", s.requireAuth(s.handleCreateItem))
+	s.Mux.HandleFunc("POST /v1/items", s.requireAuth(requireRoles(rolesMasters, s.handleCreateItem)))
 	s.Mux.HandleFunc("GET /v1/batches", s.requireAuth(s.handleListBatches))
 	s.Mux.HandleFunc("GET /v1/master-aliases", s.requireAuth(s.handleListAliases))
-	s.Mux.HandleFunc("POST /v1/master-aliases", s.requireAuth(s.handleCreateAlias))
+	s.Mux.HandleFunc("POST /v1/master-aliases", s.requireAuth(requireSyncManager(s.handleCreateAlias)))
 
 	s.Mux.HandleFunc("GET /v1/vouchers", s.requireAuth(s.handleListVouchers))
 	s.Mux.HandleFunc("GET /v1/vouchers/{id}", s.requireAuth(s.handleGetVoucherDetail))
@@ -178,21 +215,21 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("POST /v1/vouchers/{id}/hold", s.requireAuth(s.handleHoldVoucher))
 	s.Mux.HandleFunc("POST /v1/receipts", s.requireAuth(s.handleCreateReceipt))
 	s.Mux.HandleFunc("POST /v1/visits", s.requireAuth(s.handleLogVisit))
-	s.Mux.HandleFunc("POST /v1/deliveries/pod", s.requireAuth(s.handleDeliveryPOD))
-	s.Mux.HandleFunc("POST /v1/deliveries/van-eod", s.requireAuth(s.handleVanEOD))
+	s.Mux.HandleFunc("POST /v1/deliveries/pod", s.requireAuth(requireRoles(rolesDelivery, s.handleDeliveryPOD)))
+	s.Mux.HandleFunc("POST /v1/deliveries/van-eod", s.requireAuth(requireRoles(rolesDelivery, s.handleVanEOD)))
 	s.Mux.HandleFunc("POST /v1/expenses/{id}/review", s.requireAuth(s.handleReviewExpense))
 
 	s.Mux.HandleFunc("POST /v1/routes/optimize", s.requireAuth(s.handleOptimizeRoute))
 	s.Mux.HandleFunc("GET /v1/territories", s.requireAuth(s.handleTerritories))
-	s.Mux.HandleFunc("POST /v1/territories", s.requireAuth(s.handleTerritories))
+	s.Mux.HandleFunc("POST /v1/territories", s.requireAuth(requireRoles(rolesManagers, s.handleTerritories)))
 	s.Mux.HandleFunc("GET /v1/vans", s.requireAuth(s.handleVans))
-	s.Mux.HandleFunc("POST /v1/vans", s.requireAuth(s.handleVans))
+	s.Mux.HandleFunc("POST /v1/vans", s.requireAuth(requireRoles(rolesManagers, s.handleVans)))
 	s.Mux.HandleFunc("GET /v1/routes", s.requireAuth(s.handleRoutes))
-	s.Mux.HandleFunc("POST /v1/routes", s.requireAuth(s.handleRoutes))
-	s.Mux.HandleFunc("POST /v1/routes/reassign", s.requireAuth(s.handleRouteReassign))
-	s.Mux.HandleFunc("PUT /v1/routes/{id}/stops", s.requireAuth(s.handleSaveRouteStops))
-	s.Mux.HandleFunc("GET /v1/invoices/irn", s.requireAuth(s.handleListIRNs))
-	s.Mux.HandleFunc("POST /v1/invoices/{id}/irn-cancel", s.requireAuth(s.handleIRNCancelOrCreditNote))
+	s.Mux.HandleFunc("POST /v1/routes", s.requireAuth(requireRoles(rolesManagers, s.handleRoutes)))
+	s.Mux.HandleFunc("POST /v1/routes/reassign", s.requireAuth(requireRoles(rolesManagers, s.handleRouteReassign)))
+	s.Mux.HandleFunc("PUT /v1/routes/{id}/stops", s.requireAuth(requireRoles(rolesManagers, s.handleSaveRouteStops)))
+	s.Mux.HandleFunc("GET /v1/invoices/irn", s.requireAuth(requireRoles(rolesFinance, s.handleListIRNs)))
+	s.Mux.HandleFunc("POST /v1/invoices/{id}/irn-cancel", s.requireAuth(requireRoles(rolesFinance, s.handleIRNCancelOrCreditNote)))
 	s.Mux.HandleFunc("GET /v1/analytics/summary", s.requireAuth(s.handleAnalyticsSummary))
 	s.Mux.HandleFunc("GET /v1/analytics/routes", s.requireAuth(s.handleAnalyticsRoutes))
 	s.Mux.HandleFunc("GET /v1/analytics/timeseries", s.requireAuth(s.handleAnalyticsTimeseries))
@@ -201,10 +238,15 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("DELETE /v1/analytics/pins/{id}", s.requireAuth(s.handleDeleteAnalyticsPin))
 	s.Mux.HandleFunc("GET /v1/sync/bootstrap", s.requireAuth(s.handleSyncBootstrap))
 	s.Mux.HandleFunc("POST /v1/media/upload", s.requireAuth(s.handleMediaUpload))
+	s.Mux.HandleFunc("GET /v1/media/{key...}", s.requireAuth(s.handleMediaGet))
 	s.Mux.HandleFunc("GET /v1/audit-events", s.requireAuth(s.handleAuditEvents))
-	s.Mux.HandleFunc("GET /v1/auth/logs", s.requireAuth(s.handleAuthLogs))
-	s.Mux.HandleFunc("GET /v1/auth/passkeys", s.requireAuth(s.handlePasskeys))
-	s.Mux.HandleFunc("POST /v1/auth/passkeys", s.requireAuth(s.handlePasskeys))
+	s.Mux.HandleFunc("GET /v1/auth/logs", s.requireAuth(requireRoles(rolesAdminOnly, s.handleAuthLogs)))
+	s.Mux.HandleFunc("GET /v1/auth/passkeys", s.requireAuth(s.handleListPasskeys))
+	s.Mux.HandleFunc("POST /v1/auth/passkeys/register/begin", s.requireAuth(s.handlePasskeyRegisterBegin))
+	s.Mux.HandleFunc("POST /v1/auth/passkeys/register/finish", s.requireAuth(s.handlePasskeyRegisterFinish))
+	s.Mux.HandleFunc("DELETE /v1/auth/passkeys/{id}", s.requireAuth(s.handleDeletePasskey))
+	s.Mux.HandleFunc("POST /v1/auth/passkeys/login/begin", s.handlePasskeyLoginBegin)
+	s.Mux.HandleFunc("POST /v1/auth/passkeys/login/finish", s.handlePasskeyLoginFinish)
 	s.Mux.HandleFunc("GET /v1/super-admin/tenants", s.requireAuth(s.handleSuperAdminTenants))
 	s.Mux.HandleFunc("POST /v1/super-admin/tenants", s.requireAuth(s.handleSuperAdminTenants))
 	s.Mux.HandleFunc("PATCH /v1/super-admin/tenants", s.requireAuth(s.handleSuperAdminTenants))
@@ -240,17 +282,18 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("GET /v1/agent/tdl/builds/{id}/artifact", s.handleAgentTDLArtifact)
 	s.Mux.HandleFunc("GET /v1/admin/tdl/latest", s.requireAuth(s.handleAdminTDLLatest))
 	s.Mux.HandleFunc("GET /v1/admin/tdl/builds/{id}/artifact", s.requireAuth(s.handleAdminTDLArtifact))
-	s.Mux.HandleFunc("GET /v1/admin/license", s.requireAuth(s.handleGetLicense))
+	s.Mux.HandleFunc("GET /v1/admin/license", s.requireAuth(requireRoles(rolesAdminOnly, s.handleGetLicense)))
 	s.Mux.HandleFunc("POST /v1/admin/license", s.requireAuth(s.handleUploadLicense))
 	s.Mux.HandleFunc("GET /v1/admin/policies", s.requireAuth(s.handleAdminPolicies))
 	s.Mux.HandleFunc("PUT /v1/admin/policies", s.requireAuth(s.handleAdminPolicies))
 	s.Mux.HandleFunc("GET /v1/admin/users", s.requireAuth(s.handleAdminUsers))
 	s.Mux.HandleFunc("POST /v1/admin/users", s.requireAuth(s.handleAdminUsers))
 	s.Mux.HandleFunc("PATCH /v1/admin/users/{id}", s.requireAuth(s.handleAdminPatchUser))
+	s.Mux.HandleFunc("POST /v1/admin/users/assign-manager", s.requireAuth(requireRoles(rolesAdminOnly, s.handleAdminAssignManager)))
 	s.Mux.HandleFunc("GET /v1/admin/agent-keys", s.requireAuth(s.handleAgentKeys))
 	s.Mux.HandleFunc("POST /v1/admin/agent-keys", s.requireAuth(s.handleAgentKeys))
 	s.Mux.HandleFunc("POST /v1/admin/agent-keys/{id}/revoke", s.requireAuth(s.handleRevokeAgentKey))
-	s.Mux.HandleFunc("GET /v1/admin/devices", s.requireAuth(s.handleAdminDevices))
+	s.Mux.HandleFunc("GET /v1/admin/devices", s.requireAuth(requireRoles(rolesAdminOnly, s.handleAdminDevices)))
 	s.Mux.HandleFunc("POST /v1/admin/devices/{id}/revoke", s.requireAuth(s.handleRevokeDevice))
 	s.Mux.HandleFunc("POST /v1/admin/fy-split", s.requireAuth(s.handleAdminFYSplit))
 	s.Mux.HandleFunc("GET /v1/admin/companies", s.requireAuth(s.handleAdminCompanies))
@@ -266,20 +309,20 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("POST /v1/sync/pull", s.handleSyncPull)
 	s.Mux.HandleFunc("POST /v1/sync/halt", s.handleSyncHalt)
 	s.Mux.HandleFunc("POST /v1/sync/resume", s.requireAuth(s.handleSyncResume))
-	s.Mux.HandleFunc("GET /v1/sync/watermarks", s.requireAuth(s.handleSyncWatermarks))
-	s.Mux.HandleFunc("GET /v1/sync/conflicts", s.requireAuth(s.handleListConflicts))
+	s.Mux.HandleFunc("GET /v1/sync/watermarks", s.requireAuth(requireSyncManager(s.handleSyncWatermarks)))
+	s.Mux.HandleFunc("GET /v1/sync/conflicts", s.requireAuth(requireSyncManager(s.handleListConflicts)))
 	s.Mux.HandleFunc("POST /v1/sync/conflicts/{id}/resolve", s.requireAuth(s.handleResolveConflict))
-	s.Mux.HandleFunc("GET /v1/sync/dlq", s.requireAuth(s.handleListDLQ))
+	s.Mux.HandleFunc("GET /v1/sync/dlq", s.requireAuth(requireSyncManager(s.handleListDLQ)))
 	s.Mux.HandleFunc("POST /v1/sync/dlq/{id}/retry", s.requireAuth(s.handleRetryDLQ))
 	s.Mux.HandleFunc("POST /v1/sync/vouchers/idempotent", s.handleIdempotentVoucherSync)
-	s.Mux.HandleFunc("POST /v1/ai/drafts/sales-order", s.handleAIDraftOrder)
+	s.Mux.HandleFunc("POST /v1/ai/drafts/sales-order", s.requireAuth(s.handleAIDraftOrder))
 	s.Mux.HandleFunc("POST /v1/ai/drafts/receipt", s.requireAuth(s.handleAIDraftReceipt))
-	s.Mux.HandleFunc("GET /v1/ai/proposals", s.requireAuth(s.handleAIProposals))
-	s.Mux.HandleFunc("POST /v1/ai/proposals/{id}/commit", s.requireAuth(s.handleCommitAIProposal))
+	s.Mux.HandleFunc("GET /v1/ai/proposals", s.requireAuth(requireBackOfficeOrSync(s.handleAIProposals)))
+	s.Mux.HandleFunc("POST /v1/ai/proposals/{id}/commit", s.requireAuth(requireBackOfficeOrSync(s.handleCommitAIProposal)))
 	s.Mux.HandleFunc("GET /v1/ai/growth-suggestions", s.requireAuth(s.handleAIGrowthSuggestions))
-	s.Mux.HandleFunc("POST /v1/ai/sync-triage", s.requireAuth(s.handleAISyncTriage))
+	s.Mux.HandleFunc("POST /v1/ai/sync-triage", s.requireAuth(requireSyncManager(s.handleAISyncTriage)))
 	s.Mux.HandleFunc("POST /v1/ai/analytics/query", s.requireAuth(s.handleAIAnalyticsQuery))
-	s.Mux.HandleFunc("GET /v1/ai/usage", s.requireAuth(s.handleAIUsage))
+	s.Mux.HandleFunc("GET /v1/ai/usage", s.requireAuth(requireRoles(rolesManagers, s.handleAIUsage)))
 }
 
 type authedHandler func(w http.ResponseWriter, r *http.Request, claims *auth.Claims)
@@ -301,20 +344,10 @@ func (s *Server) requireAuth(fn authedHandler) http.HandlerFunc {
 	}
 }
 
+// handleHealth is a liveness check: it answers without touching the database and
+// reveals nothing about tenants. Use /readyz to check the database connection.
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	var latestAlterID int64 = 48963
-	var lastUpdated string
-	_ = s.Store.Pool.QueryRow(r.Context(), `
-		SELECT COALESCE(MAX(last_alter_id), 48963), COALESCE(TO_CHAR(MAX(updated_at), 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '')
-		FROM sync_stream_watermarks
-	`).Scan(&latestAlterID, &lastUpdated)
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"status":          "ok",
-		"service":         "orderbeat-backend-api",
-		"latest_alter_id": latestAlterID,
-		"last_heartbeat":  lastUpdated,
-	})
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "service": "orderbeat-backend-api"})
 }
 
 func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
@@ -362,8 +395,12 @@ func (s *Server) handleOTPRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := s.Auth.RequestOTP(r.Context(), body.PhoneE164)
+	if errors.Is(err, auth.ErrTooManyOTP) {
+		s.clientError(w, r, http.StatusTooManyRequests, err)
+		return
+	}
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
@@ -381,7 +418,10 @@ func (s *Server) handleOTPVerify(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, auth.ErrForbidden) {
 			code = http.StatusForbidden
 		}
-		writeError(w, code, err.Error())
+		if errors.Is(err, auth.ErrTooManyOTP) {
+			code = http.StatusTooManyRequests
+		}
+		s.clientError(w, r, code, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
@@ -402,7 +442,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request, claims *au
 			})
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "LOGGED_OUT"})
@@ -447,7 +487,7 @@ func (s *Server) handleShiftStart(w http.ResponseWriter, r *http.Request, claims
 		return err
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"shift_id": shiftID, "status": "SHIFT_ACTIVE"})
@@ -469,7 +509,7 @@ func (s *Server) handleShiftEnd(w http.ResponseWriter, r *http.Request, claims *
 		return err
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "SHIFT_ENDED"})
@@ -542,7 +582,7 @@ func (s *Server) handleListParties(w http.ResponseWriter, r *http.Request, claim
 		return rows.Err()
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "limit": limit, "offset": offset})
@@ -591,7 +631,7 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, claims 
 		return rows.Err()
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "limit": limit, "offset": offset})
@@ -622,6 +662,16 @@ func (s *Server) handleListVouchers(w http.ResponseWriter, r *http.Request, clai
 	items := make([]voucherDTO, 0)
 	var total int
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		// Reps see their own vouchers and managers their team's. Delivery and warehouse
+		// staff keep the full list because they dispatch every rep's invoices.
+		var scopeArg any
+		if claims.Role == RoleFieldRep || claims.Role == RoleSalesMgr {
+			scope, err := resolveDataScope(r.Context(), tx, claims)
+			if err != nil {
+				return err
+			}
+			scopeArg = scope.Arg()
+		}
 		if err := tx.QueryRow(r.Context(), `
 			SELECT count(*)
 			FROM vouchers v
@@ -632,7 +682,8 @@ func (s *Server) handleListVouchers(w http.ResponseWriter, r *http.Request, clai
 			  AND ($4 = '' OR v.sync_status = $4)
 			  AND ($5 = '' OR v.workflow_state = $5)
 			  AND ($6 = '' OR LOWER(v.voucher_number) LIKE '%' || LOWER($6) || '%' OR LOWER(COALESCE(p.name,'')) LIKE '%' || LOWER($6) || '%')
-		`, fromDate, toDate, vType, syncStatus, wfState, searchQ).Scan(&total); err != nil {
+			  AND ($7::text[] IS NULL OR v.created_by::text = ANY($7::text[]))
+		`, fromDate, toDate, vType, syncStatus, wfState, searchQ, scopeArg).Scan(&total); err != nil {
 			return err
 		}
 		rows, err := tx.Query(r.Context(), `
@@ -646,8 +697,9 @@ func (s *Server) handleListVouchers(w http.ResponseWriter, r *http.Request, clai
 			  AND ($4 = '' OR v.sync_status = $4)
 			  AND ($5 = '' OR v.workflow_state = $5)
 			  AND ($6 = '' OR LOWER(v.voucher_number) LIKE '%' || LOWER($6) || '%' OR LOWER(COALESCE(p.name,'')) LIKE '%' || LOWER($6) || '%')
+			  AND ($9::text[] IS NULL OR v.created_by::text = ANY($9::text[]))
 			ORDER BY v.voucher_date DESC, v.created_at DESC LIMIT $7 OFFSET $8
-		`, fromDate, toDate, vType, syncStatus, wfState, searchQ, limit, offset)
+		`, fromDate, toDate, vType, syncStatus, wfState, searchQ, limit, offset, scopeArg)
 		if err != nil {
 			return err
 		}
@@ -662,7 +714,7 @@ func (s *Server) handleListVouchers(w http.ResponseWriter, r *http.Request, clai
 		return rows.Err()
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "limit": limit, "offset": offset})
@@ -726,7 +778,7 @@ func (s *Server) handleUploadLicense(w http.ResponseWriter, r *http.Request, cla
 	}
 	p, err := licensing.VerifyToken(s.LicensePubKey, body.Token)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
 	if p.CompanyID != "" && p.CompanyID != claims.CompanyID {
@@ -735,7 +787,7 @@ func (s *Server) handleUploadLicense(w http.ResponseWriter, r *http.Request, cla
 	}
 	status, evalErr := licensing.EvaluateStatus(*p, time.Now().UTC(), time.Time{})
 	if evalErr != nil {
-		writeError(w, http.StatusForbidden, evalErr.Error())
+		s.clientError(w, r, http.StatusForbidden, evalErr)
 		return
 	}
 	entJSON, _ := json.Marshal(p.Entitlements)
@@ -770,7 +822,7 @@ func (s *Server) handleUploadLicense(w http.ResponseWriter, r *http.Request, cla
 		})
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -814,7 +866,7 @@ func (s *Server) handleSyncHeartbeat(w http.ResponseWriter, r *http.Request) {
 		`, hb.CompanyID, hb.LastAlterID).Scan(&latest)
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	log.Printf("[SYNC_HEARTBEAT] company=%s guid=%s alter_id=%d", hb.CompanyID, hb.CompanyGUID, latest)
@@ -935,7 +987,7 @@ func (s *Server) handleIdempotentVoucherSync(w http.ResponseWriter, r *http.Requ
 		})
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -956,4 +1008,21 @@ func errString(err error) string {
 		return ""
 	}
 	return err.Error()
+}
+
+// newMediaStore picks S3 when MEDIA_S3_BUCKET is set. Production without a bucket
+// still starts (so a deploy does not hard-fail) but logs loudly, because local
+// files are lost whenever the container is replaced.
+func newMediaStore(cfg config.Config) media.Store {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	st, err := media.New(ctx, cfg.MediaS3Bucket, cfg.MediaS3Prefix, cfg.MediaDir)
+	if err != nil {
+		slog.Error("media S3 unavailable, falling back to local disk", "error", err)
+		return &media.LocalStore{Dir: cfg.MediaDir}
+	}
+	if !cfg.IsDev() && cfg.MediaS3Bucket == "" {
+		slog.Warn("MEDIA_S3_BUCKET is not set: uploaded photos are stored on local disk and will be lost on redeploy", "dir", cfg.MediaDir)
+	}
+	return st
 }

@@ -65,21 +65,85 @@ describe("Mobile 72h Offline WAL Queue", () => {
     expect(seenHeaders[0]).toBe("mob-test-1");
   });
 
-  it("prunes entries expired beyond 72 hours", async () => {
+  it("never deletes unsynced work, even after 72 hours offline", async () => {
     const storage = new MemoryWalStorage();
     const wal = new WalQueue(storage);
     const t0 = 1_700_000_000_000;
 
-    await wal.enqueue({
-      opType: "VISIT",
-      endpoint: "/v1/visits",
-      summary: "Stale visit",
-      payload: {},
-      nowMs: t0,
-    });
-
+    await wal.enqueue({ opType: "VISIT", endpoint: "/v1/visits", summary: "Old visit", payload: {}, appSyncTxnId: "old-1", nowMs: t0 });
     const after73h = t0 + 73 * 60 * 60 * 1000;
-    const res = await wal.flush("http://127.0.0.1:8080", "tok", fetch, after73h);
-    expect(res.remaining).toBe(0);
+    const offline: typeof fetch = async () => {
+      throw new TypeError("Network request failed");
+    };
+    const res = await wal.flush("http://127.0.0.1:8080", "tok", offline, after73h);
+    expect(res.remaining).toBe(1);
+    expect((await wal.needsAttention(after73h)).map((e) => e.appSyncTxnId)).toEqual(["old-1"]);
+  });
+
+  it("cleans up synced history after 72 hours", async () => {
+    const storage = new MemoryWalStorage();
+    const wal = new WalQueue(storage);
+    const t0 = 1_700_000_000_000;
+    await wal.enqueue({ opType: "ORDER", endpoint: "/v1/orders", summary: "Done", payload: {}, appSyncTxnId: "done-1", nowMs: t0 });
+    const ok: typeof fetch = async () => new Response("{}", { status: 201 });
+    await wal.flush("http://127.0.0.1:8080", "tok", ok, t0 + 1000);
+    expect((await wal.list()).length).toBe(1);
+    await wal.flush("http://127.0.0.1:8080", "tok", ok, t0 + 73 * 60 * 60 * 1000);
+    expect((await wal.list()).length).toBe(0);
+  });
+
+  it("refreshes an expired token once and keeps work queued if refresh fails", async () => {
+    const t0 = 1_700_000_000_000;
+    const seen: string[] = [];
+    const server: typeof fetch = async (_url, init) => {
+      const auth = ((init?.headers || {}) as Record<string, string>)["Authorization"];
+      seen.push(auth);
+      return new Response("{}", { status: auth === "Bearer fresh" ? 201 : 401 });
+    };
+
+    const ok = new WalQueue(new MemoryWalStorage());
+    await ok.enqueue({ opType: "ORDER", endpoint: "/v1/orders", summary: "A", payload: {}, appSyncTxnId: "a", nowMs: t0 });
+    const res = await ok.flush("http://x", { getToken: () => "stale", refresh: async () => "fresh" }, server, t0);
+    expect(res.synced).toBe(1);
+    expect(seen).toEqual(["Bearer stale", "Bearer fresh"]);
+
+    const stuck = new WalQueue(new MemoryWalStorage());
+    await stuck.enqueue({ opType: "ORDER", endpoint: "/v1/orders", summary: "B", payload: {}, appSyncTxnId: "b", nowMs: t0 });
+    const res2 = await stuck.flush("http://x", { getToken: () => "stale", refresh: async () => null }, server, t0);
+    expect(res2.authRequired).toBe(true);
+    expect(res2.failed).toBe(0);
+    expect(res2.remaining).toBe(1);
+  });
+
+  it("marks server-rejected items FAILED and lets the user retry them", async () => {
+    const t0 = 1_700_000_000_000;
+    const wal = new WalQueue(new MemoryWalStorage());
+    await wal.enqueue({ opType: "ORDER", endpoint: "/v1/orders", summary: "Bad", payload: {}, appSyncTxnId: "bad", nowMs: t0 });
+    const reject: typeof fetch = async () => new Response('{"error":"credit limit"}', { status: 422 });
+    const res = await wal.flush("http://x", "tok", reject, t0);
+    expect(res.failed).toBe(1);
+    expect((await wal.needsAttention(t0)).length).toBe(1);
+    await wal.retry("bad");
+    expect(await wal.pendingCount()).toBe(1);
+  });
+});
+
+describe("Order preview money", () => {
+  it("splits odd-paise tax exactly and does not drift across many lines", () => {
+    // ₹5.61 at 18% = ₹1.0098 -> ₹1.01 tax, split 0.51 + 0.50
+    const one = computeOrderPreview({
+      lines: [{ sku: "A", name: "A", boxes: 1, unitRate: 5.61, gstRate: 18 }],
+      slabs: [], companyStateCode: "29", partyStateCode: "29", creditLimit: 0, openDue: 0,
+    });
+    expect(one.totalTax).toBe(1.01);
+    expect(one.cgst + one.sgst).toBeCloseTo(one.totalTax, 10);
+    expect(one.cgst).toBe(0.51);
+
+    const many = computeOrderPreview({
+      lines: Array.from({ length: 100 }, (_, i) => ({ sku: `S${i}`, name: "x", boxes: 3, unitRate: 0.1, gstRate: 5 })),
+      slabs: [], companyStateCode: "29", partyStateCode: "27", creditLimit: 0, openDue: 0,
+    });
+    expect(many.subtotal).toBe(30);
+    expect(many.grandTotal).toBe(many.subtotal + many.totalTax);
   });
 });
