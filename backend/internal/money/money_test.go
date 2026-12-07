@@ -30,7 +30,12 @@ func TestLineAmountLoosePieces(t *testing.T) {
 	if got := Paise(-150).String(); got != "-1.50" {
 		t.Fatalf("negative format = %s", got)
 	}
-	if FromRupees(14.16) != 1416 || FromRupees(0.285).Percent(100) != 29 {
-		t.Fatal("rounding at the edge")
+	// Amounts arrive from NUMERIC(14,2) columns, so at most two decimals.
+	if FromRupees(14.16) != 1416 || FromRupees(0.29) != 29 || FromRupees(1234567.89) != 123456789 {
+		t.Fatal("rupee to paise conversion")
+	}
+	// Half-paise tax rounds away from zero: 18% of ₹0.25 = 4.5 paise -> 5.
+	if got := FromRupees(0.25).Percent(18); got != 5 {
+		t.Fatalf("half-paise rounding = %d", got)
 	}
 }
