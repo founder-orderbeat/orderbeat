@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { MapPin, BarChart3, Pin, Trash2, ArrowUp, ArrowDown, X } from "lucide-react";
-import { apiFetch, fmtINR } from "@/lib/api";
+import { apiFetch, fmtINR, Party } from "@/lib/api";
 import { RouteItem } from "./TeamAndFleetTab";
 
 export interface TerritoryItem {
@@ -43,12 +43,14 @@ export function RoutesTab({
   token,
   routes,
   territories,
+  parties = [],
   onRefresh,
   onToast,
 }: {
   token: string;
   routes: RouteItem[];
   territories: TerritoryItem[];
+  parties?: Party[];
   onRefresh: () => void;
   onToast: (m: string) => void;
 }) {
@@ -58,8 +60,53 @@ export function RoutesTab({
   const [stops, setStops] = useState<RouteStop[]>([]);
   const [routeId, setRouteId] = useState(routes[0]?.id || "");
 
-  const cities = Array.from(new Set(["Bengaluru", "Mysuru", ...territories.map((t) => t.city_name)]));
+  useEffect(() => {
+    if (!routeId && routes[0]?.id) {
+      setRouteId(routes[0].id);
+    }
+  }, [routeId, routes]);
+
+  const cities = Array.from(
+    new Set([
+      "Bengaluru",
+      "Mysuru",
+      ...territories.map((t) => t.city_name),
+      ...parties.map((p) => p.city_name).filter(Boolean),
+    ])
+  );
   const cityAreas = territories.filter((t) => t.city_name === city);
+  const cityParties = parties.filter((p) => p.city_name === city);
+  const areaNames = Array.from(
+    new Set([
+      ...cityAreas.map((a) => a.area_name),
+      ...cityParties.map((p) => p.area_name).filter(Boolean),
+    ])
+  );
+
+  // Geo-plot bounds for SVG map
+  const geoParties = cityParties.filter(
+    (p) => typeof p.geo_lat === "number" && typeof p.geo_lng === "number" && p.geo_lat !== 0 && p.geo_lng !== 0
+  );
+  const lats = geoParties.map((p) => p.geo_lat as number);
+  const lngs = geoParties.map((p) => p.geo_lng as number);
+  const minLat = lats.length ? Math.min(...lats) : 12.9;
+  const maxLat = lats.length ? Math.max(...lats) : 13.0;
+  const minLng = lngs.length ? Math.min(...lngs) : 77.5;
+  const maxLng = lngs.length ? Math.max(...lngs) : 77.7;
+  const latSpan = Math.max(maxLat - minLat, 0.008);
+  const lngSpan = Math.max(maxLng - minLng, 0.008);
+
+  const projectPoint = (lat: number, lng: number) => {
+    const x = 40 + ((lng - minLng) / lngSpan) * 320;
+    const y = 175 - ((lat - minLat) / latSpan) * 140;
+    return { x, y };
+  };
+
+  const stopOrderMap = new Map(stops.map((s, idx) => [s.party_id, idx + 1]));
+  const orderedGeoPoints = stops
+    .map((s) => geoParties.find((p) => p.id === s.party_id))
+    .filter((p): p is Party => Boolean(p))
+    .map((p) => projectPoint(p.geo_lat as number, p.geo_lng as number));
 
   async function addTerritoryNode(e: React.FormEvent) {
     e.preventDefault();
@@ -131,7 +178,7 @@ export function RoutesTab({
   return (
     <div className="space-y-4">
       <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs">
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
             <MapPin className="h-4 w-4 text-teal-700" /> Territory Mind-Map (City &rarr; Area &rarr; Stops)
           </div>
@@ -140,30 +187,183 @@ export function RoutesTab({
               value={newArea}
               onChange={(e) => setNewArea(e.target.value)}
               placeholder={`+ New Area in ${city}`}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1"
+              className="w-48 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 sm:w-56"
             />
-            <button type="submit" className="rounded-lg bg-[#0f2744] px-2.5 py-1 font-semibold text-white">
+            <button type="submit" className="rounded-lg bg-[#0f2744] px-3 py-1.5 font-semibold text-white">
               + Add Node
             </button>
           </form>
         </div>
+
         <div className="flex flex-wrap gap-2">
-          {cities.map((c) => (
-            <button
-              key={c}
-              onClick={() => setCity(c)}
-              className={`rounded-lg px-3 py-1 font-semibold ${city === c ? "bg-teal-700 text-white" : "border border-slate-300 bg-white text-slate-700"}`}
-            >
-              {c}
-            </button>
-          ))}
+          {cities.map((c) => {
+            const count = parties.filter((p) => p.city_name === c).length;
+            return (
+              <button
+                key={c}
+                onClick={() => setCity(c)}
+                className={`rounded-lg px-3 py-1.5 font-semibold transition ${
+                  city === c ? "bg-teal-700 text-white" : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                }`}
+              >
+                {c} {count > 0 ? `(${count})` : ""}
+              </button>
+            );
+          })}
         </div>
-        <div className="mt-2 flex flex-wrap gap-2">
-          {cityAreas.map((a) => (
-            <span key={a.id} className="rounded-md border border-teal-200 bg-teal-50 px-2.5 py-1 font-mono text-[11px] text-teal-800">
-              {a.city_name} &rarr; {a.area_name} {a.default_van_label ? `(${a.default_van_label})` : ""}
-            </span>
-          ))}
+
+        <div className="mt-4 grid gap-4 lg:grid-cols-5">
+          {/* Interactive City -> Area -> Stops Mind-Map Tree */}
+          <div className="rounded-xl border border-slate-200 bg-white p-4 lg:col-span-3">
+            <div className="mb-3 flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f2744] px-3 py-1.5 font-bold text-white">
+                {city}
+              </span>
+              <span className="text-[11px] text-slate-500">
+                {areaNames.length} area(s) &middot; {cityParties.length} outlet(s)
+              </span>
+            </div>
+
+            {areaNames.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 text-center text-slate-500">
+                No areas mapped in {city} yet. Use <strong>+ Add Node</strong> above to create an area.
+              </div>
+            ) : (
+              <div className="space-y-3 border-l-2 border-teal-200 pl-4">
+                {areaNames.map((areaName) => {
+                  const ter = cityAreas.find((a) => a.area_name === areaName);
+                  const areaOutlets = cityParties.filter((p) => p.area_name === areaName);
+                  return (
+                    <div key={areaName} className="relative rounded-xl border border-teal-200 bg-teal-50/40 p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 font-bold text-teal-900">
+                          <span>{areaName}</span>
+                          {ter?.default_van_label && (
+                            <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[10px] font-semibold text-teal-700 border border-teal-200">
+                              {ter.default_van_label}
+                            </span>
+                          )}
+                        </div>
+                        <span className="font-mono text-[11px] text-teal-700">
+                          {areaOutlets.length} stop(s)
+                        </span>
+                      </div>
+
+                      {areaOutlets.length === 0 ? (
+                        <div className="mt-2 text-[11px] text-slate-500">
+                          No outlets assigned to {areaName} yet.
+                        </div>
+                      ) : (
+                        <div className="mt-2.5 grid gap-2 border-l-2 border-teal-300 pl-3 sm:grid-cols-2">
+                          {areaOutlets.map((p) => {
+                            const seq = stopOrderMap.get(p.id);
+                            return (
+                              <div
+                                key={p.id}
+                                className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2"
+                              >
+                                <div className="min-w-0">
+                                  <div className="truncate font-semibold text-[#0f2744]">{p.name}</div>
+                                  <div className="font-mono text-[10px] text-slate-500">
+                                    Recency: {p.days_since_order}d &middot; Due: {fmtINR(p.open_due)}
+                                  </div>
+                                </div>
+                                {seq ? (
+                                  <span className="shrink-0 rounded-full bg-teal-700 px-2 py-0.5 font-mono text-[10px] font-bold text-white">
+                                    #{seq}
+                                  </span>
+                                ) : (
+                                  <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
+                                    150m
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Geo Coordinate & Route Sequence Plot */}
+          <div className="rounded-xl border border-slate-200 bg-white p-4 lg:col-span-2">
+            <div className="mb-2 flex items-center justify-between">
+              <div className="font-bold text-[#0f2744]">Outlet Geo &amp; Route Plot ({city})</div>
+              <span className="font-mono text-[10px] text-slate-500">
+                {geoParties.length} pinned
+              </span>
+            </div>
+            {geoParties.length === 0 ? (
+              <div className="flex h-48 items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50 text-center text-[11px] text-slate-500">
+                No GPS coordinates for outlets in {city}.
+              </div>
+            ) : (
+              <svg viewBox="0 0 400 210" className="h-48 w-full rounded-lg border border-slate-100 bg-slate-50">
+                <line x1="20" y1="55" x2="380" y2="55" stroke="#e2e8f0" strokeDasharray="3 3" />
+                <line x1="20" y1="105" x2="380" y2="105" stroke="#e2e8f0" strokeDasharray="3 3" />
+                <line x1="20" y1="155" x2="380" y2="155" stroke="#e2e8f0" strokeDasharray="3 3" />
+                <line x1="100" y1="15" x2="100" y2="195" stroke="#e2e8f0" strokeDasharray="3 3" />
+                <line x1="200" y1="15" x2="200" y2="195" stroke="#e2e8f0" strokeDasharray="3 3" />
+                <line x1="300" y1="15" x2="300" y2="195" stroke="#e2e8f0" strokeDasharray="3 3" />
+
+                {orderedGeoPoints.length > 1 && (
+                  <polyline
+                    fill="none"
+                    stroke="#0d6e6e"
+                    strokeWidth="2.5"
+                    strokeDasharray="5 4"
+                    points={orderedGeoPoints.map((pt) => `${pt.x},${pt.y}`).join(" ")}
+                  />
+                )}
+
+                {geoParties.map((p) => {
+                  const pt = projectPoint(p.geo_lat as number, p.geo_lng as number);
+                  const seq = stopOrderMap.get(p.id);
+                  return (
+                    <g key={p.id}>
+                      <circle
+                        cx={pt.x}
+                        cy={pt.y}
+                        r={seq ? 9 : 7}
+                        fill={seq ? "#0d6e6e" : "#0f2744"}
+                        stroke="#ffffff"
+                        strokeWidth="2"
+                      />
+                      {seq && (
+                        <text
+                          x={pt.x}
+                          y={pt.y + 3}
+                          textAnchor="middle"
+                          fontSize="9"
+                          fontWeight="700"
+                          fill="#ffffff"
+                        >
+                          {seq}
+                        </text>
+                      )}
+                      <text
+                        x={pt.x}
+                        y={pt.y - 12}
+                        textAnchor="middle"
+                        fontSize="10"
+                        fontWeight="600"
+                        fill="#0f2744"
+                      >
+                        {p.name.length > 22 ? p.name.slice(0, 20) + "…" : p.name}
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
+            )}
+            <p className="mt-2 text-[11px] text-slate-500">
+              Click <strong>Auto-Optimize Route</strong> below to sequence stops and trace the delivery path.
+            </p>
+          </div>
         </div>
       </div>
 

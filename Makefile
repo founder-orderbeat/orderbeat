@@ -1,7 +1,7 @@
 PSQL ?= /opt/homebrew/opt/postgresql@16/bin/psql
 DB_NAME ?= orderbeat_dev
 
-.PHONY: migrate seed test-go test-web test-mobile test-all dev-api dev-agent dev-web dev-mobile dev-mock-tally
+.PHONY: migrate seed test-go test-web test-mobile test-all dev-api dev-agent dev-web dev-mobile dev-mock-tally build-agent-windows
 
 migrate:
 	$(PSQL) -h 127.0.0.1 -d $(DB_NAME) -v ON_ERROR_STOP=1 \
@@ -31,6 +31,9 @@ dev-api:
 
 dev-agent:
 	cd agent-lan && TALLY_HTTP_URL="http://127.0.0.1:9000" CLOUD_API_URL="http://127.0.0.1:8080" go run .
+
+build-agent-windows:
+	mkdir -p dist && cd agent-lan && GOOS=windows GOARCH=amd64 go build -o ../dist/agent-lan.exe .
 
 dev-web:
 	cd apps/web && npm run dev

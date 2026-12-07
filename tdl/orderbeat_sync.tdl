@@ -1,0 +1,346 @@
+;; ============================================================================
+;; OrderBeat (Project Quicksilver) — TallyPrime TDL Integration Source
+;; Compile in TallyPrime Developer -> Build TCP -> upload to Super-Admin OTA
+;; ============================================================================
+
+[System: UDF]
+    OrderBeatSyncTxnID   : String   : 4001
+    OrderBeatOrigin      : String   : 4002
+    OrderBeatAlterID     : Number   : 4003
+    OrderBeatWSCode      : String   : 4004
+    OrderBeatCloudURL    : String   : 4005
+    OrderBeatAgentToken  : String   : 4006
+
+[Variable: OrderBeatMinAlterID]
+    Type       : Number
+    Persistent : No
+
+[Variable: OrderBeatIncludedVouchers]
+    Type       : String
+    Persistent : Yes
+
+[Variable: OrderBeatIncludedLedgers]
+    Type       : String
+    Persistent : Yes
+
+[Variable: OrderBeatIncludedStockGroups]
+    Type       : String
+    Persistent : Yes
+
+[System: Variable]
+    OrderBeatMinAlterID          : 0
+    OrderBeatIncludedVouchers    : ""
+    OrderBeatIncludedLedgers     : ""
+    OrderBeatIncludedStockGroups : ""
+
+;; ----------------------------------------------------------------------------
+;; Gateway of Tally Menu Entry & Status Report
+;; ----------------------------------------------------------------------------
+[#Menu: Gateway of Tally]
+    Add : Item : Before : @@locQuit : "OrderBeat Sync Status" : Display : OrderBeat Sync Report
+
+[Report: OrderBeat Sync Report]
+    Title   : "OrderBeat · TallyPrime Sync Binding"
+    Form    : OrderBeat Sync Form
+
+[Form: OrderBeat Sync Form]
+    Parts       : OrderBeat Sync Header, OrderBeat Sync Details
+    Buttons     : OrderBeat Sync Now Btn, OrderBeat Pull Outbox Btn, OrderBeat Fetch Config Btn, OrderBeat Check Update Btn, OrderBeat Edit Config Btn
+    Width       : 75% Screen
+    Height      : 55% Screen
+    Space Top   : 1
+    Space Bottom: 1
+    Space Left  : 2
+    Space Right : 2
+
+[Button: OrderBeat Sync Now Btn]
+    Title  : "Send Heartbeat (TDL_HTTPS)"
+    Key    : Alt + O
+    Action : Call : OrderBeatSendHeartbeat
+
+[Button: OrderBeat Pull Outbox Btn]
+    Title  : "Pull Cloud Outbox"
+    Key    : Alt + P
+    Action : Call : OrderBeatPullOutbox
+
+[Button: OrderBeat Fetch Config Btn]
+    Title  : "Fetch Cloud Config"
+    Key    : Alt + C
+    Action : Call : OrderBeatFetchConfig
+
+[Button: OrderBeat Check Update Btn]
+    Title  : "Check .tcp Update"
+    Key    : Alt + U
+    Action : Call : OrderBeatCheckTDLUpdate
+
+[Button: OrderBeat Edit Config Btn]
+    Title  : "Edit Cloud URL & Workspace"
+    Key    : Alt + S
+    Action : Alter : OrderBeat Config Report
+
+[Part: OrderBeat Sync Header]
+    Line : OrderBeat Header Line
+
+[Line: OrderBeat Header Line]
+    Field : OrderBeat Header Title
+
+[Field: OrderBeat Header Title]
+    Set as : "OrderBeat TallyPrime Connector — Active Company Binding"
+    Style  : Large Bold
+    Color  : Deep Cobalt
+
+[Part: OrderBeat Sync Details]
+    Lines : OB Company Name, OB Company GUID, OB Books From, OB Last AlterID, OB Gateway Port, OB Cloud URL, OB Workspace Code
+
+[Line: OB Company Name]
+    Fields : Medium Prompt, OB Val Name
+    Local  : Field : Medium Prompt : Set as : "Tally Company Name :"
+
+[Field: OB Val Name]
+    Set as : ##SVCurrentCompany
+    Style  : Normal Bold
+
+[Line: OB Company GUID]
+    Fields : Medium Prompt, OB Val GUID
+    Local  : Field : Medium Prompt : Set as : "$CompanyGUID :"
+
+[Field: OB Val GUID]
+    Set as : $GUID:Company:##SVCurrentCompany
+    Style  : Normal Bold
+
+[Line: OB Books From]
+    Fields : Medium Prompt, OB Val Books
+    Local  : Field : Medium Prompt : Set as : "Books Beginning From :"
+
+[Field: OB Val Books]
+    Set as : $$String:$BooksFrom:Company:##SVCurrentCompany
+
+[Line: OB Last AlterID]
+    Fields : Medium Prompt, OB Val AlterID
+    Local  : Field : Medium Prompt : Set as : "Current $AlterID :"
+
+[Field: OB Val AlterID]
+    Set as : $$String:$$AlterID
+
+[Line: OB Gateway Port]
+    Fields : Medium Prompt, OB Val Port
+    Local  : Field : Medium Prompt : Set as : "Tally XML HTTP Server :"
+
+[Field: OB Val Port]
+    Set as : "Enabled (Default Port 9000 for AGENT_LAN)"
+
+[Line: OB Cloud URL]
+    Fields : Medium Prompt, OB Val CloudURL
+    Local  : Field : Medium Prompt : Set as : "TDL_HTTPS Cloud URL :"
+
+[Field: OB Val CloudURL]
+    Set as : If $$IsEmpty:$OrderBeatCloudURL:Company:##SVCurrentCompany Then "http://127.0.0.1:8080" Else $OrderBeatCloudURL:Company:##SVCurrentCompany
+
+[Line: OB Workspace Code]
+    Fields : Medium Prompt, OB Val WSCode
+    Local  : Field : Medium Prompt : Set as : "Workspace Code :"
+
+[Field: OB Val WSCode]
+    Set as : If $$IsEmpty:$OrderBeatWSCode:Company:##SVCurrentCompany Then "ACME26" Else $OrderBeatWSCode:Company:##SVCurrentCompany
+
+;; ----------------------------------------------------------------------------
+;; Voucher Entry Screen: Display OrderBeat Sync Reference (Read-Only)
+;; ----------------------------------------------------------------------------
+[#Part: VCH Narration]
+    Add : Line : Before : VCH Narration : OB Vch Sync Line
+
+[Line: OB Vch Sync Line]
+    Fields    : Short Prompt, OB Vch Sync Txn
+    Local     : Field : Short Prompt : Set as : "OrderBeat Ref :"
+    Invisible : $$IsEmpty:$OrderBeatSyncTxnID
+
+[Field: OB Vch Sync Txn]
+    Use       : Name Field
+    Storage   : OrderBeatSyncTxnID
+    Set Always: Yes
+    Skip      : Yes
+    Color     : Deep Cobalt
+
+;; ----------------------------------------------------------------------------
+;; XML CompanyInfo Export Report (for AGENT_LAN Company GUID Verification)
+;; ----------------------------------------------------------------------------
+[Report: OrderBeatCompanyInfo]
+    Form   : OrderBeatCompanyInfoForm
+
+[Form: OrderBeatCompanyInfoForm]
+    Part   : OrderBeatCompanyInfoPart
+    XMLTag : "DATA"
+
+[Part: OrderBeatCompanyInfoPart]
+    Line   : OrderBeatCompanyInfoLine
+    XMLTag : "COMPANY"
+
+[Line: OrderBeatCompanyInfoLine]
+    Fields : OB Info Name, OB Info GUID, OB Info AlterID
+
+[Field: OB Info Name]
+    Set as : ##SVCurrentCompany
+    XMLTag : "NAME"
+
+[Field: OB Info GUID]
+    Set as : $GUID:Company:##SVCurrentCompany
+    XMLTag : "GUID"
+
+[Field: OB Info AlterID]
+    Set as : $$String:$$AlterID
+    XMLTag : "ALTERID"
+
+;; ----------------------------------------------------------------------------
+;; Incremental $AlterID Delta Collections (Aligned with AGENT_LAN XML Queries)
+;; ----------------------------------------------------------------------------
+[Collection: OrderBeatDeltaLedgers]
+    Type    : Ledger
+    Fetch   : Name, Parent, GUID, AlterID, CreditLimit, LedgerPhone, PartyGSTIN, StateName, ClosingBalance
+    Filter  : OB AlterID Filter, OB Ledger Group Filter
+
+[Collection: OrderBeatDeltaItems]
+    Type    : Stock Item
+    Fetch   : Name, Parent, GUID, AlterID, HSNCode, StandardPrice, ClosingBalance
+    Filter  : OB AlterID Filter, OB Stock Group Filter
+
+[Collection: OrderBeatDeltaVouchers]
+    Type    : Voucher
+    Fetch   : RemoteID, VoucherNumber, VoucherTypeName, Date, PartyLedgerName, Amount, GUID, AlterID, OrderBeatSyncTxnID
+    Filter  : OB AlterID Filter, OB Voucher Type Filter
+
+[System: Formula]
+    OB AlterID Filter      : $AlterID > ##OrderBeatMinAlterID
+    OB Ledger Group Filter : $$IsEmpty:##OrderBeatIncludedLedgers Or ($$StringFindAndReplace:##OrderBeatIncludedLedgers:$Parent:"" != ##OrderBeatIncludedLedgers)
+    OB Stock Group Filter  : $$IsEmpty:##OrderBeatIncludedStockGroups Or ($$StringFindAndReplace:##OrderBeatIncludedStockGroups:$Parent:"" != ##OrderBeatIncludedStockGroups)
+    OB Voucher Type Filter : $$IsEmpty:##OrderBeatIncludedVouchers Or ($$StringFindAndReplace:##OrderBeatIncludedVouchers:$VoucherTypeName:"" != ##OrderBeatIncludedVouchers)
+    OB Cloud Base URL : If $$IsEmpty:$OrderBeatCloudURL:Company:##SVCurrentCompany Then "http://127.0.0.1:8080" Else $OrderBeatCloudURL:Company:##SVCurrentCompany
+    OB Bearer Header  : "Authorization: Bearer " + (If $$IsEmpty:$OrderBeatAgentToken:Company:##SVCurrentCompany Then "dev-lan-token" Else $OrderBeatAgentToken:Company:##SVCurrentCompany)
+
+;; ----------------------------------------------------------------------------
+;; TDL_HTTPS Direct Sync & Update Check (Agentless Mode for Tally on Cloud)
+;; ----------------------------------------------------------------------------
+[Collection: OrderBeat Heartbeat Request]
+    Data Source   : HTTP JSON : @@OBCloudBaseURL + "/v1/sync/heartbeat"
+    RemoteRequest : OrderBeat Heartbeat Payload : UTF8
+    ClientHeader  : @@OBBearerHeader
+    ClientHeader  : "Content-Type: application/json"
+
+[Report: OrderBeat Heartbeat Payload]
+    Form : OrderBeat Heartbeat Payload Form
+
+[Form: OrderBeat Heartbeat Payload Form]
+    Part : OrderBeat Heartbeat Payload Part
+
+[Part: OrderBeat Heartbeat Payload Part]
+    Line : OrderBeat Heartbeat Payload Line
+
+[Line: OrderBeat Heartbeat Payload Line]
+    Fields : OB HB Guid, OB HB Alter
+
+[Field: OB HB Guid]
+    Set as  : $GUID:Company:##SVCurrentCompany
+    JSONTag : "company_guid"
+
+[Field: OB HB Alter]
+    Set as  : $$AlterID
+    JSONTag : "last_alter_id"
+
+[Function: OrderBeatSendHeartbeat]
+    01 : Walk Collection : OrderBeat Heartbeat Request
+    02 : End Walk
+    03 : Msg Box : "OrderBeat Sync" : "Heartbeat sent to " + @@OBCloudBaseURL + " for " + ##SVCurrentCompany
+
+[Collection: OrderBeat Outbox Pending]
+    Data Source  : HTTP JSON : @@OBCloudBaseURL + "/v1/sync/outbox/pending"
+    ClientHeader : @@OBBearerHeader
+    JSONObjectPath : "items:1"
+
+[Collection: OrderBeat Cloud Config]
+    Data Source  : HTTP JSON : @@OBCloudBaseURL + "/v1/sync/agent/config"
+    ClientHeader : @@OBBearerHeader
+
+[Function: OrderBeatFetchConfig]
+    01 : Walk Collection : OrderBeat Cloud Config
+    02 :    Set : OrderBeatIncludedVouchers    : $included_voucher_types_csv
+    03 :    Set : OrderBeatIncludedLedgers     : $included_ledger_groups_csv
+    04 :    Set : OrderBeatIncludedStockGroups : $included_stock_groups_csv
+    05 : End Walk
+    06 : Msg Box : "OrderBeat Config" : "Synced scope config from cloud: Vouchers=[" + ##OrderBeatIncludedVouchers + "]"
+
+[Function: OrderBeatPullOutbox]
+    Variable : OBOutboxCount : Number : 0
+    00 : Call : OrderBeatFetchConfig
+    01 : Walk Collection : OrderBeat Outbox Pending
+    02 :    Increment : OBOutboxCount
+    03 :    New Object : Voucher
+    04 :    Set Value  : Date               : $$Date:$voucher_date
+    05 :    Set Value  : VoucherTypeName    : If $voucher_type = "RECEIPT" Then "Receipt" Else "Sales Order"
+    06 :    Set Value  : VoucherNumber      : $voucher_number
+    07 :    Set Value  : PartyLedgerName    : $party_name
+    08 :    Set Value  : OrderBeatSyncTxnID : $app_sync_txn_id
+    09 :    Set Value  : OrderBeatOrigin    : "TDL_HTTPS"
+    10 :    Create Target
+    11 : End Walk
+    12 : Msg Box : "OrderBeat Outbox" : "Processed " + $$String:##OBOutboxCount + " cloud voucher(s) via TDL_HTTPS."
+
+[Collection: OrderBeat TDL Latest]
+    Data Source  : HTTP JSON : @@OBCloudBaseURL + "/v1/agent/tdl/latest"
+    ClientHeader : @@OBBearerHeader
+    JSONObjectPath : "build:1"
+
+[Function: OrderBeatCheckTDLUpdate]
+    Variable : OBLatestVer : String : ""
+    01 : Walk Collection : OrderBeat TDL Latest
+    02 :    Set : OBLatestVer : $version
+    03 : End Walk
+    04 : If : $$IsEmpty:##OBLatestVer
+    05 :    Msg Box : "OrderBeat .tcp OTA" : "No newer .tcp build assigned to this tenant's OTA channel."
+    06 : Else
+    07 :    Msg Box : "OrderBeat .tcp OTA" : "Latest .tcp build available: v" + ##OBLatestVer + ". Download from Super-Admin and replace orderbeat-current.tcp."
+    08 : End If
+
+;; ----------------------------------------------------------------------------
+;; Editable Company-Level OrderBeat Settings (Cloud URL, Workspace, Token)
+;; ----------------------------------------------------------------------------
+[Report: OrderBeat Config Report]
+    Title  : "OrderBeat Connection Settings"
+    Form   : OrderBeat Config Form
+    Object : Company : ##SVCurrentCompany
+
+[Form: OrderBeat Config Form]
+    Parts       : OrderBeat Config Part
+    Width       : 55% Screen
+    Space Top   : 1
+    Space Bottom: 1
+    Space Left  : 2
+    Space Right : 2
+
+[Part: OrderBeat Config Part]
+    Lines : OB Cfg CloudURL, OB Cfg WSCode, OB Cfg Token
+
+[Line: OB Cfg CloudURL]
+    Fields : Medium Prompt, OB Cfg Val URL
+    Local  : Field : Medium Prompt : Set as : "OrderBeat Cloud URL :"
+
+[Field: OB Cfg Val URL]
+    Use     : Name Field
+    Storage : OrderBeatCloudURL
+    Width   : 40
+
+[Line: OB Cfg WSCode]
+    Fields : Medium Prompt, OB Cfg Val WS
+    Local  : Field : Medium Prompt : Set as : "Workspace Code :"
+
+[Field: OB Cfg Val WS]
+    Use     : Name Field
+    Storage : OrderBeatWSCode
+    Width   : 20
+
+[Line: OB Cfg Token]
+    Fields : Medium Prompt, OB Cfg Val Token
+    Local  : Field : Medium Prompt : Set as : "Agent Bearer Token :"
+
+[Field: OB Cfg Val Token]
+    Use     : Name Field
+    Storage : OrderBeatAgentToken
+    Width   : 40

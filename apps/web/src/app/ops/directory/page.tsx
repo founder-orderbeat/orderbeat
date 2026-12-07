@@ -318,23 +318,44 @@ export default function OpsDirectoryPage() {
 
             {/* A4 Printable Sheet */}
             <div className="space-y-6 text-xs text-slate-900">
-              <div className="flex flex-wrap items-start justify-between gap-4 border-b-2 border-[#0f2744] pb-4">
-                <div>
-                  <div className="text-xl font-black tracking-tight text-[#0f2744]">
-                    {printVoucher.company_legal_name || session.legal_name}
-                  </div>
-                  {printVoucher.company_address && (
-                    <div className="mt-0.5 text-[11px] text-slate-600">
-                      {printVoucher.company_address}
-                    </div>
+              <div
+                style={printVoucher.company_brand_color ? { borderColor: printVoucher.company_brand_color } : undefined}
+                className="flex flex-wrap items-start justify-between gap-4 border-b-2 border-[#0f2744] pb-4"
+              >
+                <div className="flex items-start gap-3">
+                  {printVoucher.company_logo_url && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={printVoucher.company_logo_url}
+                      alt={printVoucher.company_legal_name || session.legal_name}
+                      className="h-12 w-12 shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-1"
+                    />
                   )}
-                  <div className="mt-0.5 font-mono text-[11px] text-slate-500">
-                    {printVoucher.company_gstin ? `GSTIN: ${printVoucher.company_gstin} · ` : ""}
-                    State Code: {printVoucher.company_state_code || "29"} · Workspace: {session.workspace_code}
+                  <div>
+                    <div className="text-xl font-black tracking-tight text-[#0f2744]">
+                      {printVoucher.company_legal_name || session.legal_name}
+                    </div>
+                    {printVoucher.company_brand_tagline && (
+                      <div className="text-[11px] font-medium text-teal-700">
+                        {printVoucher.company_brand_tagline}
+                      </div>
+                    )}
+                    {printVoucher.company_address && (
+                      <div className="mt-0.5 text-[11px] text-slate-600">
+                        {printVoucher.company_address}
+                      </div>
+                    )}
+                    <div className="mt-0.5 font-mono text-[11px] text-slate-500">
+                      {printVoucher.company_gstin ? `GSTIN: ${printVoucher.company_gstin} · ` : ""}
+                      State Code: {printVoucher.company_state_code || "29"} · Workspace: {session.workspace_code}
+                    </div>
                   </div>
                 </div>
                 <div className="text-right">
-                  <div className="inline-block rounded bg-[#0f2744] px-3 py-1 font-mono text-xs font-bold text-white">
+                  <div
+                    style={printVoucher.company_brand_color ? { backgroundColor: printVoucher.company_brand_color } : undefined}
+                    className="inline-block rounded bg-[#0f2744] px-3 py-1 font-mono text-xs font-bold text-white"
+                  >
                     {docTitle}
                   </div>
                   <div className="mt-2 font-mono text-sm font-bold text-[#0f2744]">

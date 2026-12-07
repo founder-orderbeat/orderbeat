@@ -65,6 +65,7 @@ const SANDBOX_ACCOUNTS: { group: string; items: SandboxAccount[] }[] = [
         phone: "+91-98450-22001",
         desc: "Approve held orders, manage routes/territories, AI Co-Pilot & delegated Tally Sync.",
         icon: Users,
+        links: [{ label: "Tally Mapping (Delegated)", href: "/admin?tab=sync" }],
       },
       {
         label: "Ramesh Kumar (Field Sales Rep)",

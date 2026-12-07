@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -171,6 +172,79 @@ func (s *Server) handleAgentWatermarks(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleAgentSyncConfig(w http.ResponseWriter, r *http.Request) {
+	companyID, ok := s.resolveAgentCompany(r, r.URL.Query().Get("company_id"))
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "invalid agent token")
+		return
+	}
+	var legalName, wsCode, tallyGUID, compGSTIN, stateCode, preset string
+	var rulesRaw, ledgerRaw json.RawMessage
+	err := s.Store.WithTenantTx(r.Context(), companyID, func(tx pgx.Tx) error {
+		_ = tx.QueryRow(r.Context(), `
+			SELECT legal_name, COALESCE(workspace_code, code), COALESCE(tally_company_guid, ''),
+			       COALESCE(company_gstin, ''), COALESCE(state_code, '29')
+			FROM companies WHERE id = $1
+		`, companyID).Scan(&legalName, &wsCode, &tallyGUID, &compGSTIN, &stateCode)
+		return tx.QueryRow(r.Context(), `
+			SELECT conflict_preset, conflict_priority_rules, ledger_mappings
+			FROM company_policies WHERE company_id = $1
+		`, companyID).Scan(&preset, &rulesRaw, &ledgerRaw)
+	})
+	if err != nil {
+		writeError(w, http.StatusNotFound, "sync config not found")
+		return
+	}
+
+	var voucherMappings any
+	includedGroups := map[string][]string{
+		"salesVch":   {"GST Sales - B2B", "Van Sales", "Sales Order", "Credit Note"},
+		"receiptVch": {"Receipt", "Bank Receipt", "UPI / NEFT Receipt", "Stock Journal"},
+		"ledger":     {"Sundry Debtors"},
+		"stock":      {"Finished Goods"},
+		"godown":     {"Main Godown", "Delivery Van 01"},
+	}
+	ledgerMap := map[string]any{}
+	if len(ledgerRaw) > 0 && json.Unmarshal(ledgerRaw, &ledgerMap) == nil {
+		if vm, ok := ledgerMap["_voucher_mappings"]; ok {
+			voucherMappings = vm
+			delete(ledgerMap, "_voucher_mappings")
+		}
+		if ig, ok := ledgerMap["_included_groups"]; ok {
+			if igBytes, err := json.Marshal(ig); err == nil {
+				var parsedIG map[string][]string
+				if json.Unmarshal(igBytes, &parsedIG) == nil {
+					for k, v := range parsedIG {
+						includedGroups[k] = v
+					}
+				}
+			}
+			delete(ledgerMap, "_included_groups")
+		}
+	}
+
+	allVch := append([]string{}, includedGroups["salesVch"]...)
+	allVch = append(allVch, includedGroups["receiptVch"]...)
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"company_id":                  companyID,
+		"legal_name":                  legalName,
+		"workspace_code":              wsCode,
+		"tally_company_guid":          tallyGUID,
+		"company_gstin":               compGSTIN,
+		"state_code":                  stateCode,
+		"conflict_preset":             preset,
+		"conflict_priority_rules":     rulesRaw,
+		"ledger_mappings":             ledgerMap,
+		"voucher_mappings":            voucherMappings,
+		"included_groups":             includedGroups,
+		"included_voucher_types_csv":  strings.Join(allVch, ","),
+		"included_ledger_groups_csv":  strings.Join(includedGroups["ledger"], ","),
+		"included_stock_groups_csv":   strings.Join(includedGroups["stock"], ","),
+		"included_godowns_csv":        strings.Join(includedGroups["godown"], ","),
+	})
+}
+
 func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 	companyID, ok := s.resolveAgentCompany(r, r.URL.Query().Get("company_id"))
 	if !ok {
@@ -233,11 +307,11 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 		if err := tx.QueryRow(r.Context(), `
 			SELECT COALESCE(ledger_mappings, '{}'::jsonb) FROM company_policies WHERE company_id = $1 LIMIT 1
 		`, companyID).Scan(&lmRaw); err == nil && len(lmRaw) > 0 {
-			var parsed map[string]string
+			var parsed map[string]any
 			if json.Unmarshal(lmRaw, &parsed) == nil {
 				for k, v := range parsed {
-					if strings.TrimSpace(v) != "" {
-						ledgerMappings[k] = strings.TrimSpace(v)
+					if str, ok := v.(string); ok && strings.TrimSpace(str) != "" {
+						ledgerMappings[k] = strings.TrimSpace(str)
 					}
 				}
 			}
@@ -1206,8 +1280,8 @@ func isValidTenantRole(role string) bool {
 
 func (s *Server) handleAdminPolicies(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
 	if r.Method == http.MethodPut {
-		if claims.Role != "ADMIN" {
-			writeError(w, http.StatusForbidden, "admin role required")
+		if claims.Role != "ADMIN" && !claims.CanManageSync {
+			writeError(w, http.StatusForbidden, "admin or tally sync permission required")
 			return
 		}
 		var in struct {
@@ -1218,10 +1292,16 @@ func (s *Server) handleAdminPolicies(w http.ResponseWriter, r *http.Request, cla
 			ConflictPreset         string         `json:"conflict_preset"`
 			ConflictPriorityRules  map[string]any `json:"conflict_priority_rules"`
 			LedgerMappings         map[string]any `json:"ledger_mappings"`
+			VoucherMappings        any            `json:"voucher_mappings"`
+			IncludedGroups         any            `json:"included_groups"`
 			TallyCompanyGUID       *string        `json:"tally_company_guid"`
+			LegalName              *string        `json:"legal_name"`
 			CompanyGSTIN           *string        `json:"company_gstin"`
 			CompanyAddress         *string        `json:"company_address"`
 			StateCode              *string        `json:"state_code"`
+			LogoURL                *string        `json:"logo_url"`
+			BrandColor             *string        `json:"brand_color"`
+			BrandTagline           *string        `json:"brand_tagline"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid json")
@@ -1233,33 +1313,75 @@ func (s *Server) handleAdminPolicies(w http.ResponseWriter, r *http.Request, cla
 		if in.WALRetentionHours <= 0 {
 			in.WALRetentionHours = 72
 		}
+		if in.LedgerMappings == nil && (in.VoucherMappings != nil || in.IncludedGroups != nil || in.LogoURL != nil || in.BrandColor != nil || in.BrandTagline != nil) {
+			in.LedgerMappings = map[string]any{}
+		}
+		if in.LedgerMappings != nil {
+			if in.VoucherMappings != nil {
+				in.LedgerMappings["_voucher_mappings"] = in.VoucherMappings
+			}
+			if in.IncludedGroups != nil {
+				in.LedgerMappings["_included_groups"] = in.IncludedGroups
+			}
+			if claims.Role == "ADMIN" && (in.LogoURL != nil || in.BrandColor != nil || in.BrandTagline != nil) {
+				in.LedgerMappings["_branding"] = map[string]string{
+					"logo_url":      derefTrim(in.LogoURL),
+					"brand_color":   derefTrim(in.BrandColor),
+					"brand_tagline": derefTrim(in.BrandTagline),
+				}
+			}
+		}
 		rulesJSON, _ := json.Marshal(in.ConflictPriorityRules)
 		ledgerJSON, _ := json.Marshal(in.LedgerMappings)
 		err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
-			_, err := tx.Exec(r.Context(), `
-				UPDATE company_policies
-				SET geofence_radius_m = $2,
-				    enforce_geofence_block = $3,
-				    require_shop_closed_photo = $4,
-				    wal_retention_hours = $5,
-				    conflict_preset = COALESCE(NULLIF($6,''), conflict_preset),
-				    conflict_priority_rules = COALESCE(NULLIF($7,'null')::jsonb, conflict_priority_rules),
-				    ledger_mappings = COALESCE(NULLIF($8,'null')::jsonb, ledger_mappings),
-				    updated_at = NOW()
-				WHERE company_id = $1
-			`, claims.CompanyID, in.GeofenceRadiusM, in.EnforceGeofenceBlock, in.RequireShopClosedPhoto, in.WALRetentionHours, in.ConflictPreset, string(rulesJSON), string(ledgerJSON))
-			if err != nil {
-				return err
+			if claims.Role != "ADMIN" {
+				// Delegated tally sync users can only save when tally_sync flag is enabled and license not expired.
+				flagOn := isTallySyncFlagEnabledTx(r.Context(), tx)
+				lic := loadTallySyncLicenseTx(r.Context(), tx, claims.CompanyID, flagOn)
+				if !lic.Enabled || lic.Expired {
+					return fmt.Errorf("tally sync is disabled or license expired for this tenant")
+				}
 			}
-			if in.TallyCompanyGUID != nil || in.CompanyGSTIN != nil || in.CompanyAddress != nil || in.StateCode != nil {
-				if _, err := tx.Exec(r.Context(), `
-					UPDATE companies
-					SET tally_company_guid = COALESCE(NULLIF($2,''), tally_company_guid),
-					    company_gstin = COALESCE(NULLIF($3,''), company_gstin),
-					    company_address = COALESCE(NULLIF($4,''), company_address),
-					    state_code = COALESCE(NULLIF($5,''), state_code)
-					WHERE id = $1
-				`, claims.CompanyID, derefTrim(in.TallyCompanyGUID), derefTrim(in.CompanyGSTIN), derefTrim(in.CompanyAddress), derefTrim(in.StateCode)); err != nil {
+			if claims.Role == "ADMIN" {
+				_, err := tx.Exec(r.Context(), `
+					UPDATE company_policies
+					SET geofence_radius_m = $2,
+					    enforce_geofence_block = $3,
+					    require_shop_closed_photo = $4,
+					    wal_retention_hours = $5,
+					    conflict_preset = COALESCE(NULLIF($6,''), conflict_preset),
+					    conflict_priority_rules = COALESCE(NULLIF($7,'null')::jsonb, conflict_priority_rules),
+					    ledger_mappings = COALESCE(NULLIF($8,'null')::jsonb, ledger_mappings),
+					    updated_at = NOW()
+					WHERE company_id = $1
+				`, claims.CompanyID, in.GeofenceRadiusM, in.EnforceGeofenceBlock, in.RequireShopClosedPhoto, in.WALRetentionHours, in.ConflictPreset, string(rulesJSON), string(ledgerJSON))
+				if err != nil {
+					return err
+				}
+				if in.TallyCompanyGUID != nil || in.LegalName != nil || in.CompanyGSTIN != nil || in.CompanyAddress != nil || in.StateCode != nil {
+					if _, err := tx.Exec(r.Context(), `
+						UPDATE companies
+						SET tally_company_guid = COALESCE(NULLIF($2,''), tally_company_guid),
+						    legal_name = COALESCE(NULLIF($3,''), legal_name),
+						    company_gstin = COALESCE(NULLIF($4,''), company_gstin),
+						    company_address = COALESCE(NULLIF($5,''), company_address),
+						    state_code = COALESCE(NULLIF($6,''), state_code)
+						WHERE id = $1
+					`, claims.CompanyID, derefTrim(in.TallyCompanyGUID), derefTrim(in.LegalName), derefTrim(in.CompanyGSTIN), derefTrim(in.CompanyAddress), derefTrim(in.StateCode)); err != nil {
+						return err
+					}
+				}
+			} else {
+				_, err := tx.Exec(r.Context(), `
+					UPDATE company_policies
+					SET wal_retention_hours = $2,
+					    conflict_preset = COALESCE(NULLIF($3,''), conflict_preset),
+					    conflict_priority_rules = COALESCE(NULLIF($4,'null')::jsonb, conflict_priority_rules),
+					    ledger_mappings = COALESCE(NULLIF($5,'null')::jsonb, ledger_mappings),
+					    updated_at = NOW()
+					WHERE company_id = $1
+				`, claims.CompanyID, in.WALRetentionHours, in.ConflictPreset, string(rulesJSON), string(ledgerJSON))
+				if err != nil {
 					return err
 				}
 			}
@@ -1293,6 +1415,26 @@ func (s *Server) handleAdminPolicies(w http.ResponseWriter, r *http.Request, cla
 		writeError(w, http.StatusNotFound, "policies not found")
 		return
 	}
+	var voucherMappings any
+	var includedGroups any
+	var logoURL, brandColor, brandTagline string
+	ledgerMap := map[string]any{}
+	if len(ledgerRaw) > 0 && json.Unmarshal(ledgerRaw, &ledgerMap) == nil {
+		if vm, ok := ledgerMap["_voucher_mappings"]; ok {
+			voucherMappings = vm
+			delete(ledgerMap, "_voucher_mappings")
+		}
+		if ig, ok := ledgerMap["_included_groups"]; ok {
+			includedGroups = ig
+			delete(ledgerMap, "_included_groups")
+		}
+		if br, ok := ledgerMap["_branding"].(map[string]any); ok {
+			logoURL, _ = br["logo_url"].(string)
+			brandColor, _ = br["brand_color"].(string)
+			brandTagline, _ = br["brand_tagline"].(string)
+			delete(ledgerMap, "_branding")
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"company_id":                claims.CompanyID,
 		"legal_name":                legalName,
@@ -1301,13 +1443,55 @@ func (s *Server) handleAdminPolicies(w http.ResponseWriter, r *http.Request, cla
 		"company_gstin":             compGSTIN,
 		"company_address":           compAddr,
 		"state_code":                stateCode,
+		"logo_url":                  logoURL,
+		"brand_color":               brandColor,
+		"brand_tagline":             brandTagline,
 		"geofence_radius_m":         radius,
 		"enforce_geofence_block":    enforceGeo,
 		"require_shop_closed_photo": reqPhoto,
 		"wal_retention_hours":       walHours,
 		"conflict_preset":           preset,
 		"conflict_priority_rules":   rulesRaw,
-		"ledger_mappings":           ledgerRaw,
+		"ledger_mappings":           ledgerMap,
+		"voucher_mappings":          voucherMappings,
+		"included_groups":           includedGroups,
+	})
+}
+
+func (s *Server) handleTenantBranding(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	var legalName, wsCode string
+	var ledgerRaw []byte
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		_ = tx.QueryRow(r.Context(), `
+			SELECT legal_name, COALESCE(workspace_code, code, '')
+			FROM companies WHERE id = $1
+		`, claims.CompanyID).Scan(&legalName, &wsCode)
+		return tx.QueryRow(r.Context(), `SELECT COALESCE(ledger_mappings, '{}'::jsonb) FROM company_policies WHERE company_id = $1`, claims.CompanyID).Scan(&ledgerRaw)
+	})
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"company_id":     claims.CompanyID,
+			"legal_name":     legalName,
+			"workspace_code": wsCode,
+		})
+		return
+	}
+	var logoURL, brandColor, brandTagline string
+	ledgerMap := map[string]any{}
+	if len(ledgerRaw) > 0 && json.Unmarshal(ledgerRaw, &ledgerMap) == nil {
+		if br, ok := ledgerMap["_branding"].(map[string]any); ok {
+			logoURL, _ = br["logo_url"].(string)
+			brandColor, _ = br["brand_color"].(string)
+			brandTagline, _ = br["brand_tagline"].(string)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"company_id":     claims.CompanyID,
+		"legal_name":     legalName,
+		"workspace_code": wsCode,
+		"logo_url":       logoURL,
+		"brand_color":    brandColor,
+		"brand_tagline":  brandTagline,
 	})
 }
 
@@ -1537,39 +1721,361 @@ func (s *Server) handleAdminFYSplit(w http.ResponseWriter, r *http.Request, clai
 	writeJSON(w, http.StatusCreated, map[string]any{"split_id": splitID, "status": "COMPLETED"})
 }
 
+type boundCompanyDTO struct {
+	ID               string `json:"id"`
+	LegalName        string `json:"legal_name"`
+	WorkspaceCode    string `json:"workspace_code"`
+	TallyCompanyGUID string `json:"tally_company_guid"`
+	GSTIN            string `json:"company_gstin"`
+	FYLabel          string `json:"fy_label"`
+	TransportMode    string `json:"transport_mode"`
+	Status           string `json:"status"`
+	IsPrimary        bool   `json:"is_primary,omitempty"`
+	TallySyncEnabled bool   `json:"tally_sync_enabled"`
+	TallySyncLocked  bool   `json:"tally_sync_locked"`
+}
+
+type tallySyncLicenseDTO struct {
+	Enabled          bool     `json:"enabled"`
+	MaxCompanies     int      `json:"max_companies"`
+	UsedCompanies    int      `json:"used_companies"`
+	ExpiresAt        string   `json:"expires_at"`
+	Expired          bool     `json:"expired"`
+	LockedCompanyIDs []string `json:"locked_company_ids"`
+}
+
+func isTallySyncFlagEnabledTx(ctx context.Context, tx pgx.Tx) bool {
+	defVal := true
+	_ = tx.QueryRow(ctx, `SELECT default_enabled FROM platform_feature_flags WHERE flag_key = 'tally_sync'`).Scan(&defVal)
+	var override bool
+	if err := tx.QueryRow(ctx, `SELECT enabled FROM tenant_feature_flags WHERE flag_key = 'tally_sync'`).Scan(&override); err == nil {
+		return override
+	}
+	return defVal
+}
+
+func loadTallySyncLicenseTx(ctx context.Context, tx pgx.Tx, companyID string, flagEnabled bool) tallySyncLicenseDTO {
+	lic := tallySyncLicenseDTO{
+		Enabled:          flagEnabled,
+		MaxCompanies:     1,
+		ExpiresAt:        time.Now().UTC().AddDate(1, 0, 0).Format("2006-01-02"),
+		LockedCompanyIDs: []string{},
+	}
+	var ledgerRaw []byte
+	_ = tx.QueryRow(ctx, `SELECT COALESCE(ledger_mappings, '{}'::jsonb) FROM company_policies WHERE company_id = $1`, companyID).Scan(&ledgerRaw)
+	ledgerMap := map[string]any{}
+	if len(ledgerRaw) > 0 {
+		_ = json.Unmarshal(ledgerRaw, &ledgerMap)
+	}
+	if rawLic, ok := ledgerMap["_tally_sync_license"]; ok {
+		if b, err := json.Marshal(rawLic); err == nil {
+			var stored struct {
+				MaxCompanies     int      `json:"max_companies"`
+				ExpiresAt        string   `json:"expires_at"`
+				LockedCompanyIDs []string `json:"locked_company_ids"`
+			}
+			if json.Unmarshal(b, &stored) == nil {
+				if stored.MaxCompanies > 0 {
+					lic.MaxCompanies = stored.MaxCompanies
+				}
+				if strings.TrimSpace(stored.ExpiresAt) != "" {
+					lic.ExpiresAt = strings.TrimSpace(stored.ExpiresAt)
+				}
+				if stored.LockedCompanyIDs != nil {
+					lic.LockedCompanyIDs = stored.LockedCompanyIDs
+				}
+			}
+		}
+	}
+	lic.UsedCompanies = len(lic.LockedCompanyIDs)
+	if expT, err := time.Parse("2006-01-02", lic.ExpiresAt); err == nil {
+		if time.Now().UTC().After(expT.Add(24 * time.Hour)) {
+			lic.Expired = true
+		}
+	}
+	return lic
+}
+
+func loadTenantBoundCompanies(ctx context.Context, tx pgx.Tx, companyID string) ([]boundCompanyDTO, map[string]any, error) {
+	var primary boundCompanyDTO
+	var ledgerRaw []byte
+	if err := tx.QueryRow(ctx, `
+		SELECT id::text, COALESCE(legal_name,''), COALESCE(workspace_code, code, ''),
+		       COALESCE(tally_company_guid,''), COALESCE(company_gstin,''), COALESCE(fy_label,'FY 2026-27'),
+		       CASE WHEN is_read_only THEN 'READ_ONLY_ARCHIVE' ELSE 'LIVE' END
+		FROM companies WHERE id = $1
+	`, companyID).Scan(&primary.ID, &primary.LegalName, &primary.WorkspaceCode, &primary.TallyCompanyGUID, &primary.GSTIN, &primary.FYLabel, &primary.Status); err != nil {
+		return nil, nil, err
+	}
+	primary.TransportMode = "AGENT_LAN"
+	primary.IsPrimary = true
+
+	ledgerMap := map[string]any{}
+	_ = tx.QueryRow(ctx, `SELECT COALESCE(ledger_mappings, '{}'::jsonb) FROM company_policies WHERE company_id = $1`, companyID).Scan(&ledgerRaw)
+	if len(ledgerRaw) > 0 {
+		_ = json.Unmarshal(ledgerRaw, &ledgerMap)
+	}
+
+	lic := loadTallySyncLicenseTx(ctx, tx, companyID, isTallySyncFlagEnabledTx(ctx, tx))
+	lockedSet := map[string]bool{}
+	for _, id := range lic.LockedCompanyIDs {
+		lockedSet[id] = true
+	}
+	primary.TallySyncLocked = lockedSet[primary.ID]
+	primary.TallySyncEnabled = primary.TallySyncLocked && lic.Enabled && !lic.Expired
+
+	out := []boundCompanyDTO{primary}
+	if rawBC, ok := ledgerMap["_bound_companies"]; ok {
+		if b, err := json.Marshal(rawBC); err == nil {
+			var sisters []boundCompanyDTO
+			if json.Unmarshal(b, &sisters) == nil {
+				for _, sc := range sisters {
+					if sc.ID != "" && sc.ID != primary.ID {
+						sc.WorkspaceCode = primary.WorkspaceCode
+						sc.TallySyncLocked = lockedSet[sc.ID]
+						sc.TallySyncEnabled = sc.TallySyncLocked && lic.Enabled && !lic.Expired
+						out = append(out, sc)
+					}
+				}
+			}
+		}
+	}
+	return out, ledgerMap, nil
+}
+
 func (s *Server) handleAdminCompanies(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
 	if claims.Role != "ADMIN" && claims.Role != "SUPER_ADMIN" {
 		writeError(w, http.StatusForbidden, "admin role required")
 		return
 	}
-	type companyDTO struct {
-		ID            string `json:"id"`
-		LegalName     string `json:"legal_name"`
-		WorkspaceCode string `json:"workspace_code"`
-		GSTIN         string `json:"company_gstin"`
+	if r.Method == http.MethodPost {
+		var in struct {
+			LegalName        string `json:"legal_name"`
+			TallyCompanyGUID string `json:"tally_company_guid"`
+			GSTIN            string `json:"company_gstin"`
+			FYLabel          string `json:"fy_label"`
+			TransportMode    string `json:"transport_mode"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || strings.TrimSpace(in.LegalName) == "" || strings.TrimSpace(in.TallyCompanyGUID) == "" {
+			writeError(w, http.StatusBadRequest, "legal_name and tally_company_guid required")
+			return
+		}
+		if strings.TrimSpace(in.FYLabel) == "" {
+			in.FYLabel = "FY 2026-27"
+		}
+		if strings.TrimSpace(in.TransportMode) == "" {
+			in.TransportMode = "AGENT_LAN"
+		}
+		newItem := boundCompanyDTO{
+			ID:               uuid.NewString(),
+			LegalName:        strings.TrimSpace(in.LegalName),
+			TallyCompanyGUID: strings.TrimSpace(in.TallyCompanyGUID),
+			GSTIN:            strings.ToUpper(strings.TrimSpace(in.GSTIN)),
+			FYLabel:          strings.TrimSpace(in.FYLabel),
+			TransportMode:    strings.TrimSpace(in.TransportMode),
+			Status:           "LIVE",
+		}
+		err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+			existing, ledgerMap, err := loadTenantBoundCompanies(r.Context(), tx, claims.CompanyID)
+			if err != nil {
+				return err
+			}
+			var sisters []boundCompanyDTO
+			for _, c := range existing {
+				if !c.IsPrimary {
+					sisters = append(sisters, c)
+				}
+			}
+			newItem.WorkspaceCode = existing[0].WorkspaceCode
+			sisters = append(sisters, newItem)
+			ledgerMap["_bound_companies"] = sisters
+			raw, _ := json.Marshal(ledgerMap)
+			_, err = tx.Exec(r.Context(), `UPDATE company_policies SET ledger_mappings = $2::jsonb, updated_at = NOW() WHERE company_id = $1`, claims.CompanyID, string(raw))
+			if err != nil {
+				return err
+			}
+			return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "SISTER_COMPANY_LINKED", "COMPANY", newItem.ID, newItem)
+		})
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusCreated, newItem)
+		return
 	}
-	out := make([]companyDTO, 0)
-	rows, err := s.Store.Pool.Query(r.Context(), `
-		SELECT id::text, COALESCE(legal_name,''), COALESCE(workspace_code,''), COALESCE(company_gstin,'')
-		FROM companies
-		ORDER BY legal_name
-	`)
+
+	var out []boundCompanyDTO
+	var lic tallySyncLicenseDTO
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		items, _, err := loadTenantBoundCompanies(r.Context(), tx, claims.CompanyID)
+		if err != nil {
+			return err
+		}
+		out = items
+		lic = loadTallySyncLicenseTx(r.Context(), tx, claims.CompanyID, isTallySyncFlagEnabledTx(r.Context(), tx))
+		return nil
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var c companyDTO
-		if err := rows.Scan(&c.ID, &c.LegalName, &c.WorkspaceCode, &c.GSTIN); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		out = append(out, c)
-	}
-	if err := rows.Err(); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	writeJSON(w, http.StatusOK, map[string]any{"items": out, "tally_sync_license": lic})
+}
+
+func (s *Server) handleAdminEnableCompanyTallySync(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if claims.Role != "ADMIN" && claims.Role != "SUPER_ADMIN" {
+		writeError(w, http.StatusForbidden, "admin role required")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+	targetID := r.PathValue("id")
+	if targetID == "" {
+		writeError(w, http.StatusBadRequest, "company id required")
+		return
+	}
+	var updatedLic tallySyncLicenseDTO
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		items, ledgerMap, err := loadTenantBoundCompanies(r.Context(), tx, claims.CompanyID)
+		if err != nil {
+			return err
+		}
+		found := false
+		for _, c := range items {
+			if c.ID == targetID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("company %s not found under tenant", targetID)
+		}
+		lic := loadTallySyncLicenseTx(r.Context(), tx, claims.CompanyID, isTallySyncFlagEnabledTx(r.Context(), tx))
+		if !lic.Enabled {
+			return fmt.Errorf("tally_sync feature is disabled by platform operator")
+		}
+		if lic.Expired {
+			return fmt.Errorf("tally sync license expired on %s; renew license to enable", lic.ExpiresAt)
+		}
+		for _, id := range lic.LockedCompanyIDs {
+			if id == targetID {
+				updatedLic = lic
+				return nil
+			}
+		}
+		if len(lic.LockedCompanyIDs) >= lic.MaxCompanies {
+			return fmt.Errorf("all %d tally sync company license(s) are locked; purchase an additional license to enable another company", lic.MaxCompanies)
+		}
+		lic.LockedCompanyIDs = append(lic.LockedCompanyIDs, targetID)
+		lic.UsedCompanies = len(lic.LockedCompanyIDs)
+		ledgerMap["_tally_sync_license"] = map[string]any{
+			"max_companies":      lic.MaxCompanies,
+			"expires_at":         lic.ExpiresAt,
+			"locked_company_ids": lic.LockedCompanyIDs,
+		}
+		raw, _ := json.Marshal(ledgerMap)
+		if _, err := tx.Exec(r.Context(), `UPDATE company_policies SET ledger_mappings = $2::jsonb, updated_at = NOW() WHERE company_id = $1`, claims.CompanyID, string(raw)); err != nil {
+			return err
+		}
+		updatedLic = lic
+		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "TALLY_SYNC_COMPANY_LOCKED", "COMPANY", targetID, lic)
+	})
+	if err != nil {
+		writeError(w, http.StatusForbidden, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "LOCKED", "company_id": targetID, "tally_sync_license": updatedLic})
+}
+
+func (s *Server) handleSuperAdminTallySyncLicense(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if !requireSuperAdmin(w, claims) {
+		return
+	}
+	tenantID := r.PathValue("id")
+	var in struct {
+		Enabled      *bool  `json:"enabled"`
+		MaxCompanies int    `json:"max_companies"`
+		ExpiresAt    string `json:"expires_at"`
+		ExtendDays   int    `json:"extend_days"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	var updatedLic tallySyncLicenseDTO
+	err := s.Store.WithTenantTx(r.Context(), tenantID, func(tx pgx.Tx) error {
+		if in.Enabled != nil {
+			if _, err := tx.Exec(r.Context(), `
+				INSERT INTO tenant_feature_flags (company_id, flag_key, enabled, updated_by)
+				VALUES ($1, 'tally_sync', $2, $3)
+				ON CONFLICT (company_id, flag_key) DO UPDATE SET enabled = EXCLUDED.enabled, updated_by = EXCLUDED.updated_by, updated_at = NOW()
+			`, tenantID, *in.Enabled, claims.UserID); err != nil {
+				return err
+			}
+		}
+		_, ledgerMap, err := loadTenantBoundCompanies(r.Context(), tx, tenantID)
+		if err != nil {
+			return err
+		}
+		lic := loadTallySyncLicenseTx(r.Context(), tx, tenantID, isTallySyncFlagEnabledTx(r.Context(), tx))
+		if in.MaxCompanies > 0 {
+			lic.MaxCompanies = in.MaxCompanies
+		}
+		if strings.TrimSpace(in.ExpiresAt) != "" {
+			lic.ExpiresAt = strings.TrimSpace(in.ExpiresAt)
+		} else if in.ExtendDays > 0 {
+			base := time.Now().UTC()
+			if curT, err := time.Parse("2006-01-02", lic.ExpiresAt); err == nil && curT.After(base) {
+				base = curT
+			}
+			lic.ExpiresAt = base.AddDate(0, 0, in.ExtendDays).Format("2006-01-02")
+		}
+		ledgerMap["_tally_sync_license"] = map[string]any{
+			"max_companies":      lic.MaxCompanies,
+			"expires_at":         lic.ExpiresAt,
+			"locked_company_ids": lic.LockedCompanyIDs,
+		}
+		raw, _ := json.Marshal(ledgerMap)
+		if _, err := tx.Exec(r.Context(), `UPDATE company_policies SET ledger_mappings = $2::jsonb, updated_at = NOW() WHERE company_id = $1`, tenantID, string(raw)); err != nil {
+			return err
+		}
+		updatedLic = loadTallySyncLicenseTx(r.Context(), tx, tenantID, isTallySyncFlagEnabledTx(r.Context(), tx))
+		return db.LogAudit(r.Context(), tx, tenantID, "", "TALLY_SYNC_LICENSE_UPDATED", "TALLY_SYNC_LICENSE", tenantID, updatedLic)
+	})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"company_id": tenantID, "tally_sync_license": updatedLic})
+}
+
+func (s *Server) handleAdminDeleteCompany(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if claims.Role != "ADMIN" && claims.Role != "SUPER_ADMIN" {
+		writeError(w, http.StatusForbidden, "admin role required")
+		return
+	}
+	targetID := r.PathValue("id")
+	if targetID == "" || targetID == claims.CompanyID {
+		writeError(w, http.StatusBadRequest, "cannot unlink primary company")
+		return
+	}
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		existing, ledgerMap, err := loadTenantBoundCompanies(r.Context(), tx, claims.CompanyID)
+		if err != nil {
+			return err
+		}
+		sisters := make([]boundCompanyDTO, 0)
+		for _, c := range existing {
+			if !c.IsPrimary && c.ID != targetID {
+				sisters = append(sisters, c)
+			}
+		}
+		ledgerMap["_bound_companies"] = sisters
+		raw, _ := json.Marshal(ledgerMap)
+		_, err = tx.Exec(r.Context(), `UPDATE company_policies SET ledger_mappings = $2::jsonb, updated_at = NOW() WHERE company_id = $1`, claims.CompanyID, string(raw))
+		return err
+	})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "UNLINKED"})
 }

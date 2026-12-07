@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Truck, Users, ArrowRightLeft } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 
@@ -53,6 +53,18 @@ export function TeamAndFleetTab({
   const [selRouteId, setSelRouteId] = useState(routes[0]?.id || "");
   const [selRepId, setSelRepId] = useState(users[0]?.id || "");
   const [selVanId, setSelVanId] = useState(vans[0]?.id || "");
+
+  useEffect(() => {
+    if (!selRouteId && routes[0]?.id) setSelRouteId(routes[0].id);
+  }, [selRouteId, routes]);
+
+  useEffect(() => {
+    if (!selRepId && users[0]?.id) setSelRepId(users[0].id);
+  }, [selRepId, users]);
+
+  useEffect(() => {
+    if (!selVanId && vans[0]?.id) setSelVanId(vans[0].id);
+  }, [selVanId, vans]);
 
   async function addVan(e: React.FormEvent) {
     e.preventDefault();

@@ -41,12 +41,24 @@ func (s *Server) handleGetVoucherDetail(w http.ResponseWriter, r *http.Request, 
 		var partyID, partyName, sourcePrompt, irnStatus, irnHash string
 		var partyCode, partyGSTIN, partyCity, partyArea, partyPhone string
 		var compLegal, compGSTIN, compAddress, compState string
+		var compLogo, compColor, compTagline string
+		var ledgerRaw []byte
 		var gross, tax, net float64
 		var aiProv, reasonCodes, refIDs json.RawMessage
 		_ = tx.QueryRow(r.Context(), `
 			SELECT legal_name, COALESCE(company_gstin, ''), COALESCE(company_address, ''), COALESCE(state_code, '29')
 			FROM companies WHERE id = $1
 		`, claims.CompanyID).Scan(&compLegal, &compGSTIN, &compAddress, &compState)
+		if tx.QueryRow(r.Context(), `SELECT COALESCE(ledger_mappings, '{}'::jsonb) FROM company_policies WHERE company_id = $1`, claims.CompanyID).Scan(&ledgerRaw) == nil && len(ledgerRaw) > 0 {
+			var lm map[string]any
+			if json.Unmarshal(ledgerRaw, &lm) == nil {
+				if br, ok := lm["_branding"].(map[string]any); ok {
+					compLogo, _ = br["logo_url"].(string)
+					compColor, _ = br["brand_color"].(string)
+					compTagline, _ = br["brand_tagline"].(string)
+				}
+			}
+		}
 
 		if err := tx.QueryRow(r.Context(), `
 			SELECT v.app_sync_txn_id, v.voucher_type, v.voucher_number, v.voucher_date::text,
@@ -140,10 +152,13 @@ func (s *Server) handleGetVoucherDetail(w http.ResponseWriter, r *http.Request, 
 			"workflow_state":     wfState,
 			"sync_status":        syncSt,
 			"origin_mode":        originMode,
-			"company_legal_name": compLegal,
-			"company_gstin":      compGSTIN,
-			"company_address":    compAddress,
-			"company_state_code": compState,
+			"company_legal_name":    compLegal,
+			"company_gstin":         compGSTIN,
+			"company_address":       compAddress,
+			"company_state_code":    compState,
+			"company_logo_url":      compLogo,
+			"company_brand_color":   compColor,
+			"company_brand_tagline": compTagline,
 			"party_id":           partyID,
 			"party_name":         partyName,
 			"party_code":         partyCode,

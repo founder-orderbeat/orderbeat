@@ -57,7 +57,7 @@ func CheckCompanyInfo(raw []byte, expectedName, expectedGUID string) string {
 }
 
 func BuildCompanyInfoXML() string {
-	return `<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Data</TYPE><ID>CompanyInfo</ID></HEADER></ENVELOPE>`
+	return `<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Data</TYPE><ID>OrderBeatCompanyInfo</ID></HEADER></ENVELOPE>`
 }
 
 func BuildExportDeltaXML(fromAlterID int64, companyName string) string {

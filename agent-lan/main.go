@@ -11,18 +11,21 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 )
 
 type Config struct {
-	TallyHTTPURL string
-	CloudBaseURL string
-	CompanyID    string
-	CompanyName  string
-	CompanyGUID  string
-	AgentToken   string
-	PollInterval time.Duration
-	HTTPClient   *http.Client
+	TallyHTTPURL    string
+	CloudBaseURL    string
+	CompanyID       string
+	CompanyName     string
+	CompanyGUID     string
+	AgentToken      string
+	TDLDir          string
+	TDLPublicKeyB64 string
+	PollInterval    time.Duration
+	HTTPClient      *http.Client
 }
 
 type OutboxLine struct {
@@ -59,14 +62,16 @@ type OutboxVoucher struct {
 
 func loadConfig() Config {
 	return Config{
-		TallyHTTPURL: getenvDefault("TALLY_HTTP_URL", "http://127.0.0.1:9000"),
-		CloudBaseURL: getenvDefault("CLOUD_API_URL", "http://127.0.0.1:8080"),
-		CompanyID:    getenvDefault("COMPANY_ID", "00000000-0000-0000-0000-000000000001"),
-		CompanyName:  getenvDefault("TALLY_COMPANY_NAME", "Acme Distribution Pvt Ltd"),
-		CompanyGUID:  getenvDefault("TALLY_COMPANY_GUID", "ACME-GUID-2627"),
-		AgentToken:   getenvDefault("AGENT_LAN_TOKEN", "dev-lan-token"),
-		PollInterval: 10 * time.Second,
-		HTTPClient:   &http.Client{Timeout: 15 * time.Second},
+		TallyHTTPURL:    getenvDefault("TALLY_HTTP_URL", "http://127.0.0.1:9000"),
+		CloudBaseURL:    getenvDefault("CLOUD_API_URL", "http://127.0.0.1:8080"),
+		CompanyID:       getenvDefault("COMPANY_ID", "00000000-0000-0000-0000-000000000001"),
+		CompanyName:     getenvDefault("TALLY_COMPANY_NAME", "Acme Distribution Pvt Ltd"),
+		CompanyGUID:     getenvDefault("TALLY_COMPANY_GUID", "ACME-GUID-2627"),
+		AgentToken:      getenvDefault("AGENT_LAN_TOKEN", "dev-lan-token"),
+		TDLDir:          getenvDefault("TDL_INSTALL_DIR", "./tdl-ota"),
+		TDLPublicKeyB64: os.Getenv("TDL_PUBLIC_KEY_B64"),
+		PollInterval:    10 * time.Second,
+		HTTPClient:      &http.Client{Timeout: 15 * time.Second},
 	}
 }
 
@@ -178,6 +183,49 @@ func fetchPendingOutbox(cfg Config) (outboxFetchResult, error) {
 		return res, err
 	}
 	return res, nil
+}
+
+type agentSyncConfig struct {
+	IncludedGroups struct {
+		SalesVch   []string `json:"salesVch"`
+		ReceiptVch []string `json:"receiptVch"`
+		Ledger     []string `json:"ledger"`
+		Stock      []string `json:"stock"`
+		Godown     []string `json:"godown"`
+	} `json:"included_groups"`
+}
+
+func fetchSyncConfig(cfg Config) agentSyncConfig {
+	var out agentSyncConfig
+	u := fmt.Sprintf("%s/v1/sync/agent/config?company_id=%s", cfg.CloudBaseURL, url.QueryEscape(cfg.CompanyID))
+	req, err := http.NewRequest(http.MethodGet, u, nil)
+	if err != nil {
+		return out
+	}
+	req.Header.Set("Authorization", "Bearer "+cfg.AgentToken)
+	req.Header.Set("X-Company-ID", cfg.CompanyID)
+	resp, err := cfg.HTTPClient.Do(req)
+	if err != nil || resp.StatusCode >= 400 {
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		return out
+	}
+	defer resp.Body.Close()
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	return out
+}
+
+func matchesIncludedGroup(group string, allowed []string) bool {
+	if len(allowed) == 0 || strings.TrimSpace(group) == "" {
+		return true
+	}
+	for _, a := range allowed {
+		if strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(group)) {
+			return true
+		}
+	}
+	return false
 }
 
 func fetchWatermarks(cfg Config) map[string]int64 {
@@ -355,6 +403,8 @@ func streamStartAlterID(watermarks map[string]int64, stream string, fallback int
 }
 
 func pullTallyDeltas(cfg Config, watermarks map[string]int64, alterID *int64, mastersOnly bool) {
+	syncCfg := fetchSyncConfig(cfg)
+
 	// 1. LEDGER_PARTY deltas
 	if raw, err := queryTallyXML(cfg, BuildExportLedgerDeltaXML(streamStartAlterID(watermarks, "LEDGER_PARTY", *alterID), cfg.CompanyName)); err == nil {
 		if tErr := CheckTallyExportError(raw); tErr != "" {
@@ -366,6 +416,9 @@ func pullTallyDeltas(cfg Config, watermarks map[string]int64, alterID *int64, ma
 			for _, l := range ledgers {
 				if l.AlterID > *alterID {
 					*alterID = l.AlterID
+				}
+				if !matchesIncludedGroup(l.Parent, syncCfg.IncludedGroups.Ledger) {
+					continue
 				}
 				batch = append(batch, map[string]any{
 					"company_id":      cfg.CompanyID,
@@ -399,6 +452,9 @@ func pullTallyDeltas(cfg Config, watermarks map[string]int64, alterID *int64, ma
 			for _, it := range stockItems {
 				if it.AlterID > *alterID {
 					*alterID = it.AlterID
+				}
+				if !matchesIncludedGroup(it.Parent, syncCfg.IncludedGroups.Stock) {
+					continue
 				}
 				batch = append(batch, map[string]any{
 					"company_id":      cfg.CompanyID,
@@ -461,10 +517,20 @@ func main() {
 		}
 	}
 	log.Printf("[AGENT_LAN] OrderBeat outbound sync worker (company=%s alter_id=%d tally=%s cloud=%s)", cfg.CompanyID, alterID, cfg.TallyHTTPURL, cfg.CloudBaseURL)
+	if err := checkAndApplyTDLUpdate(cfg); err != nil {
+		log.Printf("[AGENT_LAN] .tcp OTA check skipped: %v", err)
+	}
 	runSyncCycle(cfg, &alterID)
 	ticker := time.NewTicker(cfg.PollInterval)
 	defer ticker.Stop()
+	cycle := 0
 	for range ticker.C {
+		cycle++
+		if cycle%30 == 0 {
+			if err := checkAndApplyTDLUpdate(cfg); err != nil {
+				log.Printf("[AGENT_LAN] .tcp OTA check skipped: %v", err)
+			}
+		}
 		runSyncCycle(cfg, &alterID)
 	}
 }

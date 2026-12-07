@@ -683,6 +683,11 @@ type flagDefDTO struct {
 }
 
 func (s *Server) loadFlagDefs(r *http.Request) ([]flagDefDTO, error) {
+	_, _ = s.Store.Pool.Exec(r.Context(), `
+		INSERT INTO platform_feature_flags (flag_key, description, default_enabled)
+		VALUES ('tally_sync', 'Allow tenant to configure and run TallyPrime sync', TRUE)
+		ON CONFLICT (flag_key) DO NOTHING
+	`)
 	rows, err := s.Store.Pool.Query(r.Context(), `SELECT flag_key, description, default_enabled FROM platform_feature_flags ORDER BY flag_key`)
 	if err != nil {
 		return nil, err
@@ -799,10 +804,11 @@ func (s *Server) handleSuperAdminFeatureFlags(w http.ResponseWriter, r *http.Req
 		return
 	}
 	type tenantFlags struct {
-		CompanyID string          `json:"company_id"`
-		LegalName string          `json:"legal_name"`
-		Flags     map[string]bool `json:"flags"`
-		Overrides map[string]bool `json:"overrides"`
+		CompanyID       string              `json:"company_id"`
+		LegalName       string              `json:"legal_name"`
+		Flags           map[string]bool     `json:"flags"`
+		Overrides       map[string]bool     `json:"overrides"`
+		TallySyncConfig tallySyncLicenseDTO `json:"tally_sync_license"`
 	}
 	items := make([]tenantFlags, 0, len(tenants))
 	for _, t := range tenants {
@@ -810,7 +816,11 @@ func (s *Server) handleSuperAdminFeatureFlags(w http.ResponseWriter, r *http.Req
 		if err := s.Store.WithTenantTx(r.Context(), t.ID, func(tx pgx.Tx) error {
 			var err error
 			tf.Flags, tf.Overrides, err = effectiveFlagsTx(r, tx, defs)
-			return err
+			if err != nil {
+				return err
+			}
+			tf.TallySyncConfig = loadTallySyncLicenseTx(r.Context(), tx, t.ID, tf.Flags["tally_sync"])
+			return nil
 		}); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -1009,12 +1019,7 @@ func selectTCPBuildForTenant(companyID, tenantChannel string, builds []tcpBuildD
 	return nil
 }
 
-func (s *Server) handleAgentTDLLatest(w http.ResponseWriter, r *http.Request) {
-	companyID, ok := s.resolveAgentCompany(r, r.URL.Query().Get("company_id"))
-	if !ok {
-		writeError(w, http.StatusUnauthorized, "invalid agent token")
-		return
-	}
+func (s *Server) respondLatestTDL(w http.ResponseWriter, r *http.Request, companyID, downloadPrefix string) {
 	channel := "STABLE"
 	_ = s.Store.WithTenantTx(r.Context(), companyID, func(tx pgx.Tx) error {
 		_ = tx.QueryRow(r.Context(), `SELECT ota_channel FROM tenant_licenses ORDER BY created_at DESC LIMIT 1`).Scan(&channel)
@@ -1037,28 +1042,29 @@ func (s *Server) handleAgentTDLLatest(w http.ResponseWriter, r *http.Request) {
 	}
 	rows.Close()
 	b := selectTCPBuildForTenant(companyID, channel, builds)
+	var pubKeyB64 string
+	if len(s.LicensePubKey) > 0 {
+		pubKeyB64 = base64.StdEncoding.EncodeToString(s.LicensePubKey)
+	}
 	if b == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ota_channel": channel, "build": nil})
+		writeJSON(w, http.StatusOK, map[string]any{"ota_channel": channel, "build": nil, "public_key_b64": pubKeyB64})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ota_channel":    channel,
 		"build":          b,
-		"download_url":   "/v1/agent/tdl/builds/" + b.ID + "/artifact",
+		"download_url":   downloadPrefix + "/" + b.ID + "/artifact",
 		"signed_message": string(tcpSigningMessage(b.Version, b.SHA256Hex)),
+		"public_key_b64": pubKeyB64,
 	})
 }
 
-func (s *Server) handleAgentTDLArtifact(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.resolveAgentCompany(r, r.URL.Query().Get("company_id")); !ok {
-		writeError(w, http.StatusUnauthorized, "invalid agent token")
-		return
-	}
+func (s *Server) serveTDLArtifact(w http.ResponseWriter, r *http.Request, buildID string) {
 	var artifact []byte
 	var version, shaHex, sig string
 	if err := s.Store.Pool.QueryRow(r.Context(), `
 		SELECT artifact, version, sha256_hex, signature_b64 FROM tcp_builds WHERE id = $1 AND channel <> 'REVOKED'
-	`, r.PathValue("id")).Scan(&artifact, &version, &shaHex, &sig); err != nil {
+	`, buildID).Scan(&artifact, &version, &shaHex, &sig); err != nil {
 		writeError(w, http.StatusNotFound, "build not found")
 		return
 	}
@@ -1067,4 +1073,37 @@ func (s *Server) handleAgentTDLArtifact(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("X-OrderBeat-SHA256", shaHex)
 	w.Header().Set("X-OrderBeat-Signature", sig)
 	_, _ = w.Write(artifact)
+}
+
+func (s *Server) handleAgentTDLLatest(w http.ResponseWriter, r *http.Request) {
+	companyID, ok := s.resolveAgentCompany(r, r.URL.Query().Get("company_id"))
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "invalid agent token")
+		return
+	}
+	s.respondLatestTDL(w, r, companyID, "/v1/agent/tdl/builds")
+}
+
+func (s *Server) handleAgentTDLArtifact(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.resolveAgentCompany(r, r.URL.Query().Get("company_id")); !ok {
+		writeError(w, http.StatusUnauthorized, "invalid agent token")
+		return
+	}
+	s.serveTDLArtifact(w, r, r.PathValue("id"))
+}
+
+func (s *Server) handleAdminTDLLatest(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if claims.Role != "ADMIN" && !claims.CanManageSync {
+		writeError(w, http.StatusForbidden, "admin or tally sync permission required")
+		return
+	}
+	s.respondLatestTDL(w, r, claims.CompanyID, "/v1/admin/tdl/builds")
+}
+
+func (s *Server) handleAdminTDLArtifact(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if claims.Role != "ADMIN" && !claims.CanManageSync {
+		writeError(w, http.StatusForbidden, "admin or tally sync permission required")
+		return
+	}
+	s.serveTDLArtifact(w, r, r.PathValue("id"))
 }

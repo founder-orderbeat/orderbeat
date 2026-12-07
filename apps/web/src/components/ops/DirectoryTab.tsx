@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Plus, CheckCircle2, PauseCircle, X, Printer } from "lucide-react";
 import { apiFetch, fmtINR, Party, StockBatch, StockItem, Voucher } from "@/lib/api";
 
@@ -55,6 +55,17 @@ export function DirectoryTab({
   const [rcpAmt, setRcpAmt] = useState(10000);
   const [rcpMode, setRcpMode] = useState("UPI");
   const [rcpAgst, setRcpAgst] = useState("ON_ACCOUNT");
+
+  useEffect(() => {
+    if (!orderPartyId && parties[0]?.id) setOrderPartyId(parties[0].id);
+    if (!rcpPartyId && parties[0]?.id) setRcpPartyId(parties[0].id);
+  }, [orderPartyId, rcpPartyId, parties]);
+
+  useEffect(() => {
+    if ((!orderSku || !items.some((i) => i.sku === orderSku)) && items[0]?.sku) {
+      setOrderSku(items[0].sku);
+    }
+  }, [orderSku, items]);
 
   const [showPartyForm, setShowPartyForm] = useState(false);
   const [newPartyName, setNewPartyName] = useState("");

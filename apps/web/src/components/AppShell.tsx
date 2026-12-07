@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -17,16 +17,26 @@ import {
   Building2,
   Crown,
   Key,
+  Sliders,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
-import { ApiError } from "@/lib/api";
+import { apiFetch, ApiError } from "@/lib/api";
 
 const PLATFORM_NAV_ITEMS = [
   { href: "/super-admin", label: "Tenants & Onboarding", icon: Crown },
   { href: "/admin", label: "Health, Usage, Renewals, Flags & OTA", icon: Key },
 ];
 
-const OPS_NAV_ITEMS = [
+interface OpsNavItem {
+  href: string;
+  label: string;
+  icon: typeof LayoutDashboard;
+  roles: string[];
+  requireSyncPerm?: boolean;
+  hideForRoles?: string[];
+}
+
+const OPS_NAV_ITEMS: OpsNavItem[] = [
   { href: "/ops", label: "Overview", icon: LayoutDashboard, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"] },
   { href: "/ops/directory", label: "Directory & Vouchers", icon: BookOpen, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"] },
   { href: "/ops/routes", label: "Routes, Vans & Mind-Map", icon: MapPin, roles: ["ADMIN", "SALES_MGR", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"] },
@@ -34,6 +44,7 @@ const OPS_NAV_ITEMS = [
   { href: "/ops/ai", label: "AI Co-Pilot", icon: Sparkles, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP"] },
   { href: "/ops/presence", label: "Presence & Audit", icon: Users, roles: ["ADMIN", "SALES_MGR"] },
   { href: "/admin", label: "Admin & Licensing", icon: ShieldCheck, roles: ["ADMIN"] },
+  { href: "/admin?tab=sync", label: "Tally Mapping & Sync", icon: Sliders, roles: [], requireSyncPerm: true, hideForRoles: ["ADMIN"] },
 ];
 
 export function AppShell({
@@ -53,6 +64,34 @@ export function AppShell({
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [logoutError, setLogoutError] = useState("");
   const [shiftBusy, setShiftBusy] = useState(false);
+  const [branding, setBranding] = useState<{
+    legal_name?: string;
+    logo_url?: string;
+    brand_color?: string;
+    brand_tagline?: string;
+  } | null>(null);
+
+  const loadBranding = useCallback(async () => {
+    if (!session) return;
+    try {
+      const res = await apiFetch<{
+        legal_name?: string;
+        logo_url?: string;
+        brand_color?: string;
+        brand_tagline?: string;
+      }>("/v1/tenant/branding", {}, session.access_token);
+      setBranding(res);
+    } catch {
+      // ignore branding fetch errors
+    }
+  }, [session]);
+
+  useEffect(() => {
+    void loadBranding();
+    const handler = () => void loadBranding();
+    window.addEventListener("orderbeat:branding-updated", handler);
+    return () => window.removeEventListener("orderbeat:branding-updated", handler);
+  }, [loadBranding]);
 
   if (!session) {
     return <>{children}</>;
@@ -63,8 +102,9 @@ export function AppShell({
       ? PLATFORM_NAV_ITEMS
       : OPS_NAV_ITEMS.filter(
           (item) =>
-            item.roles.includes(session.role) ||
-            (item.requireSyncPerm && session.can_manage_sync)
+            !(item.hideForRoles && item.hideForRoles.includes(session.role)) &&
+            (item.roles.includes(session.role) ||
+              (item.requireSyncPerm && session.can_manage_sync))
         );
 
   async function handleLogout(force = false) {
@@ -133,10 +173,22 @@ export function AppShell({
         </div>
 
         <div className="border-b border-white/10 px-4 py-3">
-          <div className="flex items-center gap-2 rounded-lg bg-white/5 px-3 py-2 text-xs">
-            <Building2 className="h-4 w-4 shrink-0 text-teal-300" />
+          <div className="flex items-center gap-2.5 rounded-lg bg-white/5 px-3 py-2 text-xs">
+            {branding?.logo_url ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={branding.logo_url}
+                alt={branding.legal_name || session.legal_name}
+                className="h-8 w-8 shrink-0 rounded-lg bg-white object-contain p-0.5"
+              />
+            ) : (
+              <Building2 className="h-4 w-4 shrink-0 text-teal-300" />
+            )}
             <div className="min-w-0">
-              <div className="truncate font-semibold">{session.legal_name}</div>
+              <div className="truncate font-semibold">{branding?.legal_name || session.legal_name}</div>
+              {branding?.brand_tagline && (
+                <div className="truncate text-[10px] text-teal-300">{branding.brand_tagline}</div>
+              )}
               <div className="font-mono text-[10px] text-slate-300">
                 {session.workspace_code} · {session.role}
               </div>
@@ -159,6 +211,7 @@ export function AppShell({
                 key={item.href}
                 href={item.href}
                 onClick={() => setSidebarOpen(false)}
+                style={active && branding?.brand_color ? { backgroundColor: branding.brand_color } : undefined}
                 className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-semibold transition ${
                   active
                     ? "bg-teal-600 text-white shadow-sm"

@@ -122,6 +122,7 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("GET /healthz", s.handleHealth)
 	s.Mux.HandleFunc("GET /readyz", s.handleReady)
 	s.Mux.HandleFunc("GET /v1/workspace/resolve", s.handleWorkspaceResolve)
+	s.Mux.HandleFunc("GET /v1/tenant/branding", s.requireAuth(s.handleTenantBranding))
 
 	s.Mux.HandleFunc("POST /v1/auth/otp/request", s.handleOTPRequest)
 	s.Mux.HandleFunc("POST /v1/auth/otp/verify", s.handleOTPVerify)
@@ -180,6 +181,7 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("POST /v1/super-admin/tenants", s.requireAuth(s.handleSuperAdminTenants))
 	s.Mux.HandleFunc("PATCH /v1/super-admin/tenants", s.requireAuth(s.handleSuperAdminTenants))
 	s.Mux.HandleFunc("POST /v1/super-admin/tenants/{id}/license", s.requireAuth(s.handleSuperAdminTenantLicense))
+	s.Mux.HandleFunc("POST /v1/super-admin/tenants/{id}/tally-sync-license", s.requireAuth(s.handleSuperAdminTallySyncLicense))
 
 	s.Mux.HandleFunc("POST /v1/super-admin/tenants/{id}/trial", s.requireAuth(s.handleSuperAdminTrial))
 	s.Mux.HandleFunc("POST /v1/super-admin/tenants/{id}/ota-channel", s.requireAuth(s.handleSuperAdminTenantOTAChannel))
@@ -200,6 +202,8 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("GET /v1/admin/feature-flags", s.requireAuth(s.handleAdminFeatureFlags))
 	s.Mux.HandleFunc("GET /v1/agent/tdl/latest", s.handleAgentTDLLatest)
 	s.Mux.HandleFunc("GET /v1/agent/tdl/builds/{id}/artifact", s.handleAgentTDLArtifact)
+	s.Mux.HandleFunc("GET /v1/admin/tdl/latest", s.requireAuth(s.handleAdminTDLLatest))
+	s.Mux.HandleFunc("GET /v1/admin/tdl/builds/{id}/artifact", s.requireAuth(s.handleAdminTDLArtifact))
 	s.Mux.HandleFunc("GET /v1/admin/license", s.requireAuth(s.handleGetLicense))
 	s.Mux.HandleFunc("POST /v1/admin/license", s.requireAuth(s.handleUploadLicense))
 	s.Mux.HandleFunc("GET /v1/admin/policies", s.requireAuth(s.handleAdminPolicies))
@@ -214,9 +218,13 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("POST /v1/admin/devices/{id}/revoke", s.requireAuth(s.handleRevokeDevice))
 	s.Mux.HandleFunc("POST /v1/admin/fy-split", s.requireAuth(s.handleAdminFYSplit))
 	s.Mux.HandleFunc("GET /v1/admin/companies", s.requireAuth(s.handleAdminCompanies))
+	s.Mux.HandleFunc("POST /v1/admin/companies", s.requireAuth(s.handleAdminCompanies))
+	s.Mux.HandleFunc("POST /v1/admin/companies/{id}/enable-tally-sync", s.requireAuth(s.handleAdminEnableCompanyTallySync))
+	s.Mux.HandleFunc("DELETE /v1/admin/companies/{id}", s.requireAuth(s.handleAdminDeleteCompany))
 
 	s.Mux.HandleFunc("POST /v1/sync/heartbeat", s.handleSyncHeartbeat)
 	s.Mux.HandleFunc("GET /v1/sync/agent/watermarks", s.handleAgentWatermarks)
+	s.Mux.HandleFunc("GET /v1/sync/agent/config", s.handleAgentSyncConfig)
 	s.Mux.HandleFunc("GET /v1/sync/outbox/pending", s.handleOutboxPending)
 	s.Mux.HandleFunc("POST /v1/sync/outbox/{txnID}/ack", s.handleOutboxAck)
 	s.Mux.HandleFunc("POST /v1/sync/pull", s.handleSyncPull)

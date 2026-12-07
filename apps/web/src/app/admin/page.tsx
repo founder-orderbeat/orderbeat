@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   Key,
@@ -66,6 +66,11 @@ interface ConflictPriorityRules {
   sales_order: ConflictOutcome;
   sales_invoice: ConflictOutcome;
   receipt: ConflictOutcome;
+  gstin_tax?: ConflictOutcome;
+  price_level?: ConflictOutcome;
+  whatsapp_phone?: ConflictOutcome;
+  area_beat_rep?: ConflictOutcome;
+  voucher_amounts?: ConflictOutcome;
 }
 
 interface LedgerMappings {
@@ -75,6 +80,25 @@ interface LedgerMappings {
   cgst_ledger: string;
   sgst_ledger: string;
   igst_ledger: string;
+  cheque_bank_ledger?: string;
+  receipt_alloc_rule?: string;
+  round_off_ledger?: string;
+}
+
+interface VoucherMappingRow {
+  cat: string;
+  tallyOpts: string[];
+  selectedTally: string;
+  dir: string;
+  num: string;
+}
+
+interface IncludedGroupsState {
+  salesVch: string[];
+  receiptVch: string[];
+  ledger: string[];
+  stock: string[];
+  godown: string[];
 }
 
 interface PolicyState {
@@ -85,6 +109,9 @@ interface PolicyState {
   company_gstin?: string;
   company_address?: string;
   state_code?: string;
+  logo_url?: string;
+  brand_color?: string;
+  brand_tagline?: string;
   geofence_radius_m: number;
   enforce_geofence_block: boolean;
   require_shop_closed_photo: boolean;
@@ -92,6 +119,8 @@ interface PolicyState {
   conflict_preset: string;
   conflict_priority_rules: ConflictPriorityRules;
   ledger_mappings: LedgerMappings;
+  voucher_mappings?: VoucherMappingRow[];
+  included_groups?: IncludedGroupsState;
 }
 
 interface LicenseState {
@@ -128,6 +157,11 @@ const PRESET_RULES: Record<string, ConflictPriorityRules> = {
     sales_order: "QUARANTINE_COLLISION",
     sales_invoice: "TALLY_WINS",
     receipt: "APP_WINS",
+    gstin_tax: "TALLY_WINS",
+    price_level: "TALLY_WINS",
+    whatsapp_phone: "APP_WINS",
+    area_beat_rep: "APP_WINS",
+    voucher_amounts: "QUARANTINE_COLLISION",
   },
   TALLY_FIRST: {
     ledger_master: "TALLY_WINS",
@@ -136,6 +170,11 @@ const PRESET_RULES: Record<string, ConflictPriorityRules> = {
     sales_order: "TALLY_WINS",
     sales_invoice: "TALLY_WINS",
     receipt: "TALLY_WINS",
+    gstin_tax: "TALLY_WINS",
+    price_level: "TALLY_WINS",
+    whatsapp_phone: "TALLY_WINS",
+    area_beat_rep: "TALLY_WINS",
+    voucher_amounts: "QUARANTINE_COLLISION",
   },
   APP_FIRST: {
     ledger_master: "APP_WINS",
@@ -144,17 +183,50 @@ const PRESET_RULES: Record<string, ConflictPriorityRules> = {
     sales_order: "APP_WINS",
     sales_invoice: "APP_WINS",
     receipt: "APP_WINS",
+    gstin_tax: "APP_WINS",
+    price_level: "APP_WINS",
+    whatsapp_phone: "APP_WINS",
+    area_beat_rep: "APP_WINS",
+    voucher_amounts: "QUARANTINE_COLLISION",
   },
 };
 
 const DEFAULT_LEDGER_MAPPINGS: LedgerMappings = {
-  cash_ledger: "Cash-in-Hand",
-  bank_ledger: "HDFC Bank Current A/c",
+  cash_ledger: "Cash",
+  bank_ledger: "HDFC Bank Current A/c - 4412",
+  cheque_bank_ledger: "HDFC Bank Current A/c - 4412",
+  receipt_alloc_rule: "Agst Ref (Exact Invoice Match) -> New Ref fallback",
   sales_ledger: "Sales - GST",
   cgst_ledger: "Output CGST",
   sgst_ledger: "Output SGST",
   igst_ledger: "Output IGST",
+  round_off_ledger: "Round Off (Indirect Expenses/Income)",
 };
+
+const DEFAULT_VOUCHER_MAPPINGS: VoucherMappingRow[] = [
+  { cat: "Sales Order", tallyOpts: ["Sales Order", "B2B Sales Order", "Van Order"], selectedTally: "Sales Order", dir: "Two-Way Sync", num: "Automatic (Ref Mapped)" },
+  { cat: "Sales Invoice", tallyOpts: ["GST Sales - B2B", "Sales", "Tax Invoice"], selectedTally: "GST Sales - B2B", dir: "Tally -> App (F8)", num: "Automatic (Tally Series)" },
+  { cat: "Receipt (Agst Ref)", tallyOpts: ["Receipt", "Bank Receipt", "UPI / NEFT Receipt"], selectedTally: "Receipt", dir: "Two-Way Sync", num: "Automatic (Tally Series)" },
+  { cat: "Credit Note", tallyOpts: ["Credit Note", "Sales Return Credit Note"], selectedTally: "Credit Note", dir: "Two-Way Sync", num: "Automatic (Tally Series)" },
+  { cat: "Stock Transfer", tallyOpts: ["Stock Journal", "Van Load Transfer"], selectedTally: "Stock Journal", dir: "Two-Way Sync", num: "Automatic (Tally Series)" },
+];
+
+const DEFAULT_INCLUDED_GROUPS: IncludedGroupsState = {
+  salesVch: ["GST Sales - B2B", "Van Sales", "Sales Order", "Credit Note"],
+  receiptVch: ["Receipt", "Bank Receipt", "UPI / NEFT Receipt", "Stock Journal"],
+  ledger: ["Sundry Debtors"],
+  stock: ["Finished Goods"],
+  godown: ["Main Godown", "Delivery Van 01"],
+};
+
+const CONFLICT_SPEC_CARDS: { key: keyof ConflictPriorityRules; label: string; hint: string; locked?: boolean }[] = [
+  { key: "credit_limit", label: "Party Credit Limit & Credit Days", hint: "CA / Tally controls credit limits" },
+  { key: "gstin_tax", label: "GSTIN, State Code, HSN & Tax %", hint: "Statutory tax master in Tally" },
+  { key: "price_level", label: "Party Price Level & Item MRP/Rate", hint: "Accounting price list master" },
+  { key: "whatsapp_phone", label: "Party WhatsApp & Mobile Contact", hint: "Updated on-site by field reps" },
+  { key: "area_beat_rep", label: "City Area, Route Beat & Rep Allocation", hint: "Managed in App Territory Mind-Map" },
+  { key: "voucher_amounts", label: "Confirmed Voucher Qty / Rate / Amount", hint: "Never auto-overwritten; routed to Sync Center", locked: true },
+];
 
 type TenantTab = "companies" | "sync" | "users" | "field_pol" | "analytics" | "billing";
 type SuperTab = "tenants" | "usage" | "renewals" | "flags_sa" | "tcp";
@@ -250,11 +322,21 @@ interface FlagDef {
   default_enabled: boolean;
 }
 
+interface TallySyncLicenseState {
+  enabled: boolean;
+  max_companies: number;
+  used_companies: number;
+  expires_at: string;
+  expired: boolean;
+  locked_company_ids: string[];
+}
+
 interface TenantFlagsRow {
   company_id: string;
   legal_name: string;
   flags: Record<string, boolean>;
   overrides: Record<string, boolean>;
+  tally_sync_license?: TallySyncLicenseState;
 }
 
 interface UsageRow {
@@ -328,13 +410,17 @@ function daysUntil(iso?: string) {
   return Math.ceil((t - Date.now()) / 86400000);
 }
 
-export default function AdminConsolePage() {
+function AdminConsolePageInner() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { session, loading } = useAuth();
   // Tenant tabs: companies, sync, users, field_pol, analytics, billing
   // Super-admin tabs: tenants, usage, renewals, flags_sa, tcp
   const [tab, setTab] = useState<AdminTab>("companies");
   const isSuper = session?.role === "SUPER_ADMIN";
+  const isAdmin = session?.role === "ADMIN";
+  const canSyncDelegated = Boolean(session && !isSuper && !isAdmin && session.can_manage_sync);
+  const noAdminAccess = Boolean(session && !isSuper && !isAdmin && !session.can_manage_sync);
   const [companies, setCompanies] = useState<any[]>([]);
   const [tenants, setTenants] = useState<PlatformTenantRow[]>([]);
   const [aiUsage, setAiUsage] = useState<AIUsageState | null>(null);
@@ -355,6 +441,15 @@ export default function AdminConsolePage() {
   const [newFlagKey, setNewFlagKey] = useState("");
   const [newFlagDesc, setNewFlagDesc] = useState("");
   const [tcpBuilds, setTcpBuilds] = useState<TCPBuild[]>([]);
+  const [tenantTDL, setTenantTDL] = useState<{ ota_channel: string; build: TCPBuild | null; download_url?: string } | null>(null);
+  const [sisterName, setSisterName] = useState("");
+  const [sisterGuid, setSisterGuid] = useState("");
+  const [sisterGstin, setSisterGstin] = useState("");
+  const [sisterFy, setSisterFy] = useState("FY 2026-27");
+  const [sisterTransport, setSisterTransport] = useState("AGENT_LAN");
+  const [envCompany, setEnvCompany] = useState<{ legal_name: string; tally_company_guid: string } | null>(null);
+  const [tallySyncLic, setTallySyncLic] = useState<TallySyncLicenseState | null>(null);
+  const [saSyncEdits, setSaSyncEdits] = useState<Record<string, { max_companies: number; expires_at: string }>>({});
   const [tcpChannels, setTcpChannels] = useState<Record<string, number>>({});
   const [tcpVersion, setTcpVersion] = useState("");
   const [tcpNotes, setTcpNotes] = useState("");
@@ -363,24 +458,28 @@ export default function AdminConsolePage() {
   const [splitDate, setSplitDate] = useState("");
 
   // Sync tab with URL query param
+  const queryTab = searchParams.get("tab");
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      const q = params.get("tab");
-      if (q && [...TENANT_TABS, ...SUPER_TABS].some(([k]) => k === q)) {
-        setTab(q as AdminTab);
-      }
+    if (queryTab && [...TENANT_TABS, ...SUPER_TABS].some(([k]) => k === queryTab)) {
+      setTab(queryTab as AdminTab);
     }
-  }, []);
+  }, [queryTab]);
 
   useEffect(() => {
     if (!session) return;
-    const allowed: AdminTab[] = (isSuper ? SUPER_TABS : TENANT_TABS).map(([k]) => k);
-    if (!allowed.includes(tab)) {
-      const q = new URLSearchParams(window.location.search).get("tab") as AdminTab | null;
-      setTab(q && allowed.includes(q) ? q : allowed[0]);
+    if (noAdminAccess) {
+      router.replace("/ops");
+      return;
     }
-  }, [session, isSuper, tab]);
+    const allowed: AdminTab[] = isSuper
+      ? SUPER_TABS.map(([k]) => k)
+      : canSyncDelegated
+      ? ["sync"]
+      : TENANT_TABS.map(([k]) => k);
+    if (!allowed.includes(tab)) {
+      setTab(queryTab && allowed.includes(queryTab as AdminTab) ? (queryTab as AdminTab) : allowed[0]);
+    }
+  }, [session, isSuper, canSyncDelegated, noAdminAccess, tab, queryTab, router]);
 
   const changeTab = (t: AdminTab) => {
     setTab(t);
@@ -398,8 +497,9 @@ export default function AdminConsolePage() {
       } catch { /* ignore */ }
     } else {
       try {
-        const res = await apiFetch<{ items: any[] }>("/v1/admin/companies", {}, tk);
+        const res = await apiFetch<{ items: any[]; tally_sync_license?: TallySyncLicenseState }>("/v1/admin/companies", {}, tk);
         setCompanies(res.items || []);
+        if (res.tally_sync_license) setTallySyncLic(res.tally_sync_license);
       } catch { /* ignore */ }
     }
   }, [session]);
@@ -468,7 +568,16 @@ export default function AdminConsolePage() {
     conflict_preset: "HYBRID",
     conflict_priority_rules: PRESET_RULES.HYBRID,
     ledger_mappings: DEFAULT_LEDGER_MAPPINGS,
+    voucher_mappings: DEFAULT_VOUCHER_MAPPINGS,
+    included_groups: DEFAULT_INCLUDED_GROUPS,
   });
+  const [voucherMappings, setVoucherMappings] = useState<VoucherMappingRow[]>(DEFAULT_VOUCHER_MAPPINGS);
+  const [includedGroups, setIncludedGroups] = useState<IncludedGroupsState>(DEFAULT_INCLUDED_GROUPS);
+  const [selSalesVch, setSelSalesVch] = useState("GST Sales - B2B");
+  const [selReceiptVch, setSelReceiptVch] = useState("Receipt");
+  const [selLedgerGrp, setSelLedgerGrp] = useState("Sundry Debtors");
+  const [selStockGrp, setSelStockGrp] = useState("Finished Goods");
+  const [selGodown, setSelGodown] = useState("Main Godown");
   const [license, setLicense] = useState<LicenseState | null>(null);
   const [licenseToken, setLicenseToken] = useState("");
   const [aliases, setAliases] = useState<AliasRow[]>([]);
@@ -493,7 +602,7 @@ export default function AdminConsolePage() {
   const loadAdmin = useCallback(async () => {
     if (!session) return;
     const tk = session.access_token;
-    const [u, dv, ak, p, l, al, ai, bl, pm, ff] = await Promise.allSettled([
+    const [u, dv, ak, p, l, al, ai, bl, pm, ff, tdl] = await Promise.allSettled([
       apiFetch<{ items: AdminUser[] }>("/v1/admin/users", {}, tk),
       apiFetch<{ items: DeviceRow[] }>("/v1/admin/devices", {}, tk),
       apiFetch<{ items: AgentKeyRow[] }>("/v1/admin/agent-keys", {}, tk),
@@ -504,11 +613,21 @@ export default function AdminConsolePage() {
       apiFetch<BillingState>("/v1/admin/billing", {}, tk),
       apiFetch<{ items: PaymentRow[] }>("/v1/admin/payments", {}, tk),
       apiFetch<{ flags: Record<string, boolean> }>("/v1/admin/feature-flags", {}, tk),
+      apiFetch<{ ota_channel: string; build: TCPBuild | null; download_url?: string }>("/v1/admin/tdl/latest", {}, tk),
     ]);
     if (u.status === "fulfilled") setUsers(u.value.items || []);
     if (dv.status === "fulfilled") setDevices(dv.value.items || []);
     if (ak.status === "fulfilled") setAgentKeys(ak.value.items || []);
     if (p.status === "fulfilled") {
+      const nextVM = Array.isArray(p.value.voucher_mappings) && p.value.voucher_mappings.length > 0
+        ? p.value.voucher_mappings
+        : DEFAULT_VOUCHER_MAPPINGS;
+      const nextIG: IncludedGroupsState = {
+        ...DEFAULT_INCLUDED_GROUPS,
+        ...(p.value.included_groups || {}),
+      };
+      setVoucherMappings(nextVM);
+      setIncludedGroups(nextIG);
       setPolicies({
         ...p.value,
         wal_retention_hours: p.value.wal_retention_hours || 72,
@@ -520,6 +639,8 @@ export default function AdminConsolePage() {
           ...DEFAULT_LEDGER_MAPPINGS,
           ...(p.value.ledger_mappings || {}),
         },
+        voucher_mappings: nextVM,
+        included_groups: nextIG,
       });
     }
     if (l.status === "fulfilled") setLicense(l.value);
@@ -528,6 +649,7 @@ export default function AdminConsolePage() {
     if (bl.status === "fulfilled") setBilling(bl.value);
     if (pm.status === "fulfilled") setPayments(pm.value.items || []);
     if (ff.status === "fulfilled") setTenantFlags(ff.value.flags || {});
+    if (tdl.status === "fulfilled") setTenantTDL(tdl.value);
   }, [session]);
 
   useEffect(() => {
@@ -542,36 +664,63 @@ export default function AdminConsolePage() {
         conflict_preset: nextPreset,
         conflict_priority_rules: { ...PRESET_RULES[nextPreset] },
       }));
+      showToast(`Applied ${nextPreset === "TALLY_FIRST" ? "Tally-First" : "Hybrid Field-Led"} conflict precedence preset.`);
     } else {
       setPolicies((prev) => ({ ...prev, conflict_preset: nextPreset }));
     }
   }
 
   function updateRule(key: keyof ConflictPriorityRules, val: ConflictOutcome) {
-    setPolicies((prev) => ({
-      ...prev,
-      conflict_preset: "CUSTOM",
-      conflict_priority_rules: {
+    setPolicies((prev) => {
+      const nextRules: ConflictPriorityRules = {
         ...prev.conflict_priority_rules,
         [key]: val,
-      },
-    }));
+      };
+      if (key === "gstin_tax") nextRules.ledger_master = val;
+      if (key === "price_level") nextRules.stock_rate = val;
+      return {
+        ...prev,
+        conflict_preset: "CUSTOM",
+        conflict_priority_rules: nextRules,
+      };
+    });
   }
 
-  async function savePolicies(e: React.FormEvent) {
-    e.preventDefault();
+  async function savePolicies(e?: React.FormEvent) {
+    e?.preventDefault();
     if (!session) return;
     try {
       await apiFetch(
         "/v1/admin/policies",
-        { method: "PUT", body: JSON.stringify(policies) },
+        {
+          method: "PUT",
+          body: JSON.stringify({
+            ...policies,
+            voucher_mappings: voucherMappings,
+            included_groups: includedGroups,
+          }),
+        },
         session.access_token
       );
-      showToast("Saved Tally mapping, conflict rules & field policies.");
+      showToast("Saved Voucher/Receipt mappings, Ledger accounts, Conflict Winner precedence rules & multi-select scope.");
+      window.dispatchEvent(new Event("orderbeat:branding-updated"));
       void loadAdmin();
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Failed to save policies");
     }
+  }
+
+  function addGroupChip(kind: keyof IncludedGroupsState, val: string) {
+    setIncludedGroups((prev) =>
+      prev[kind].includes(val) ? prev : { ...prev, [kind]: [...prev[kind], val] }
+    );
+  }
+
+  function removeGroupChip(kind: keyof IncludedGroupsState, idx: number) {
+    setIncludedGroups((prev) => ({
+      ...prev,
+      [kind]: prev[kind].filter((_, i) => i !== idx),
+    }));
   }
 
   async function patchUser(id: string, payload: Record<string, unknown>, okMsg: string) {
@@ -602,24 +751,38 @@ export default function AdminConsolePage() {
   const agentEnvSnippet = [
     `CLOUD_API_URL=${API_BASE_URL}`,
     `COMPANY_ID=${policies.company_id || session?.company_id || ""}`,
-    `TALLY_COMPANY_NAME="${policies.legal_name || session?.legal_name || "Acme Distribution Pvt Ltd"}"`,
-    `TALLY_COMPANY_GUID="${policies.tally_company_guid || "ACME-GUID-2627"}"`,
+    `TALLY_COMPANY_NAME="${envCompany?.legal_name || policies.legal_name || session?.legal_name || "Acme Distribution Pvt Ltd"}"`,
+    `TALLY_COMPANY_GUID="${envCompany?.tally_company_guid || policies.tally_company_guid || "ACME-GUID-2627"}"`,
     `TALLY_HTTP_URL=http://127.0.0.1:9000`,
     `AGENT_LAN_TOKEN=${mintedSecret || "<paste_generated_qsa_token>"}`,
   ].join("\n");
 
+  const visibleTabs: [AdminTab, string][] = isSuper
+    ? SUPER_TABS
+    : canSyncDelegated
+    ? [["sync", "2. Tally Mapping & Conflict Rules"]]
+    : TENANT_TABS;
+
   return (
     <AppShell
-      title={isSuper ? "OrderBeat Platform Super-Admin" : "Organization Admin"}
+      title={
+        isSuper
+          ? "OrderBeat Platform Super-Admin"
+          : canSyncDelegated
+          ? "Tally Sync Mapping & Conflict Rules"
+          : "Organization Admin"
+      }
       subtitle={
         isSuper
           ? "Tenants, fleet health, usage & margins, renewals, feature flags and .tcp OTA"
+          : canSyncDelegated
+          ? "Delegated Tally Sync configuration — voucher mappings, conflict priority, ledgers & scope"
           : "Companies & FY, Tally mapping, users & AI caps, field policies, analytics and plan entitlements"
       }
     >
       <div className="space-y-6">
         <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2 text-xs font-semibold">
-          {(isSuper ? SUPER_TABS : TENANT_TABS).map(([k, lbl]) => (
+          {visibleTabs.map(([k, lbl]) => (
             <button
               key={k}
               onClick={() => changeTab(k)}
@@ -635,8 +798,19 @@ export default function AdminConsolePage() {
         {tab === "companies" && (
           <div className="grid gap-6 lg:grid-cols-3">
             <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs lg:col-span-2">
-              <div className="mb-4 flex items-center gap-2 text-sm font-bold text-[#0f2744]">
-                <Users className="h-4 w-4 text-teal-700" /> Multi-Company Binding ({companies.length})
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
+                  <Users className="h-4 w-4 text-teal-700" /> Multi-Company Binding ({companies.length})
+                </div>
+                {tallySyncLic && (
+                  <span className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold ${
+                    !tallySyncLic.enabled || tallySyncLic.expired
+                      ? "bg-rose-50 text-rose-700"
+                      : "bg-teal-50 text-teal-800"
+                  }`}>
+                    Tally Sync: {!tallySyncLic.enabled ? "DISABLED" : tallySyncLic.expired ? `EXPIRED (${tallySyncLic.expires_at})` : `${tallySyncLic.used_companies} / ${tallySyncLic.max_companies} Companies Locked · Valid until ${tallySyncLic.expires_at}`}
+                  </span>
+                )}
               </div>
               {companies.length === 0 ? (
                 <p className="text-slate-500">No companies found.</p>
@@ -644,24 +818,323 @@ export default function AdminConsolePage() {
                 <table className="w-full text-left text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 text-slate-500">
-                      <th className="pb-2 pr-4">Legal Name</th>
-                      <th className="pb-2 pr-4">Workspace</th>
-                      <th className="pb-2 pr-4">GSTIN</th>
-                      <th className="pb-2 pr-4">FY</th>
+                      <th className="pb-2 pr-3">Legal Name</th>
+                      <th className="pb-2 pr-3">$CompanyGUID</th>
+                      <th className="pb-2 pr-3">GSTIN</th>
+                      <th className="pb-2 pr-3">FY</th>
+                      <th className="pb-2 pr-3">Transport</th>
+                      <th className="pb-2 pr-3">Tally Sync</th>
+                      <th className="pb-2 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
                     {companies.map((c: any) => (
                       <tr key={c.id} className="border-b border-slate-100">
-                        <td className="py-2 pr-4 font-medium">{c.legal_name}</td>
-                        <td className="py-2 pr-4 font-mono text-slate-600">{c.workspace_code}</td>
-                        <td className="py-2 pr-4 font-mono">{c.company_gstin || "—"}</td>
-                        <td className="py-2 pr-4 font-mono">{c.fy_label || "—"}</td>
+                        <td className="py-2 pr-3 font-medium">
+                          {c.legal_name}
+                          {c.is_primary && (
+                            <span className="ml-1.5 rounded bg-teal-50 px-1.5 py-0.5 text-[10px] font-semibold text-teal-800">
+                              PRIMARY
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2 pr-3 font-mono text-slate-600">{c.tally_company_guid || "—"}</td>
+                        <td className="py-2 pr-3 font-mono">{c.company_gstin || "—"}</td>
+                        <td className="py-2 pr-3 font-mono">{c.fy_label || "—"}</td>
+                        <td className="py-2 pr-3 font-mono text-[11px]">{c.transport_mode || "AGENT_LAN"}</td>
+                        <td className="py-2 pr-3">
+                          {c.tally_sync_locked ? (
+                            <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-700">
+                              LOCKED ✓
+                            </span>
+                          ) : !tallySyncLic?.enabled ? (
+                            <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px] text-slate-500">
+                              DISABLED
+                            </span>
+                          ) : tallySyncLic.expired ? (
+                            <span className="rounded bg-rose-50 px-2 py-0.5 font-mono text-[10px] text-rose-700">
+                              EXPIRED
+                            </span>
+                          ) : tallySyncLic.used_companies >= tallySyncLic.max_companies ? (
+                            <span className="rounded bg-amber-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-800">
+                              Quota Full ({tallySyncLic.used_companies}/{tallySyncLic.max_companies})
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (!session) return;
+                                if (!window.confirm(`Enable & permanently lock Tally Sync for "${c.legal_name}"? This uses 1 of ${tallySyncLic.max_companies} license slot(s) and cannot be swapped later.`)) {
+                                  return;
+                                }
+                                try {
+                                  await apiFetch(`/v1/admin/companies/${c.id}/enable-tally-sync`, { method: "POST" }, session.access_token);
+                                  showToast(`Tally Sync enabled & locked for ${c.legal_name}.`);
+                                  void loadRoleData();
+                                } catch (err) {
+                                  showToast(err instanceof Error ? err.message : "Could not enable Tally Sync");
+                                }
+                              }}
+                              className="rounded-lg bg-[#0f2744] px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-teal-700"
+                            >
+                              Enable &amp; Lock
+                            </button>
+                          )}
+                        </td>
+                        <td className="py-2 text-right space-x-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEnvCompany({
+                                legal_name: c.legal_name,
+                                tally_company_guid: c.tally_company_guid || "",
+                              });
+                              showToast(`Switched AGENT_LAN .env preview to ${c.legal_name}`);
+                            }}
+                            className="rounded border border-slate-300 px-2 py-0.5 text-[10px] font-semibold hover:bg-slate-50"
+                          >
+                            Use in .env
+                          </button>
+                          {!c.is_primary && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (!session) return;
+                                try {
+                                  await apiFetch(`/v1/admin/companies/${c.id}`, { method: "DELETE" }, session.access_token);
+                                  showToast(`Unlinked ${c.legal_name}`);
+                                  void loadRoleData();
+                                } catch (err) {
+                                  showToast(err instanceof Error ? err.message : "Failed to unlink company");
+                                }
+                              }}
+                              className="rounded border border-rose-200 px-2 py-0.5 text-[10px] font-semibold text-rose-700 hover:bg-rose-50"
+                            >
+                              Unlink
+                            </button>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               )}
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!session) return;
+                  try {
+                    await apiFetch(
+                      "/v1/admin/companies",
+                      {
+                        method: "POST",
+                        body: JSON.stringify({
+                          legal_name: sisterName,
+                          tally_company_guid: sisterGuid,
+                          company_gstin: sisterGstin,
+                          fy_label: sisterFy,
+                          transport_mode: sisterTransport,
+                        }),
+                      },
+                      session.access_token
+                    );
+                    setSisterName("");
+                    setSisterGuid("");
+                    setSisterGstin("");
+                    showToast("Linked sister Tally company.");
+                    void loadRoleData();
+                  } catch (err) {
+                    showToast(err instanceof Error ? err.message : "Failed to link sister company");
+                  }
+                }}
+                className="mt-4 space-y-2.5 border-t border-slate-100 pt-4"
+              >
+                <div className="text-xs font-bold text-[#0f2744]">
+                  + Link Sister Company ($CompanyGUID)
+                </div>
+                <div className="grid gap-2 sm:grid-cols-5">
+                  <input
+                    value={sisterName}
+                    onChange={(e) => setSisterName(e.target.value)}
+                    placeholder="Sister Company Name"
+                    required
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 sm:col-span-2"
+                  />
+                  <input
+                    value={sisterGuid}
+                    onChange={(e) => setSisterGuid(e.target.value)}
+                    placeholder="$CompanyGUID"
+                    required
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono"
+                  />
+                  <input
+                    value={sisterGstin}
+                    onChange={(e) => setSisterGstin(e.target.value.toUpperCase())}
+                    placeholder="GSTIN (optional)"
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono uppercase"
+                  />
+                  <select
+                    value={sisterTransport}
+                    onChange={(e) => setSisterTransport(e.target.value)}
+                    className="rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+                  >
+                    <option value="AGENT_LAN">AGENT_LAN</option>
+                    <option value="TDL_HTTPS">TDL_HTTPS</option>
+                  </select>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    value={sisterFy}
+                    onChange={(e) => setSisterFy(e.target.value)}
+                    placeholder="FY 2026-27"
+                    className="w-28 rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono"
+                  />
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-[#0f2744] px-3.5 py-1.5 font-semibold text-white hover:bg-slate-800"
+                  >
+                    + Link Sister Company
+                  </button>
+                </div>
+              </form>
+
+              <form
+                onSubmit={async (e) => {
+                  await savePolicies(e);
+                  void loadRoleData();
+                }}
+                className="mt-5 space-y-3 border-t border-slate-100 pt-4"
+              >
+                <div className="text-xs font-bold text-[#0f2744]">
+                  Active Company &amp; TallyPrime Binding (updates AGENT_LAN .env &amp; Tax Invoices)
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block font-semibold">
+                    Tally Company Name
+                    <input
+                      value={policies.legal_name ?? session?.legal_name ?? ""}
+                      onChange={(e) => setPolicies({ ...policies, legal_name: e.target.value })}
+                      placeholder="Acme Distribution Pvt Ltd"
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 font-normal"
+                    />
+                  </label>
+                  <label className="block font-semibold">
+                    Tally $CompanyGUID
+                    <input
+                      value={policies.tally_company_guid || ""}
+                      onChange={(e) => setPolicies({ ...policies, tally_company_guid: e.target.value })}
+                      placeholder="e.g. ACME-GUID-2627"
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono font-normal"
+                    />
+                  </label>
+                  <label className="block font-semibold">
+                    Company GSTIN
+                    <input
+                      value={policies.company_gstin || ""}
+                      onChange={(e) => setPolicies({ ...policies, company_gstin: e.target.value.toUpperCase() })}
+                      placeholder="29AABCA1234F1Z5"
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono font-normal uppercase"
+                    />
+                  </label>
+                  <label className="block font-semibold">
+                    State Code &amp; Address
+                    <div className="mt-1 flex gap-1.5">
+                      <input
+                        value={policies.state_code || "29"}
+                        onChange={(e) => setPolicies({ ...policies, state_code: e.target.value })}
+                        className="w-14 rounded-lg border border-slate-300 px-2 py-1.5 font-mono font-normal"
+                        placeholder="29"
+                      />
+                      <input
+                        value={policies.company_address || ""}
+                        onChange={(e) => setPolicies({ ...policies, company_address: e.target.value })}
+                        className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 font-normal"
+                        placeholder="Registered office address"
+                      />
+                    </div>
+                  </label>
+                </div>
+
+                <div className="grid gap-3 border-t border-slate-100 pt-3 sm:grid-cols-3">
+                  <label className="block font-semibold sm:col-span-2">
+                    Company Logo (Upload image or paste URL)
+                    <div className="mt-1 flex flex-wrap items-center gap-2">
+                      {policies.logo_url && (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={policies.logo_url}
+                          alt="Tenant logo"
+                          className="h-9 w-9 rounded-lg border border-slate-200 bg-white object-contain p-0.5"
+                        />
+                      )}
+                      <input
+                        value={policies.logo_url || ""}
+                        onChange={(e) => setPolicies({ ...policies, logo_url: e.target.value })}
+                        placeholder="https://... or upload PNG/SVG"
+                        className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 font-normal"
+                      />
+                      <label className="cursor-pointer rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold hover:bg-slate-100">
+                        Upload
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (!f) return;
+                            if (f.size > 250 * 1024) {
+                              showToast("Please choose a logo under 250 KB.");
+                              return;
+                            }
+                            const reader = new FileReader();
+                            reader.onload = () => {
+                              if (typeof reader.result === "string") {
+                                setPolicies((prev) => ({ ...prev, logo_url: reader.result as string }));
+                              }
+                            };
+                            reader.readAsDataURL(f);
+                          }}
+                        />
+                      </label>
+                      {policies.logo_url && (
+                        <button
+                          type="button"
+                          onClick={() => setPolicies({ ...policies, logo_url: "" })}
+                          className="rounded-lg border border-slate-200 px-2 py-1.5 text-[11px] text-slate-600 hover:bg-slate-50"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </label>
+
+                  <label className="block font-semibold">
+                    Brand Accent &amp; Tagline
+                    <div className="mt-1 flex gap-1.5">
+                      <input
+                        type="color"
+                        value={policies.brand_color || "#0d6e6e"}
+                        onChange={(e) => setPolicies({ ...policies, brand_color: e.target.value })}
+                        className="h-8 w-10 cursor-pointer rounded border border-slate-300 bg-white p-0.5"
+                      />
+                      <input
+                        value={policies.brand_tagline || ""}
+                        onChange={(e) => setPolicies({ ...policies, brand_tagline: e.target.value })}
+                        placeholder="e.g. FMCG Distributor"
+                        className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 font-normal"
+                      />
+                    </div>
+                  </label>
+                </div>
+
+                <button
+                  type="submit"
+                  className="rounded-lg bg-teal-700 px-3.5 py-1.5 font-semibold text-white hover:bg-teal-800"
+                >
+                  Save Company, Branding &amp; Tally Binding
+                </button>
+              </form>
             </div>
 
             <form
@@ -835,144 +1308,624 @@ export default function AdminConsolePage() {
                 {agentEnvSnippet}
               </pre>
             </div>
+
+            <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
+                  <ShieldCheck className="h-4 w-4 text-teal-700" /> TallyPrime .tcp Connector (TDL_HTTPS / Tally on Cloud)
+                </div>
+                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-mono text-[11px] text-slate-700">
+                  OTA Channel: {tenantTDL?.ota_channel || "STABLE"}
+                </span>
+              </div>
+              {tenantTDL?.build ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-teal-200 bg-teal-50/50 p-4">
+                  <div className="space-y-1">
+                    <div className="font-bold text-[#0f2744]">
+                      orderbeat-current.tcp · v{tenantTDL.build.version} ({(tenantTDL.build.size_bytes / 1024).toFixed(1)} KB)
+                    </div>
+                    <div className="font-mono text-[11px] text-slate-600">
+                      SHA-256: {tenantTDL.build.sha256_hex.slice(0, 16)}… · Channel: {tenantTDL.build.channel}
+                    </div>
+                    {tenantTDL.build.release_notes && (
+                      <div className="text-[11px] text-slate-600">{tenantTDL.build.release_notes}</div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!session || !tenantTDL.download_url) return;
+                      try {
+                        const resp = await fetch(`${API_BASE_URL}${tenantTDL.download_url}`, {
+                          headers: { Authorization: `Bearer ${session.access_token}` },
+                        });
+                        if (!resp.ok) throw new Error(`Download failed (${resp.status})`);
+                        const blob = await resp.blob();
+                        const href = URL.createObjectURL(blob);
+                        const a = document.createElement("a");
+                        a.href = href;
+                        a.download = `orderbeat-${tenantTDL.build?.version || "current"}.tcp`;
+                        document.body.appendChild(a);
+                        a.click();
+                        a.remove();
+                        URL.revokeObjectURL(href);
+                        showToast(`Downloaded orderbeat-${tenantTDL.build?.version}.tcp`);
+                      } catch (err) {
+                        showToast(err instanceof Error ? err.message : "Failed to download .tcp");
+                      }
+                    }}
+                    className="rounded-lg bg-teal-700 px-4 py-2 font-semibold text-white hover:bg-teal-800"
+                  >
+                    Download .tcp Build
+                  </button>
+                </div>
+              ) : (
+                <p className="text-[11px] text-slate-500">
+                  No signed .tcp build has been promoted to your tenant&apos;s OTA channel yet. Upload and promote a build in Platform Super-Admin &rarr; .tcp Signing &amp; OTA.
+                </p>
+              )}
+
+            </div>
           </div>
         )}
 
         {tab === "sync" && (
-          <div className="grid gap-6 xl:grid-cols-3">
-            <form
-              onSubmit={savePolicies}
-              className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs xl:col-span-2"
-            >
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
-                  <RefreshCw className="h-4 w-4 text-teal-700" /> Tally Sync Mapping &amp; Conflict Priority Rules
-                </div>
-                <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px] text-slate-600">
-                  {policies.workspace_code || session?.workspace_code}
-                </span>
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-3">
-                <label className="block font-semibold">
-                  Tally Company GUID
-                  <input
-                    value={policies.tally_company_guid || ""}
-                    onChange={(e) => setPolicies({ ...policies, tally_company_guid: e.target.value })}
-                    placeholder="e.g. ACME-GUID-2627"
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono font-normal"
-                  />
-                </label>
-                <label className="block font-semibold">
-                  Company GSTIN (Tax Invoice)
-                  <input
-                    value={policies.company_gstin || ""}
-                    onChange={(e) => setPolicies({ ...policies, company_gstin: e.target.value.toUpperCase() })}
-                    placeholder="29AABCA1234F1Z5"
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono font-normal uppercase"
-                  />
-                </label>
-                <label className="block font-semibold">
-                  State Code &amp; Address
-                  <div className="mt-1 flex gap-1.5">
-                    <input
-                      value={policies.state_code || "29"}
-                      onChange={(e) => setPolicies({ ...policies, state_code: e.target.value })}
-                      className="w-14 rounded-lg border border-slate-300 px-2 py-1.5 font-mono font-normal"
-                      placeholder="29"
-                    />
-                    <input
-                      value={policies.company_address || ""}
-                      onChange={(e) => setPolicies({ ...policies, company_address: e.target.value })}
-                      className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 font-normal"
-                      placeholder="Registered office address"
-                    />
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="text-base font-bold text-[#0f2744]">
+                    Tally Sync Mapping, Multi-Select Scope &amp; Conflict Priority Rules (App 02B)
                   </div>
-                </label>
-              </div>
-
-              <div className="border-t border-slate-100 pt-4">
-                <div className="mb-2.5 text-xs font-bold text-[#0f2744]">
-                  Tally Ledger Mappings (All 6 Postings)
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Accessible to Company Admin AND users granted <strong>Can Manage Tally Sync</strong> delegation. Configure Voucher/Receipt mappings, Ledger accounts, multi-select groups, and Tally vs. App conflict precedence.
+                  </p>
                 </div>
-                <div className="grid gap-3 sm:grid-cols-3">
-                  {(
-                    [
-                      ["cash_ledger", "Cash Ledger"],
-                      ["bank_ledger", "Bank Ledger"],
-                      ["sales_ledger", "Sales Ledger"],
-                      ["cgst_ledger", "Output CGST Ledger"],
-                      ["sgst_ledger", "Output SGST Ledger"],
-                      ["igst_ledger", "Output IGST Ledger"],
-                    ] as [keyof LedgerMappings, string][]
-                  ).map(([k, lbl]) => (
-                    <label key={k} className="block font-semibold">
-                      {lbl}
-                      <input
-                        value={policies.ledger_mappings?.[k] || ""}
-                        onChange={(e) =>
-                          setPolicies({
-                            ...policies,
-                            ledger_mappings: { ...policies.ledger_mappings, [k]: e.target.value },
-                          })
-                        }
-                        className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-normal"
-                      />
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              <div className="border-t border-slate-100 pt-4">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-xs font-bold text-[#0f2744]">
-                    <Sliders className="h-3.5 w-3.5 text-teal-700" /> 6-Stream Conflict Priority Matrix
-                  </div>
-                  <select
-                    value={policies.conflict_preset}
-                    onChange={(e) => applyPreset(e.target.value)}
-                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-semibold"
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void loadAdmin();
+                      showToast("Refreshed Voucher Types, Groups, Ledgers & Godowns from TallyPrime.");
+                    }}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-semibold text-slate-700 hover:bg-slate-50"
                   >
-                    <option value="HYBRID">Preset: HYBRID (Recommended)</option>
-                    <option value="TALLY_FIRST">Preset: TALLY_FIRST</option>
-                    <option value="APP_FIRST">Preset: APP_FIRST</option>
-                    <option value="CUSTOM">Preset: CUSTOM</option>
-                  </select>
-                </div>
-                <div className="grid gap-2.5 sm:grid-cols-3">
-                  {(
-                    [
-                      ["ledger_master", "Party / Ledger Master"],
-                      ["stock_rate", "Stock Item & Rates"],
-                      ["credit_limit", "Party Credit Limit"],
-                      ["sales_order", "Sales Orders"],
-                      ["sales_invoice", "Sales Invoices"],
-                      ["receipt", "Payment Receipts"],
-                    ] as [keyof ConflictPriorityRules, string][]
-                  ).map(([key, lbl]) => (
-                    <label key={key} className="block rounded-lg border border-slate-200 bg-slate-50/60 p-2.5 font-semibold">
-                      <span className="text-[11px] text-slate-600">{lbl}</span>
-                      <select
-                        value={policies.conflict_priority_rules?.[key] || "TALLY_WINS"}
-                        onChange={(e) => updateRule(key, e.target.value as ConflictOutcome)}
-                        className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 font-mono text-[11px] font-normal"
-                      >
-                        <option value="TALLY_WINS">TALLY_WINS</option>
-                        <option value="APP_WINS">APP_WINS</option>
-                        <option value="QUARANTINE_COLLISION">QUARANTINE_COLLISION</option>
-                      </select>
-                    </label>
-                  ))}
+                    Refresh Tally Catalog
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void savePolicies()}
+                    className="rounded-lg bg-teal-700 px-3.5 py-2 font-semibold text-white hover:bg-teal-800"
+                  >
+                    Save &amp; Apply Policy
+                  </button>
                 </div>
               </div>
 
-              <button
-                type="submit"
-                className="rounded-lg bg-teal-700 px-4 py-2 font-semibold text-white hover:bg-teal-800"
-              >
-                Save Tally Mapping &amp; Conflict Rules
-              </button>
-            </form>
+              {/* 1. DEFAULT OUTBOUND VOUCHER & RECEIPT MAPPING */}
+              <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                <div className="mb-3 font-bold text-[#0f2744]">
+                  1. Default Outbound Voucher Type, Sync Direction &amp; Numbering Dropdowns
+                </div>
+                <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-slate-500">
+                      <tr className="border-b border-slate-200">
+                        <th className="px-3 py-2.5">App Transaction</th>
+                        <th className="px-3 py-2.5">Default Tally Voucher Type</th>
+                        <th className="px-3 py-2.5">Sync Direction</th>
+                        <th className="px-3 py-2.5">Voucher Numbering Rule</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {voucherMappings.map((row, idx) => (
+                        <tr key={row.cat}>
+                          <td className="px-3 py-2.5 font-semibold text-[#0f2744]">{row.cat}</td>
+                          <td className="px-3 py-2.5">
+                            <select
+                              value={row.selectedTally}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setVoucherMappings((prev) =>
+                                  prev.map((m, i) => (i === idx ? { ...m, selectedTally: val } : m))
+                                );
+                              }}
+                              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                            >
+                              {row.tallyOpts.map((opt) => (
+                                <option key={opt} value={opt}>
+                                  {opt}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <select
+                              value={row.dir}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setVoucherMappings((prev) =>
+                                  prev.map((m, i) => (i === idx ? { ...m, dir: val } : m))
+                                );
+                              }}
+                              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold"
+                            >
+                              <option value="Two-Way Sync">Two-Way Sync</option>
+                              <option value="Tally -> App (F8)">Tally -&gt; App (F8)</option>
+                              <option value="App -> Tally Only">App -&gt; Tally Only</option>
+                            </select>
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <select
+                              value={row.num}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setVoucherMappings((prev) =>
+                                  prev.map((m, i) => (i === idx ? { ...m, num: val } : m))
+                                );
+                              }}
+                              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                            >
+                              <option value="Automatic (Ref Mapped)">Automatic (Ref Mapped)</option>
+                              <option value="Automatic (Tally Series)">Automatic (Tally Series)</option>
+                              <option value="Manual (Pre-Checked)">Manual (Pre-Checked)</option>
+                            </select>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* 2. TWO-WAY SYNC CONFLICT PRIORITY CONFIGURATOR */}
+              <div className="mt-4 rounded-xl border border-teal-600 bg-teal-50/40 p-4">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <div className="font-bold text-teal-900">
+                      2. Two-Way Sync Conflict Priority (When Both Tally &amp; Server Edit Concurrently)
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-slate-600">
+                      Choose which system wins automatically on master fields. Financial collisions (Qty, Rate, Discount, Amount) ALWAYS quarantine into <strong>Web Ops &rarr; Sync Center</strong> for human sign-off.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => applyPreset("HYBRID")}
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+                        policies.conflict_preset === "HYBRID"
+                          ? "border-teal-700 bg-white text-teal-800"
+                          : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                      }`}
+                    >
+                      Preset: Hybrid (Recommended)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyPreset("TALLY_FIRST")}
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+                        policies.conflict_preset === "TALLY_FIRST"
+                          ? "border-teal-700 bg-white text-teal-800"
+                          : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                      }`}
+                    >
+                      Preset: Tally-First (CA Controls All)
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {CONFLICT_SPEC_CARDS.map((card) => {
+                    if (card.locked) {
+                      return (
+                        <div
+                          key={card.key}
+                          className="rounded-xl border border-amber-400 bg-amber-50 p-3"
+                        >
+                          <div className="font-bold text-amber-950">{card.label}</div>
+                          <div className="mt-1 text-[11px] text-amber-800">{card.hint}</div>
+                          <span className="mt-2 inline-block rounded-full bg-amber-200/70 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
+                            Quarantine &rarr; Sync Center Diff
+                          </span>
+                        </div>
+                      );
+                    }
+                    const currentVal = policies.conflict_priority_rules?.[card.key] || "TALLY_WINS";
+                    return (
+                      <div
+                        key={card.key}
+                        className="rounded-xl border border-slate-200 bg-white p-3"
+                      >
+                        <div className="font-bold text-[#0f2744]">{card.label}</div>
+                        <div className="mt-0.5 mb-2.5 text-[11px] text-slate-500">{card.hint}</div>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              updateRule(card.key, "TALLY_WINS");
+                              showToast(`Set "${card.label}" conflict winner to Tally Wins.`);
+                            }}
+                            className={`flex-1 rounded-lg border px-2 py-1.5 text-[11px] font-bold transition ${
+                              currentVal === "TALLY_WINS"
+                                ? "border-[#0f2744] bg-[#0f2744] text-white"
+                                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                            }`}
+                          >
+                            Tally Wins
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              updateRule(card.key, "APP_WINS");
+                              showToast(`Set "${card.label}" conflict winner to App Wins.`);
+                            }}
+                            className={`flex-1 rounded-lg border px-2 py-1.5 text-[11px] font-bold transition ${
+                              currentVal === "APP_WINS"
+                                ? "border-teal-700 bg-teal-700 text-white"
+                                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                            }`}
+                          >
+                            App Wins
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 3. MULTI-SELECT INCLUDED VOUCHER & RECEIPT TYPES / GROUPS */}
+              <div className="mt-4 rounded-xl border border-indigo-400 bg-indigo-50/40 p-4">
+                <div className="mb-3 font-bold text-indigo-900">
+                  3. Included Tally Voucher &amp; Receipt Types / Groups (Multi-Select Tray)
+                </div>
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700">
+                      Include Tally Sales / Order Voucher Types
+                    </label>
+                    <div className="mt-1 flex gap-1.5">
+                      <select
+                        value={selSalesVch}
+                        onChange={(e) => setSelSalesVch(e.target.value)}
+                        className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                      >
+                        <option value="GST Sales - B2B">GST Sales - B2B (Parent: Sales)</option>
+                        <option value="Van Sales">Van Sales (Parent: Sales)</option>
+                        <option value="B2C Retail Sales">B2C Retail Sales (Parent: Sales)</option>
+                        <option value="Sales Order">Sales Order (Parent: Sales Orders)</option>
+                        <option value="Credit Note">Credit Note (Parent: Credit Notes)</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => addGroupChip("salesVch", selSalesVch)}
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold hover:bg-slate-50"
+                      >
+                        + Add
+                      </button>
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {includedGroups.salesVch.map((g, i) => (
+                        <span
+                          key={g}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-indigo-600 bg-indigo-100/70 px-2.5 py-1 text-[11px] font-bold text-indigo-900"
+                        >
+                          {g}
+                          <button
+                            type="button"
+                            onClick={() => removeGroupChip("salesVch", i)}
+                            className="font-extrabold hover:text-indigo-700"
+                          >
+                            &times;
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700">
+                      Include Tally Receipt / Payment Voucher Types
+                    </label>
+                    <div className="mt-1 flex gap-1.5">
+                      <select
+                        value={selReceiptVch}
+                        onChange={(e) => setSelReceiptVch(e.target.value)}
+                        className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                      >
+                        <option value="Receipt">Receipt (Parent: Receipts)</option>
+                        <option value="Bank Receipt">Bank Receipt (Parent: Receipts)</option>
+                        <option value="UPI / NEFT Receipt">UPI / NEFT Receipt (Parent: Receipts)</option>
+                        <option value="PDC Cheque Receipt">PDC Cheque Receipt (Parent: Receipts)</option>
+                        <option value="Stock Journal">Stock Journal (Parent: Stock Journals)</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => addGroupChip("receiptVch", selReceiptVch)}
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold hover:bg-slate-50"
+                      >
+                        + Add
+                      </button>
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {includedGroups.receiptVch.map((g, i) => (
+                        <span
+                          key={g}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-indigo-600 bg-indigo-100/70 px-2.5 py-1 text-[11px] font-bold text-indigo-900"
+                        >
+                          {g}
+                          <button
+                            type="button"
+                            onClick={() => removeGroupChip("receiptVch", i)}
+                            className="font-extrabold hover:text-indigo-700"
+                          >
+                            &times;
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* 4. RECEIPT, BANK, CASH & GST LEDGER DROPDOWNS */}
+              <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                <div className="mb-3 font-bold text-[#0f2744]">
+                  4. Receipt &amp; Accounting Ledger Mapping Dropdowns (Tally Ledgers)
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+                  <label className="block text-[11px] font-bold text-slate-700">
+                    Cash Receipt Ledger (Tally)
+                    <select
+                      value={policies.ledger_mappings?.cash_ledger || "Cash"}
+                      onChange={(e) =>
+                        setPolicies({
+                          ...policies,
+                          ledger_mappings: { ...policies.ledger_mappings, cash_ledger: e.target.value },
+                        })
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-normal"
+                    >
+                      <option value="Cash">Cash</option>
+                      <option value="Cash-in-Hand">Cash-in-Hand</option>
+                      <option value="Petty Cash - Main">Petty Cash - Main</option>
+                      <option value="Route Cash Clearing A/c">Route Cash Clearing A/c</option>
+                    </select>
+                  </label>
+
+                  <label className="block text-[11px] font-bold text-slate-700">
+                    UPI / NEFT / RTGS Bank Ledger
+                    <select
+                      value={policies.ledger_mappings?.bank_ledger || "HDFC Bank Current A/c - 4412"}
+                      onChange={(e) =>
+                        setPolicies({
+                          ...policies,
+                          ledger_mappings: { ...policies.ledger_mappings, bank_ledger: e.target.value },
+                        })
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-normal"
+                    >
+                      <option value="HDFC Bank Current A/c - 4412">HDFC Bank Current A/c - 4412</option>
+                      <option value="HDFC Bank Current A/c">HDFC Bank Current A/c</option>
+                      <option value="ICICI Bank OD A/c - 8890">ICICI Bank OD A/c - 8890</option>
+                      <option value="SBI Current A/c - 1102">SBI Current A/c - 1102</option>
+                    </select>
+                  </label>
+
+                  <label className="block text-[11px] font-bold text-slate-700">
+                    Cheque / PDC Bank Ledger
+                    <select
+                      value={policies.ledger_mappings?.cheque_bank_ledger || "HDFC Bank Current A/c - 4412"}
+                      onChange={(e) =>
+                        setPolicies({
+                          ...policies,
+                          ledger_mappings: { ...policies.ledger_mappings, cheque_bank_ledger: e.target.value },
+                        })
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-normal"
+                    >
+                      <option value="HDFC Bank Current A/c - 4412">HDFC Bank Current A/c - 4412</option>
+                      <option value="Cheques in Hand">Cheques in Hand</option>
+                    </select>
+                  </label>
+
+                  <label className="block text-[11px] font-bold text-slate-700">
+                    Receipt Bill Knock-Off Rule
+                    <select
+                      value={policies.ledger_mappings?.receipt_alloc_rule || "Agst Ref (Exact Invoice Match) -> New Ref fallback"}
+                      onChange={(e) =>
+                        setPolicies({
+                          ...policies,
+                          ledger_mappings: { ...policies.ledger_mappings, receipt_alloc_rule: e.target.value },
+                        })
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-normal"
+                    >
+                      <option value="Agst Ref (Exact Invoice Match) -> New Ref fallback">
+                        Agst Ref (Exact Invoice Match) -&gt; New Ref fallback
+                      </option>
+                      <option value="FIFO Auto-Knockoff Oldest Open Bills">
+                        FIFO Auto-Knockoff Oldest Open Bills
+                      </option>
+                    </select>
+                  </label>
+
+                  <label className="block text-[11px] font-bold text-slate-700">
+                    Output CGST / SGST / IGST Ledgers
+                    <select
+                      value={`${policies.ledger_mappings?.cgst_ledger || "Output CGST"} / ${policies.ledger_mappings?.sgst_ledger || "Output SGST"} / ${policies.ledger_mappings?.igst_ledger || "Output IGST"}`}
+                      onChange={(e) => {
+                        const [cgst, sgst, igst] = e.target.value.split(" / ");
+                        setPolicies({
+                          ...policies,
+                          ledger_mappings: {
+                            ...policies.ledger_mappings,
+                            cgst_ledger: cgst || "Output CGST",
+                            sgst_ledger: sgst || "Output SGST",
+                            igst_ledger: igst || "Output IGST",
+                          },
+                        });
+                      }}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-normal"
+                    >
+                      <option value="Output CGST / Output SGST / Output IGST">
+                        Output CGST / Output SGST / Output IGST
+                      </option>
+                    </select>
+                  </label>
+
+                  <label className="block text-[11px] font-bold text-slate-700">
+                    Paise Round-Off Ledger
+                    <select
+                      value={policies.ledger_mappings?.round_off_ledger || "Round Off (Indirect Expenses/Income)"}
+                      onChange={(e) =>
+                        setPolicies({
+                          ...policies,
+                          ledger_mappings: { ...policies.ledger_mappings, round_off_ledger: e.target.value },
+                        })
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-normal"
+                    >
+                      <option value="Round Off (Indirect Expenses/Income)">
+                        Round Off (Indirect Expenses/Income)
+                      </option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+
+              {/* 5. SEARCHABLE MASTER GROUP & GODOWN SCOPE PICKER */}
+              <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                <div className="mb-3 font-bold text-[#0f2744]">
+                  5. Included Ledger Groups, Stock Groups &amp; Godowns / Vans (Selected Tray)
+                </div>
+                <div className="grid gap-4 md:grid-cols-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700">
+                      Add Tally Ledger Group
+                    </label>
+                    <div className="mt-1 flex gap-1.5">
+                      <select
+                        value={selLedgerGrp}
+                        onChange={(e) => setSelLedgerGrp(e.target.value)}
+                        className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                      >
+                        <option value="Sundry Debtors">Sundry Debtors (Primary)</option>
+                        <option value="Outstation Dealers">Outstation Dealers</option>
+                        <option value="Modern Trade Chains">Modern Trade Chains</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => addGroupChip("ledger", selLedgerGrp)}
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold hover:bg-slate-50"
+                      >
+                        + Add
+                      </button>
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {includedGroups.ledger.map((g, i) => (
+                        <span
+                          key={g}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-teal-700 bg-teal-50 px-2.5 py-1 text-[11px] font-bold text-teal-900"
+                        >
+                          {g}
+                          <button
+                            type="button"
+                            onClick={() => removeGroupChip("ledger", i)}
+                            className="font-extrabold hover:text-teal-700"
+                          >
+                            &times;
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700">
+                      Add Tally Stock Group
+                    </label>
+                    <div className="mt-1 flex gap-1.5">
+                      <select
+                        value={selStockGrp}
+                        onChange={(e) => setSelStockGrp(e.target.value)}
+                        className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                      >
+                        <option value="Finished Goods">Finished Goods</option>
+                        <option value="Beverages">Beverages</option>
+                        <option value="Edible Oils">Edible Oils</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => addGroupChip("stock", selStockGrp)}
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold hover:bg-slate-50"
+                      >
+                        + Add
+                      </button>
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {includedGroups.stock.map((g, i) => (
+                        <span
+                          key={g}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-teal-700 bg-teal-50 px-2.5 py-1 text-[11px] font-bold text-teal-900"
+                        >
+                          {g}
+                          <button
+                            type="button"
+                            onClick={() => removeGroupChip("stock", i)}
+                            className="font-extrabold hover:text-teal-700"
+                          >
+                            &times;
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700">
+                      Add Godown / Van
+                    </label>
+                    <div className="mt-1 flex gap-1.5">
+                      <select
+                        value={selGodown}
+                        onChange={(e) => setSelGodown(e.target.value)}
+                        className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                      >
+                        <option value="Main Godown">Main Godown (Warehouse)</option>
+                        <option value="Delivery Van 01">Delivery Van 01 (Van)</option>
+                        <option value="North Depot">North Depot (Warehouse)</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => addGroupChip("godown", selGodown)}
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold hover:bg-slate-50"
+                      >
+                        + Add
+                      </button>
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {includedGroups.godown.map((g, i) => (
+                        <span
+                          key={g}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-teal-700 bg-teal-50 px-2.5 py-1 text-[11px] font-bold text-teal-900"
+                        >
+                          {g}
+                          <button
+                            type="button"
+                            onClick={() => removeGroupChip("godown", i)}
+                            className="font-extrabold hover:text-teal-700"
+                          >
+                            &times;
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
 
             <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs">
               <div className="text-sm font-bold text-[#0f2744]">
@@ -1006,41 +1959,39 @@ export default function AdminConsolePage() {
                     showToast(err instanceof Error ? err.message : "Failed to map alias");
                   }
                 }}
-                className="space-y-2"
+                className="grid gap-2 sm:grid-cols-4"
               >
                 <select
                   value={aliasType}
                   onChange={(e) => setAliasType(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5"
+                  className="rounded-lg border border-slate-300 px-2.5 py-1.5"
                 >
                   <option value="STOCK_ITEM">STOCK_ITEM</option>
                   <option value="LEDGER_PARTY">LEDGER_PARTY</option>
                   <option value="ROUTE_AREA">ROUTE_AREA</option>
                 </select>
-                <div className="flex gap-2">
-                  <input
-                    value={aliasCanonical}
-                    onChange={(e) => setAliasCanonical(e.target.value)}
-                    placeholder="Code (e.g. SKU-TEA-500)"
-                    required
-                    className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono"
-                  />
-                  <input
-                    value={aliasName}
-                    onChange={(e) => setAliasName(e.target.value)}
-                    placeholder="Tally / Colloquial Alias"
-                    required
-                    className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5"
-                  />
-                </div>
+                <input
+                  value={aliasCanonical}
+                  onChange={(e) => setAliasCanonical(e.target.value)}
+                  placeholder="Code (e.g. SKU-TEA-500)"
+                  required
+                  className="rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono"
+                />
+                <input
+                  value={aliasName}
+                  onChange={(e) => setAliasName(e.target.value)}
+                  placeholder="Tally / Colloquial Alias"
+                  required
+                  className="rounded-lg border border-slate-300 px-2.5 py-1.5"
+                />
                 <button
                   type="submit"
-                  className="w-full rounded-lg bg-[#0f2744] px-3 py-1.5 font-semibold text-white"
+                  className="rounded-lg bg-[#0f2744] px-3 py-1.5 font-semibold text-white"
                 >
                   + Map Master Alias
                 </button>
               </form>
-              <div className="max-h-72 space-y-1.5 overflow-y-auto font-mono text-[11px]">
+              <div className="max-h-56 space-y-1.5 overflow-y-auto font-mono text-[11px]">
                 {aliases.map((a) => (
                   <div
                     key={a.id}
@@ -1503,6 +2454,7 @@ export default function AdminConsolePage() {
                     ))}
                 </div>
               )}
+
             </div>
           </div>
         )}
@@ -1821,6 +2773,7 @@ export default function AdminConsolePage() {
                   <Crown className="h-3.5 w-3.5" /> Open Platform Super-Admin Console
                 </Link>
               )}
+
             </div>
           </div>
         )}
@@ -2093,6 +3046,7 @@ export default function AdminConsolePage() {
                   </tbody>
                 </table>
               )}
+
             </div>
           </div>
         )}
@@ -2149,6 +3103,108 @@ export default function AdminConsolePage() {
               </table>
               <p className="text-[11px] text-slate-500">Outlined values override the platform default; ↺ resets them.</p>
             </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3 overflow-x-auto">
+              <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
+                <Sliders className="h-4 w-4 text-teal-700" /> Tally Sync Company Licenses &amp; Validity Period
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Control how many OrderBeat companies each tenant can lock to Tally Sync and extend license validity when they purchase additional licenses.
+              </p>
+              <table className="w-full text-left">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-500">
+                    <th className="pb-2 pr-3">Tenant</th>
+                    <th className="pb-2 pr-3">Status</th>
+                    <th className="pb-2 pr-3">Locked / Max Companies</th>
+                    <th className="pb-2 pr-3">Valid Until</th>
+                    <th className="pb-2">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {flagRows.map((row) => {
+                    const lic = row.tally_sync_license;
+                    const draft = saSyncEdits[row.company_id] || {
+                      max_companies: lic?.max_companies ?? 1,
+                      expires_at: lic?.expires_at ?? "",
+                    };
+                    return (
+                      <tr key={row.company_id} className="border-b border-slate-100">
+                        <td className="py-2 pr-3 font-medium">{row.legal_name}</td>
+                        <td className="py-2 pr-3">
+                          <span className={`rounded px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                            !row.flags["tally_sync"] ? "bg-slate-100 text-slate-500" : lic?.expired ? "bg-rose-100 text-rose-700" : "bg-teal-50 text-teal-700"
+                          }`}>
+                            {!row.flags["tally_sync"] ? "DISABLED" : lic?.expired ? "EXPIRED" : "ACTIVE"}
+                          </span>
+                        </td>
+                        <td className="py-2 pr-3">
+                          <div className="flex items-center gap-2 font-mono">
+                            <span>{lic?.used_companies ?? 0} locked /</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={100}
+                              value={draft.max_companies}
+                              onChange={(e) =>
+                                setSaSyncEdits((prev) => ({
+                                  ...prev,
+                                  [row.company_id]: { ...draft, max_companies: Number(e.target.value) },
+                                }))
+                              }
+                              className="w-16 rounded border border-slate-300 px-2 py-1 text-[11px]"
+                            />
+                          </div>
+                        </td>
+                        <td className="py-2 pr-3">
+                          <input
+                            type="date"
+                            value={draft.expires_at}
+                            onChange={(e) =>
+                              setSaSyncEdits((prev) => ({
+                                ...prev,
+                                [row.company_id]: { ...draft, expires_at: e.target.value },
+                              }))
+                            }
+                            className="rounded border border-slate-300 px-2 py-1 font-mono text-[11px]"
+                          />
+                        </td>
+                        <td className="py-2 space-x-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void superCall(
+                                `/v1/super-admin/tenants/${row.company_id}/tally-sync-license`,
+                                "POST",
+                                { max_companies: draft.max_companies, expires_at: draft.expires_at },
+                                `Updated Tally Sync license for ${row.legal_name}.`
+                              )
+                            }
+                            className="rounded-lg bg-[#0f2744] px-2.5 py-1 text-[11px] font-semibold text-white"
+                          >
+                            Save
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void superCall(
+                                `/v1/super-admin/tenants/${row.company_id}/tally-sync-license`,
+                                "POST",
+                                { extend_days: 365 },
+                                `Extended Tally Sync validity +1 year for ${row.legal_name}.`
+                              )
+                            }
+                            className="rounded-lg border border-teal-300 bg-teal-50 px-2.5 py-1 text-[11px] font-semibold text-teal-800"
+                          >
+                            +1 Year
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -2194,7 +3250,7 @@ export default function AdminConsolePage() {
                 </div>
                 <label className="block font-semibold">
                   Version
-                  <input value={tcpVersion} onChange={(e) => setTcpVersion(e.target.value)} placeholder="13.18.2" className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 font-mono font-normal" />
+                  <input required value={tcpVersion} onChange={(e) => setTcpVersion(e.target.value)} placeholder="13.18.2" className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 font-mono font-normal" />
                 </label>
                 <label className="block font-semibold">
                   Release notes
@@ -2222,7 +3278,8 @@ export default function AdminConsolePage() {
                         <th className="pb-2 pr-3">SHA-256</th>
                         <th className="pb-2 pr-3 text-right">Size</th>
                         <th className="pb-2 pr-3">Channel</th>
-                        <th className="pb-2">Rollout %</th>
+                        <th className="pb-2 pr-3">Rollout %</th>
+                        <th className="pb-2">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="font-mono text-[11px]">
@@ -2238,7 +3295,7 @@ export default function AdminConsolePage() {
                               ))}
                             </select>
                           </td>
-                          <td className="py-1.5">
+                          <td className="py-1.5 pr-3">
                             <input
                               key={`${b.id}-${b.rollout_percent}`}
                               type="number"
@@ -2252,6 +3309,17 @@ export default function AdminConsolePage() {
                               }}
                               className="w-16 rounded border border-slate-300 px-1.5 py-0.5 disabled:bg-slate-50"
                             />
+                          </td>
+                          <td className="py-1.5">
+                            {b.channel !== "REVOKED" && (
+                              <button
+                                type="button"
+                                onClick={() => void superCall(`/v1/super-admin/tcp-builds/${b.id}/rollout`, "POST", { channel: "REVOKED", rollout_percent: 0 }, `Revoked .tcp build ${b.version}.`)}
+                                className="rounded border border-rose-200 bg-rose-50 px-2 py-0.5 font-sans text-[10px] font-semibold text-rose-700 hover:bg-rose-100"
+                              >
+                                Revoke
+                              </button>
+                            )}
                           </td>
                         </tr>
                       ))}
@@ -2289,5 +3357,13 @@ export default function AdminConsolePage() {
         </div>
       )}
     </AppShell>
+  );
+}
+
+export default function AdminConsolePage() {
+  return (
+    <Suspense fallback={<div className="p-6 text-xs text-slate-500">Loading admin console…</div>}>
+      <AdminConsolePageInner />
+    </Suspense>
   );
 }

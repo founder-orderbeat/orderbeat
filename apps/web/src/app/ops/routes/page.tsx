@@ -6,7 +6,7 @@ import { AppShell } from "@/components/AppShell";
 import { RouteItem, TeamAndFleetTab, TeamUser, VanItem } from "@/components/ops/TeamAndFleetTab";
 import { RoutesTab, TerritoryItem } from "@/components/ops/RoutesAndAnalyticsTab";
 import { useAuth } from "@/lib/auth-context";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, Party } from "@/lib/api";
 
 export default function OpsRoutesPage() {
   const router = useRouter();
@@ -15,6 +15,7 @@ export default function OpsRoutesPage() {
   const [vans, setVans] = useState<VanItem[]>([]);
   const [routes, setRoutes] = useState<RouteItem[]>([]);
   const [territories, setTerritories] = useState<TerritoryItem[]>([]);
+  const [parties, setParties] = useState<Party[]>([]);
   const [toast, setToast] = useState("");
 
   const showToast = useCallback((m: string) => {
@@ -25,16 +26,18 @@ export default function OpsRoutesPage() {
   const load = useCallback(async () => {
     if (!session) return;
     const tk = session.access_token;
-    const [us, vn, rt, tr] = await Promise.allSettled([
+    const [us, vn, rt, tr, pt] = await Promise.allSettled([
       apiFetch<{ items: TeamUser[] }>("/v1/admin/users", {}, tk),
       apiFetch<{ items: VanItem[] }>("/v1/vans", {}, tk),
       apiFetch<{ items: RouteItem[] }>("/v1/routes", {}, tk),
       apiFetch<{ items: TerritoryItem[] }>("/v1/territories", {}, tk),
+      apiFetch<{ items: Party[] }>("/v1/parties", {}, tk),
     ]);
     if (us.status === "fulfilled") setUsers(us.value.items || []);
     if (vn.status === "fulfilled") setVans(vn.value.items || []);
     if (rt.status === "fulfilled") setRoutes(rt.value.items || []);
     if (tr.status === "fulfilled") setTerritories(tr.value.items || []);
+    if (pt.status === "fulfilled") setParties(pt.value.items || []);
   }, [session]);
 
   useEffect(() => {
@@ -64,6 +67,7 @@ export default function OpsRoutesPage() {
               token={session.access_token}
               routes={routes}
               territories={territories}
+              parties={parties}
               onRefresh={() => void load()}
               onToast={showToast}
             />

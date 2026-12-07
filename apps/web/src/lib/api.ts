@@ -69,6 +69,9 @@ export interface VoucherDetail extends Voucher {
   company_gstin?: string;
   company_address?: string;
   company_state_code?: string;
+  company_logo_url?: string;
+  company_brand_color?: string;
+  company_brand_tagline?: string;
   party_id: string;
   party_code?: string;
   party_gstin?: string;
