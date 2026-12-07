@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ResponsiveContainer,
@@ -13,7 +14,7 @@ import {
   Tooltip,
   CartesianGrid,
 } from "recharts";
-import { Pin, Trash2, RefreshCw } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, Pin, Trash2, RefreshCw } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/lib/auth-context";
 import { apiFetch, fmtINR, RouteAnalyticsRow, TimeseriesRow } from "@/lib/api";
@@ -100,6 +101,93 @@ export default function OpsOverviewPage() {
       }
     >
       <div className="space-y-6">
+        {/* Needs Attention Today Strip */}
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Link
+            href="/ops/directory"
+            className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs shadow-xs transition hover:border-teal-300"
+          >
+            <div>
+              <div className="font-semibold text-slate-600">Orders Awaiting Approval</div>
+              <div className="mt-0.5 text-lg font-bold text-[#0f2744]">{summary?.draft_or_pending ?? 0}</div>
+            </div>
+            <ArrowRight className="h-4 w-4 text-slate-400" />
+          </Link>
+          <Link
+            href="/ops/sync"
+            className={`flex items-center justify-between rounded-xl border px-4 py-3 text-xs shadow-xs transition ${
+              (summary?.open_conflicts ?? 0) > 0
+                ? "border-amber-300 bg-amber-50 hover:border-amber-400"
+                : "border-slate-200 bg-white hover:border-teal-300"
+            }`}
+          >
+            <div>
+              <div className="flex items-center gap-1.5 font-semibold text-slate-700">
+                {(summary?.open_conflicts ?? 0) > 0 && <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />}
+                Tally Sync Conflicts
+              </div>
+              <div className="mt-0.5 text-lg font-bold text-[#0f2744]">{summary?.open_conflicts ?? 0}</div>
+            </div>
+            <ArrowRight className="h-4 w-4 text-slate-400" />
+          </Link>
+          <Link
+            href="/ops/sync"
+            className={`flex items-center justify-between rounded-xl border px-4 py-3 text-xs shadow-xs transition ${
+              (summary?.dlq_count ?? 0) > 0
+                ? "border-rose-300 bg-rose-50 hover:border-rose-400"
+                : "border-slate-200 bg-white hover:border-teal-300"
+            }`}
+          >
+            <div>
+              <div className="font-semibold text-slate-700">Failed Syncs (Retry Queue)</div>
+              <div className="mt-0.5 text-lg font-bold text-[#0f2744]">{summary?.dlq_count ?? 0}</div>
+            </div>
+            <ArrowRight className="h-4 w-4 text-slate-400" />
+          </Link>
+        </div>
+
+        {/* First-Time Getting Started Checklist */}
+        {summary && summary.committed_vouchers === 0 && (
+          <div className="rounded-2xl border border-teal-200 bg-teal-50/70 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-[#0f2744]">Getting Started with OrderBeat</h2>
+                <p className="text-xs text-slate-600">
+                  Complete these 4 steps to start syncing TallyPrime and capturing field orders.
+                </p>
+              </div>
+              <span className="rounded-full bg-teal-700 px-2.5 py-1 text-[10px] font-bold text-white">
+                Setup Guide
+              </span>
+            </div>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {[
+                { title: "1. Connect TallyPrime", desc: "Pair LAN agent & voucher rules", href: "/admin?tab=sync" },
+                { title: "2. Verify Masters", desc: "Check synced parties & stock", href: "/ops/directory" },
+                { title: "3. Add Field & Van Team", desc: "Invite reps, drivers & managers", href: "/admin?tab=users" },
+                { title: "4. Assign Route Beats", desc: "Map outlets to beats & vans", href: "/ops/routes" },
+              ].map((step) => (
+                <Link
+                  key={step.title}
+                  href={step.href}
+                  className="flex flex-col justify-between rounded-xl border border-teal-200 bg-white p-3.5 transition hover:border-teal-400"
+                >
+                  <div>
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-[#0f2744]">
+                      <CheckCircle2 className="h-3.5 w-3.5 text-teal-600" />
+                      {step.title}
+                    </div>
+                    <div className="mt-1 text-[11px] text-slate-500">{step.desc}</div>
+                  </div>
+                  <div className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700">
+                    Open <ArrowRight className="h-3 w-3" />
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
             <div className="text-xs font-medium text-slate-500">Committed Sales Orders</div>

@@ -1623,3 +1623,33 @@ func (s *Server) handleSuperAdminDemoRequests(w http.ResponseWriter, r *http.Req
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
+
+func (s *Server) handleSuperAdminUpdateDemoRequest(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if claims.Role != "SUPER_ADMIN" && claims.Role != "PLATFORM_SUPPORT" {
+		writeError(w, http.StatusForbidden, "super-admin or platform support role required")
+		return
+	}
+	id := r.PathValue("id")
+	var in struct {
+		Status string `json:"status"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	in.Status = strings.ToUpper(strings.TrimSpace(in.Status))
+	if in.Status != "NEW" && in.Status != "CONTACTED" && in.Status != "SCHEDULED" && in.Status != "CLOSED" {
+		writeError(w, http.StatusBadRequest, "status must be NEW, CONTACTED, SCHEDULED, or CLOSED")
+		return
+	}
+	tag, err := s.Store.Pool.Exec(r.Context(), `UPDATE demo_requests SET status = $2 WHERE id = $1`, id, in.Status)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		writeError(w, http.StatusNotFound, "demo request not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "status": in.Status})
+}

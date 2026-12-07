@@ -229,7 +229,7 @@ const CONFLICT_SPEC_CARDS: { key: keyof ConflictPriorityRules; label: string; hi
 ];
 
 type TenantTab = "companies" | "sync" | "users" | "field_pol" | "analytics" | "billing";
-type SuperTab = "tenants" | "usage" | "renewals" | "flags_sa" | "tcp" | "integrations" | "support";
+type SuperTab = "tenants" | "usage" | "renewals" | "flags_sa" | "tcp" | "integrations" | "support" | "leads";
 type AdminTab = TenantTab | SuperTab;
 
 const TENANT_TABS: [TenantTab, string][] = [
@@ -249,11 +249,13 @@ const SUPER_TABS: [SuperTab, string][] = [
   ["tcp", "5. .tcp Signing & OTA"],
   ["integrations", "6. Integrations & Providers"],
   ["support", "7. Support Access Requests"],
+  ["leads", "8. Demo Leads"],
 ];
 
 const SUPPORT_TABS: [SuperTab, string][] = [
   ["tenants", "1. Tenants & Health"],
   ["support", "2. Support Access Requests"],
+  ["leads", "3. Demo Leads"],
 ];
 
 interface AIUsageState {
@@ -431,6 +433,7 @@ function AdminConsolePageInner() {
   const noAdminAccess = Boolean(session && !isSuper && !isSupport && !isAdmin && !session.can_manage_sync);
   const [companies, setCompanies] = useState<any[]>([]);
   const [tenants, setTenants] = useState<PlatformTenantRow[]>([]);
+  const [demoLeads, setDemoLeads] = useState<any[]>([]);
   const [aiUsage, setAiUsage] = useState<AIUsageState | null>(null);
   const [billing, setBilling] = useState<BillingState | null>(null);
   const [payments, setPayments] = useState<PaymentRow[]>([]);
@@ -532,6 +535,10 @@ function AdminConsolePageInner() {
       try {
         const sr = await apiFetch<{ items: any[] }>("/v1/support/requests", {}, tk);
         setSupportReqs(sr.items || []);
+      } catch { /* ignore */ }
+      try {
+        const dl = await apiFetch<{ items: any[] }>("/v1/super-admin/demo-requests", {}, tk);
+        setDemoLeads(dl.items || []);
       } catch { /* ignore */ }
     } else {
       try {
@@ -3866,6 +3873,98 @@ function AdminConsolePageInner() {
                 </table>
               )}
             </div>
+          </div>
+        )}
+
+        {tab === "leads" && (isSuper || isSupport) && (
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-[#0f2744]">Website Demo Leads</h2>
+                <p className="text-xs text-slate-500">
+                  Inbound walkthrough requests submitted from the public OrderBeat website.
+                </p>
+              </div>
+              <span className="rounded-full bg-slate-100 px-3 py-1 text-[11px] font-semibold text-slate-700">
+                {demoLeads.length} lead{demoLeads.length === 1 ? "" : "s"}
+              </span>
+            </div>
+            {demoLeads.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-500">
+                No demo requests yet.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-[11px] uppercase text-slate-500">
+                      <th className="py-2 pr-3">Contact</th>
+                      <th className="py-2 pr-3">Company</th>
+                      <th className="py-2 pr-3">Tally Setup</th>
+                      <th className="py-2 pr-3">Notes</th>
+                      <th className="py-2 pr-3">Status</th>
+                      <th className="py-2 text-right">Update</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {demoLeads.map((lead) => (
+                      <tr key={lead.id} className="border-b border-slate-100">
+                        <td className="py-2.5 pr-3">
+                          <div className="font-semibold text-[#0f2744]">{lead.name}</div>
+                          <div className="font-mono text-[11px] text-slate-500">{lead.phone}</div>
+                        </td>
+                        <td className="py-2.5 pr-3 font-medium text-slate-800">{lead.company_name}</td>
+                        <td className="py-2.5 pr-3 text-slate-600">{lead.tally_setup}</td>
+                        <td className="max-w-xs py-2.5 pr-3 text-slate-600">{lead.notes || "—"}</td>
+                        <td className="py-2.5 pr-3">
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              lead.status === "NEW"
+                                ? "bg-amber-100 text-amber-800"
+                                : lead.status === "SCHEDULED"
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : lead.status === "CONTACTED"
+                                    ? "bg-sky-100 text-sky-800"
+                                    : "bg-slate-200 text-slate-700"
+                            }`}
+                          >
+                            {lead.status}
+                          </span>
+                        </td>
+                        <td className="py-2.5 text-right">
+                          <select
+                            value={lead.status}
+                            onChange={async (e) => {
+                              if (!session) return;
+                              const nextStatus = e.target.value;
+                              try {
+                                await apiFetch(
+                                  `/v1/super-admin/demo-requests/${lead.id}`,
+                                  { method: "PATCH", body: JSON.stringify({ status: nextStatus }) },
+                                  session.access_token
+                                );
+                                setDemoLeads((prev) =>
+                                  prev.map((x) => (x.id === lead.id ? { ...x, status: nextStatus } : x))
+                                );
+                                showToast(`Lead marked ${nextStatus}`);
+                              } catch (err) {
+                                showToast(err instanceof Error ? err.message : "Failed to update lead");
+                              }
+                            }}
+                            className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700"
+                          >
+                            <option value="NEW">NEW</option>
+                            <option value="CONTACTED">CONTACTED</option>
+                            <option value="SCHEDULED">SCHEDULED</option>
+                            <option value="CLOSED">CLOSED</option>
+                          </select>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
 

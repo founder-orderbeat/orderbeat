@@ -30,6 +30,7 @@ const PLATFORM_NAV_ITEMS = [
 const SUPPORT_NAV_ITEMS = [
   { href: "/admin?tab=tenants", label: "Tenants & Health", icon: Crown },
   { href: "/admin?tab=support", label: "Support Access Requests", icon: ShieldCheck },
+  { href: "/admin?tab=leads", label: "Demo Leads", icon: Users },
 ];
 
 interface OpsNavItem {

@@ -61,7 +61,7 @@ export default function OpsSyncPage() {
   return (
     <AppShell
       title="Tally Sync Center & Conflict Quarantine"
-      subtitle="Circuit-breaker halt controls, side-by-side financial collisions, DLQ errors & $AlterID watermarks"
+      subtitle="Pause/resume Tally sync, resolve order conflicts side-by-side, retry failed syncs, and monitor sync checkpoints"
     >
       {session && (
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
