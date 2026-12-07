@@ -460,6 +460,14 @@ function AdminConsolePageInner() {
   const [leadTimeline, setLeadTimeline] = useState<any[]>([]);
   const [timelineNote, setTimelineNote] = useState("");
   const [timelineType, setTimelineType] = useState("CALL");
+  const [pendingStageMove, setPendingStageMove] = useState<{
+    leadId: string;
+    companyName: string;
+    fromStage: string;
+    toStage: string;
+    note: string;
+    nextFollowUp: string;
+  } | null>(null);
   const [aiUsage, setAiUsage] = useState<AIUsageState | null>(null);
   const [billing, setBilling] = useState<BillingState | null>(null);
   const [payments, setPayments] = useState<PaymentRow[]>([]);
@@ -548,6 +556,9 @@ function AdminConsolePageInner() {
 
   const changeTab = (t: AdminTab) => {
     setTab(t);
+    setActiveLeadId("");
+    setLeadTimeline([]);
+    setPendingStageMove(null);
     router.replace(`?tab=${t}`);
   };
 
@@ -4026,7 +4037,12 @@ function AdminConsolePageInner() {
                     <button
                       key={st}
                       type="button"
-                      onClick={() => setLeadFilter(st)}
+                      onClick={() => {
+                        setLeadFilter(st);
+                        setActiveLeadId("");
+                        setLeadTimeline([]);
+                        setPendingStageMove(null);
+                      }}
                       className={`rounded-full px-3 py-1 text-[11px] font-semibold transition ${
                         leadFilter === st
                           ? "bg-[#0f2744] text-white"
@@ -4038,6 +4054,94 @@ function AdminConsolePageInner() {
                   );
                 })}
               </div>
+
+              {pendingStageMove && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!session) return;
+                    try {
+                      await apiFetch(
+                        `/v1/super-admin/demo-requests/${pendingStageMove.leadId}`,
+                        {
+                          method: "PATCH",
+                          body: JSON.stringify({
+                            status: pendingStageMove.toStage,
+                            note: pendingStageMove.note.trim(),
+                            next_follow_up: pendingStageMove.nextFollowUp.trim(),
+                          }),
+                        },
+                        session.access_token
+                      );
+                      setDemoLeads((prev) =>
+                        prev.map((x) =>
+                          x.id === pendingStageMove.leadId
+                            ? {
+                                ...x,
+                                status: pendingStageMove.toStage,
+                                next_follow_up: pendingStageMove.nextFollowUp.trim() || x.next_follow_up,
+                              }
+                            : x
+                        )
+                      );
+                      if (activeLeadId === pendingStageMove.leadId) {
+                        const tl = await apiFetch<{ items: any[] }>(
+                          `/v1/super-admin/demo-requests/${pendingStageMove.leadId}/timeline`,
+                          {},
+                          session.access_token
+                        );
+                        setLeadTimeline(tl.items || []);
+                      }
+                      showToast(`Moved ${pendingStageMove.companyName} to ${pendingStageMove.toStage}`);
+                      setPendingStageMove(null);
+                    } catch (err) {
+                      showToast(err instanceof Error ? err.message : "Failed to update stage");
+                    }
+                  }}
+                  className="mb-4 rounded-xl border border-amber-300 bg-amber-50/70 p-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-bold text-[#0f2744]">
+                      Move {pendingStageMove.companyName}:{" "}
+                      <span className="font-mono text-slate-600">{pendingStageMove.fromStage}</span> →{" "}
+                      <span className="font-mono text-teal-700">{pendingStageMove.toStage}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPendingStageMove(null)}
+                      className="text-[11px] font-semibold text-slate-500 hover:text-slate-800"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                  <div className="mt-2.5 flex flex-wrap gap-2">
+                    <input
+                      value={pendingStageMove.note}
+                      onChange={(e) =>
+                        setPendingStageMove((prev) => (prev ? { ...prev, note: e.target.value } : prev))
+                      }
+                      placeholder="Reason / update note (e.g., Demo completed, pilot starts Monday, lost on price) *"
+                      required
+                      className="min-w-[260px] flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                    />
+                    <input
+                      type="date"
+                      value={pendingStageMove.nextFollowUp}
+                      onChange={(e) =>
+                        setPendingStageMove((prev) => (prev ? { ...prev, nextFollowUp: e.target.value } : prev))
+                      }
+                      title="Next follow-up date (optional)"
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs"
+                    />
+                    <button
+                      type="submit"
+                      className="rounded-lg bg-[#0f2744] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                    >
+                      Confirm Stage Move
+                    </button>
+                  </div>
+                </form>
+              )}
 
               {demoLeads.filter((l) => leadFilter === "ALL" || l.status === leadFilter).length === 0 ? (
                 <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-500">
@@ -4078,31 +4182,25 @@ function AdminConsolePageInner() {
                             </td>
                             <td className="py-2.5 pr-3">
                               <select
-                                value={lead.status}
-                                onChange={async (e) => {
-                                  if (!session) return;
+                                value={
+                                  pendingStageMove?.leadId === lead.id
+                                    ? pendingStageMove?.toStage
+                                    : lead.status
+                                }
+                                onChange={(e) => {
                                   const nextStatus = e.target.value;
-                                  try {
-                                    await apiFetch(
-                                      `/v1/super-admin/demo-requests/${lead.id}`,
-                                      { method: "PATCH", body: JSON.stringify({ status: nextStatus }) },
-                                      session.access_token
-                                    );
-                                    setDemoLeads((prev) =>
-                                      prev.map((x) => (x.id === lead.id ? { ...x, status: nextStatus } : x))
-                                    );
-                                    if (activeLeadId === lead.id) {
-                                      const tl = await apiFetch<{ items: any[] }>(
-                                        `/v1/super-admin/demo-requests/${lead.id}/timeline`,
-                                        {},
-                                        session.access_token
-                                      );
-                                      setLeadTimeline(tl.items || []);
-                                    }
-                                    showToast(`Lead moved to ${nextStatus}`);
-                                  } catch (err) {
-                                    showToast(err instanceof Error ? err.message : "Failed to update stage");
+                                  if (nextStatus === lead.status) {
+                                    setPendingStageMove(null);
+                                    return;
                                   }
+                                  setPendingStageMove({
+                                    leadId: lead.id,
+                                    companyName: lead.company_name,
+                                    fromStage: lead.status,
+                                    toStage: nextStatus,
+                                    note: "",
+                                    nextFollowUp: lead.next_follow_up || "",
+                                  });
                                 }}
                                 className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-800"
                               >
