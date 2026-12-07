@@ -112,6 +112,19 @@ sudo systemctl restart caddy
 
 6. Allow EC2's Security Group on RDS port `5432`, then verify `https://api.orderbeat.in/readyz` returns `{"status":"ready"}`.
 
+#### Redeploying Backend Updates (EC2)
+Whenever backend code changes are pushed to `main`, SSH into EC2 and run:
+
+```bash
+cd ~/orderbeat
+git pull origin main
+docker build -t orderbeat-api .
+docker rm -f orderbeat-api
+docker run -d --name orderbeat-api --restart unless-stopped \
+  --env-file ~/.orderbeat.env -p 127.0.0.1:8080:8080 orderbeat-api
+curl -s https://api.orderbeat.in/readyz
+```
+
 ### Option B (Zero Server Maintenance, ~\$25/mo): Amazon ECS Express Mode
 
 1. Create an **Amazon ECR** repository (`orderbeat-api`) and push the image built from [Dockerfile](../Dockerfile).
