@@ -115,6 +115,29 @@ const SANDBOX_ACCOUNTS: { group: string; items: SandboxAccount[] }[] = [
 ];
 
 export default function SandboxDirectoryPage() {
+  const sandboxEnabled =
+    process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_ENABLE_SANDBOX === "true";
+
+  if (!sandboxEnabled) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 px-6 text-slate-900">
+        <div className="max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-xs">
+          <h1 className="text-lg font-bold text-[#0f2744]">Sandbox Disabled</h1>
+          <p className="mt-2 text-xs text-slate-500">
+            Demo persona shortcuts are disabled on production portals. Use your dedicated sandbox URL or set{" "}
+            <span className="font-mono">NEXT_PUBLIC_ENABLE_SANDBOX=true</span>.
+          </p>
+          <Link
+            href="/"
+            className="mt-5 inline-flex items-center gap-1.5 rounded-xl bg-[#0f2744] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" /> Go to Sign In
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-50 px-6 py-10 text-slate-900">
       <div className="mx-auto max-w-4xl space-y-6">

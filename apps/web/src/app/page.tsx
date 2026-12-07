@@ -84,9 +84,12 @@ export default function LoginPage() {
     <div className="grid min-h-screen lg:grid-cols-2">
       <div className="hidden flex-col justify-between bg-[#0f2744] p-12 text-white lg:flex">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-500 text-lg font-black">
-            Q
-          </div>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/brand-icon.png"
+            alt="OrderBeat"
+            className="h-10 w-10 rounded-xl border border-white/10 object-cover"
+          />
           <div>
             <div className="text-lg font-bold">OrderBeat</div>
             <div className="text-xs text-teal-300">AI Distribution Platform for Tally</div>
@@ -106,7 +109,7 @@ export default function LoginPage() {
         </div>
 
         <div className="text-xs text-slate-400">
-          Supports Cloud SaaS &amp; Connected / Air-Gapped On-Prem Deployments
+          Managed Cloud SaaS with Lightweight TallyPrime LAN Connector
         </div>
       </div>
 

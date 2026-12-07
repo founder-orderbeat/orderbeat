@@ -162,12 +162,15 @@ export function AppShell({
       >
         <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
           <Link
-            href={session.role === "SUPER_ADMIN" ? "/super-admin" : "/ops"}
+            href={session.role === "SUPER_ADMIN" ? "/super-admin" : session.role === "PLATFORM_SUPPORT" ? "/admin?tab=tenants" : "/ops"}
             className="flex items-center gap-2.5"
           >
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-500 font-black text-white">
-              Q
-            </div>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/brand-icon.png"
+              alt="OrderBeat"
+              className="h-8 w-8 rounded-lg border border-white/10 object-cover"
+            />
             <div>
               <div className="text-sm font-bold leading-none">OrderBeat</div>
               <div className="mt-0.5 text-[11px] text-teal-300">AI Distribution for Tally</div>

@@ -1544,3 +1544,82 @@ func (s *Server) handleAdminTDLArtifact(w http.ResponseWriter, r *http.Request, 
 	}
 	s.serveTDLArtifact(w, r, r.PathValue("id"))
 }
+
+func (s *Server) handlePublicDemoRequest(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Name       string `json:"name"`
+		Company    string `json:"company_name"`
+		Phone      string `json:"phone"`
+		TallySetup string `json:"tally_setup"`
+		Notes      string `json:"notes"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	in.Name = strings.TrimSpace(in.Name)
+	in.Company = strings.TrimSpace(in.Company)
+	in.Phone = strings.TrimSpace(in.Phone)
+	in.TallySetup = strings.TrimSpace(in.TallySetup)
+	in.Notes = strings.TrimSpace(in.Notes)
+	if in.Name == "" || in.Company == "" || in.Phone == "" {
+		writeError(w, http.StatusBadRequest, "name, company_name, and phone are required")
+		return
+	}
+	if in.TallySetup == "" {
+		in.TallySetup = "Single Tally Company"
+	}
+	id := uuid.NewString()
+	ip := clientIP(r)
+	_, err := s.Store.Pool.Exec(r.Context(), `
+		INSERT INTO demo_requests (id, name, company_name, phone, tally_setup, notes, source_ip, status)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, 'NEW')
+	`, id, in.Name, in.Company, in.Phone, in.TallySetup, in.Notes, ip)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"id":     id,
+		"status": "NEW",
+	})
+}
+
+func (s *Server) handleSuperAdminDemoRequests(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if claims.Role != "SUPER_ADMIN" && claims.Role != "PLATFORM_SUPPORT" {
+		writeError(w, http.StatusForbidden, "super-admin or platform support role required")
+		return
+	}
+	rows, err := s.Store.Pool.Query(r.Context(), `
+		SELECT id::text, name, company_name, phone, tally_setup, notes, source_ip, status, created_at::text
+		FROM demo_requests
+		ORDER BY created_at DESC
+		LIMIT 100
+	`)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+	type demoReqDTO struct {
+		ID         string `json:"id"`
+		Name       string `json:"name"`
+		Company    string `json:"company_name"`
+		Phone      string `json:"phone"`
+		TallySetup string `json:"tally_setup"`
+		Notes      string `json:"notes"`
+		SourceIP   string `json:"source_ip"`
+		Status     string `json:"status"`
+		CreatedAt  string `json:"created_at"`
+	}
+	items := make([]demoReqDTO, 0)
+	for rows.Next() {
+		var it demoReqDTO
+		if err := rows.Scan(&it.ID, &it.Name, &it.Company, &it.Phone, &it.TallySetup, &it.Notes, &it.SourceIP, &it.Status, &it.CreatedAt); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		items = append(items, it)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}

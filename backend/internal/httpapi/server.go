@@ -122,6 +122,8 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("GET /healthz", s.handleHealth)
 	s.Mux.HandleFunc("GET /readyz", s.handleReady)
 	s.Mux.HandleFunc("GET /v1/workspace/resolve", s.handleWorkspaceResolve)
+	s.Mux.HandleFunc("POST /v1/public/demo-requests", s.handlePublicDemoRequest)
+	s.Mux.HandleFunc("GET /v1/super-admin/demo-requests", s.requireAuth(s.handleSuperAdminDemoRequests))
 	s.Mux.HandleFunc("GET /v1/tenant/branding", s.requireAuth(s.handleTenantBranding))
 
 	s.Mux.HandleFunc("POST /v1/auth/otp/request", s.handleOTPRequest)
