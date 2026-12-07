@@ -1,0 +1,8 @@
+apps/
+docs/
+agent-lan/
+tdl/
+.git/
+*.html
+*.docx
+*.pdf
