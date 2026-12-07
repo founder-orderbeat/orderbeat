@@ -842,8 +842,13 @@ func (s *Server) handleSuperAdminFeatureFlags(w http.ResponseWriter, r *http.Req
 			`, in.CompanyID, in.FlagKey, *in.Enabled, claims.UserID); err != nil {
 				return err
 			}
-			return db.LogAudit(r.Context(), tx, in.CompanyID, "", "FEATURE_FLAG_SET", "FEATURE_FLAG", in.FlagKey, in)
+			return nil
 		})
+		if err == nil {
+			_ = s.Store.WithTenantTx(r.Context(), platformCompanyID, func(tx pgx.Tx) error {
+				return db.LogAudit(r.Context(), tx, platformCompanyID, claims.UserID, "FEATURE_FLAG_SET", "FEATURE_FLAG", in.FlagKey, in)
+			})
+		}
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return

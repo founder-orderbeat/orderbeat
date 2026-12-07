@@ -433,11 +433,15 @@ func (s *Server) handleAuditEvents(w http.ResponseWriter, r *http.Request, claim
 		CreatedAt  string `json:"created_at"`
 	}
 	var out []auditDTO
+	isPlatform := claims.CompanyID == "00000000-0000-0000-0000-0000000000ff"
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(r.Context(), `
 			SELECT id, event_type, entity_type, entity_id, created_at::text
-			FROM audit_events WHERE company_id = $1 ORDER BY id DESC LIMIT 50
-		`, claims.CompanyID)
+			FROM audit_events
+			WHERE company_id = $1
+			  AND ($2 OR (event_type NOT LIKE 'PLATFORM_%' AND event_type NOT IN ('FEATURE_FLAG_SET', 'SUPER_ADMIN_TENANT_UPDATED', 'LICENSE_MINTED')))
+			ORDER BY id DESC LIMIT 50
+		`, claims.CompanyID, isPlatform)
 		if err != nil {
 			return err
 		}
