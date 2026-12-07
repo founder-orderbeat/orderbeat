@@ -653,7 +653,23 @@ function AdminConsolePageInner() {
       void loadRoleData();
       void loadSuper();
     }
-  }, [loading, session, loadRoleData, loadSuper]);
+  }, [loading, session, tab, loadRoleData, loadSuper]);
+
+  // Auto-refresh queues when window regains focus or every 10s while visible
+  useEffect(() => {
+    if (loading || !session) return;
+    const refresh = () => {
+      if (document.visibilityState === "visible") {
+        void loadRoleData();
+      }
+    };
+    window.addEventListener("focus", refresh);
+    const id = window.setInterval(refresh, 10000);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      window.clearInterval(id);
+    };
+  }, [loading, session, loadRoleData]);
 
   const superCall = useCallback(
     async (path: string, method: string, body: unknown, okMsg: string) => {
@@ -4493,9 +4509,18 @@ function AdminConsolePageInner() {
             </form>
 
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-              <h3 className="mb-3 text-sm font-bold text-[#0f2744]">
-                License Extension Queue &amp; History
-              </h3>
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-[#0f2744]">
+                  License Extension Queue &amp; History
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => void loadRoleData()}
+                  className="rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Refresh
+                </button>
+              </div>
               {licenseReqs.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-500">
                   No license extension requests yet.
