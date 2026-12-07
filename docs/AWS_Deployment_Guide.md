@@ -115,7 +115,57 @@ docker run -d --name orderbeat-api --restart unless-stopped \
   --env-file ~/.orderbeat.env -p 127.0.0.1:8080:8080 orderbeat-api
 ```
 
-The API needs S3 access for photos: attach an instance role to the EC2 host with `s3:PutObject` and `s3:GetObject` on `arn:aws:s3:::<your-bucket-name>/media/*` (no access keys in the env file). Keep the bucket private; the API hands out 10-minute signed links.
+#### Photo storage: S3 bucket and EC2 role (one-time)
+
+Delivery-proof and shop-closed photos are stored in a private S3 bucket. Without `MEDIA_S3_BUCKET` the API still starts, but photos go to the container's disk and are lost on every redeploy.
+
+**1. Create the bucket (S3 console)**
+- Region: **Asia Pacific (Mumbai) `ap-south-1`**, same as the EC2 instance.
+- Name: e.g. `orderbeat-media-prod` (any globally unique name).
+- Keep **Block all public access** turned on. Users get 10-minute signed download links from the API; photos are never public.
+- Encryption: leave the default (SSE-S3). The API also requests encryption on every upload.
+- Leave the **bucket policy empty**. Access is granted through the EC2 role below. (A bucket policy needs a `Principal`; pasting the role policy there fails with "Missing required field Principal".)
+
+**2. Create the EC2 role (IAM console)**
+1. IAM → **Roles** → **Create role**.
+2. Trusted entity: **AWS service**, use case **EC2** → **Next**.
+3. Skip the permissions list → **Next** → role name `orderbeat-api-ec2` → **Create role**.
+4. Open the role → **Add permissions** → **Create inline policy** → **JSON** tab, paste (replace the bucket name):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:GetObject"],
+      "Resource": "arn:aws:s3:::orderbeat-media-prod/media/*"
+    }
+  ]
+}
+```
+
+5. **Next** → name it `orderbeat-media-access` → **Create policy**.
+
+**3. Attach the role to the instance (EC2 console)**
+- EC2 → **Instances** → select `orderbeat-api` → **Actions** → **Security** → **Modify IAM role** → choose `orderbeat-api-ec2` → **Update IAM role**.
+- Check: the instance's **Security** tab now shows the role under **IAM role**. No restart is needed; the API picks up the role's credentials automatically. Do not put AWS access keys in the env file.
+
+**4. Settings** (already in `~/.orderbeat.env` above): `MEDIA_S3_BUCKET=<bucket name>`, `MEDIA_S3_PREFIX=media`, `AWS_REGION=ap-south-1`.
+
+Only Amazon S3 is supported. S3-compatible services (Cloudflare R2, DigitalOcean Spaces, MinIO) would need a custom endpoint setting in `backend/internal/media`.
+
+#### Security group check
+
+In the instance's **Security** tab, inbound rules should be:
+
+| Port | Source | Why |
+| --- | --- | --- |
+| 22 (SSH) | **My IP** only | Admin access. Never `0.0.0.0/0` |
+| 80 (HTTP) | Anywhere | Caddy redirects to HTTPS and renews certificates |
+| 443 (HTTPS) | Anywhere | The API |
+
+To fix an open SSH rule: click the security group (e.g. `launch-wizard-1`) → **Edit inbound rules** → port 22 rule → Source **My IP** → **Save rules**. Update it again if your office IP changes.
 
 Run database migrations as the RDS master user (the schema owner), never as `orderbeat_app`. The API must connect as `orderbeat_app` so row-level security applies to it.
 
