@@ -3,14 +3,23 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Building2, KeyRound, Smartphone, ShieldCheck, ArrowRight } from "lucide-react";
+import { Building2, KeyRound, Mail, Smartphone, ShieldCheck, ArrowRight } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
+
+const COUNTRY_CODES = [
+  { code: "+91", label: "🇮🇳 +91" },
+  { code: "+1", label: "🇺🇸 +1" },
+  { code: "+971", label: "🇦🇪 +971" },
+  { code: "+44", label: "🇬🇧 +44" },
+  { code: "+65", label: "🇸🇬 +65" },
+];
 
 export default function LoginPage() {
   const router = useRouter();
   const { session, loading, requestOTP, verifyOTPAndLogin } = useAuth();
   const [step, setStep] = useState<"phone" | "otp">("phone");
   const [workspaceCode, setWorkspaceCode] = useState("");
+  const [countryCode, setCountryCode] = useState("+91");
   const [phone, setPhone] = useState("");
   const [otp, setOtp] = useState("");
   const [devHint, setDevHint] = useState("");
@@ -18,6 +27,15 @@ export default function LoginPage() {
   const [busy, setBusy] = useState(false);
   const [nextPath, setNextPath] = useState("");
   const [prefilled, setPrefilled] = useState(false);
+
+  const trimmedIdentifier = phone.trim();
+  const isEmailMode = /[a-zA-Z@]/.test(trimmedIdentifier);
+  const hasExplicitPlus = trimmedIdentifier.startsWith("+");
+  const resolvedIdentifier = isEmailMode
+    ? trimmedIdentifier.toLowerCase()
+    : hasExplicitPlus
+    ? trimmedIdentifier
+    : `${countryCode}${trimmedIdentifier.replace(/\D/g, "")}`;
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -55,7 +73,7 @@ export default function LoginPage() {
     setBusy(true);
     setError("");
     try {
-      const res = await requestOTP(phone);
+      const res = await requestOTP(resolvedIdentifier);
       if (res.dev_hint_code) setDevHint(res.dev_hint_code);
       setStep("otp");
     } catch (err) {
@@ -70,7 +88,7 @@ export default function LoginPage() {
     setBusy(true);
     setError("");
     try {
-      const verified = await verifyOTPAndLogin({ workspaceCode, phone, otp });
+      const verified = await verifyOTPAndLogin({ workspaceCode, phone: resolvedIdentifier, otp });
       router.push(
         nextPath ||
           (verified.role === "SUPER_ADMIN"
@@ -144,16 +162,44 @@ export default function LoginPage() {
               </label>
 
               <label className="block text-xs font-semibold text-slate-700">
-                <span className="mb-1.5 flex items-center gap-1.5">
-                  <Smartphone className="h-3.5 w-3.5 text-teal-700" /> Mobile Number or Email
+                <span className="mb-1.5 flex items-center justify-between gap-1.5">
+                  <span className="flex items-center gap-1.5">
+                    {isEmailMode ? (
+                      <Mail className="h-3.5 w-3.5 text-teal-700" />
+                    ) : (
+                      <Smartphone className="h-3.5 w-3.5 text-teal-700" />
+                    )}
+                    {isEmailMode ? "Email Address" : "Mobile Number or Email"}
+                  </span>
+                  {isEmailMode && (
+                    <span className="rounded-full bg-teal-50 px-2 py-0.5 text-[10px] font-semibold text-teal-700">
+                      Email OTP
+                    </span>
+                  )}
                 </span>
-                <input
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="+91-98450-44003 or you@company.com"
-                  required
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 font-mono text-sm focus:border-teal-600 focus:outline-none"
-                />
+                <div className="flex gap-2">
+                  {!isEmailMode && !hasExplicitPlus && (
+                    <select
+                      aria-label="Country code"
+                      value={countryCode}
+                      onChange={(e) => setCountryCode(e.target.value)}
+                      className="rounded-xl border border-slate-300 bg-slate-50 px-2.5 py-2.5 font-mono text-sm text-slate-700 focus:border-teal-600 focus:outline-none"
+                    >
+                      {COUNTRY_CODES.map((c) => (
+                        <option key={c.code} value={c.code}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <input
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="9845044003 or you@company.com"
+                    required
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 font-mono text-sm focus:border-teal-600 focus:outline-none"
+                  />
+                </div>
               </label>
 
               {error && (
@@ -175,7 +221,7 @@ export default function LoginPage() {
             <form onSubmit={handleVerify} className="mt-6 space-y-4">
               <div className="rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
                 Workspace <span className="font-mono font-bold">{workspaceCode}</span> ·{" "}
-                <span className="font-mono">{phone}</span>
+                <span className="font-mono">{resolvedIdentifier}</span>
               </div>
 
               <label className="block text-xs font-semibold text-slate-700">
