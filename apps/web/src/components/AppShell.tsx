@@ -33,6 +33,10 @@ const SUPPORT_NAV_ITEMS = [
   { href: "/admin?tab=leads", label: "Demo Leads", icon: Users },
 ];
 
+const SALES_NAV_ITEMS = [
+  { href: "/admin?tab=leads", label: "Sales Pipeline & Leads", icon: Users },
+];
+
 interface OpsNavItem {
   href: string;
   label: string;
@@ -108,6 +112,8 @@ export function AppShell({
       ? PLATFORM_NAV_ITEMS
       : session.role === "PLATFORM_SUPPORT"
       ? SUPPORT_NAV_ITEMS
+      : session.role === "PLATFORM_SALES"
+      ? SALES_NAV_ITEMS
       : OPS_NAV_ITEMS.filter(
           (item) =>
             !(item.hideForRoles && item.hideForRoles.includes(session.role)) &&

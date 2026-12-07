@@ -13,7 +13,8 @@ migrate:
 		-f db/migrations/006_platform_billing_flags_ota.sql \
 		-f db/migrations/007_production_schema_normalization.sql \
 		-f db/migrations/008_platform_support_role.sql \
-		-f db/migrations/009_demo_requests.sql
+		-f db/migrations/009_demo_requests.sql \
+		-f db/migrations/010_platform_sales_and_lead_timeline.sql
 
 seed:
 	$(PSQL) -h 127.0.0.1 -d $(DB_NAME) -v ON_ERROR_STOP=1 -f db/seeds/001_dev_seed.sql

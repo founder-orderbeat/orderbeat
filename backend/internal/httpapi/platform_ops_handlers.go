@@ -1572,26 +1572,45 @@ func (s *Server) handlePublicDemoRequest(w http.ResponseWriter, r *http.Request)
 	id := uuid.NewString()
 	ip := clientIP(r)
 	_, err := s.Store.Pool.Exec(r.Context(), `
-		INSERT INTO demo_requests (id, name, company_name, phone, tally_setup, notes, source_ip, status)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, 'NEW')
+		INSERT INTO demo_requests (id, name, company_name, phone, tally_setup, notes, source_ip, source, status)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, 'WEBSITE', 'NEW')
 	`, id, in.Name, in.Company, in.Phone, in.TallySetup, in.Notes, ip)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	_, _ = s.Store.Pool.Exec(r.Context(), `
+		INSERT INTO demo_lead_activities (lead_id, actor_name, activity_type, stage_to, note)
+		VALUES ($1, 'Website Form', 'CREATED', 'NEW', $2)
+	`, id, "Submitted via OrderBeat website")
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"id":     id,
 		"status": "NEW",
 	})
 }
 
+func canAccessDemoLeads(role string) bool {
+	return role == "SUPER_ADMIN" || role == "PLATFORM_SUPPORT" || role == "PLATFORM_SALES"
+}
+
+func isValidLeadStage(s string) bool {
+	switch s {
+	case "NEW", "CONTACTED", "DEMO_SCHEDULED", "DEMO_DONE", "PILOT_TRIAL", "WON", "LOST", "SCHEDULED", "CLOSED":
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *Server) handleSuperAdminDemoRequests(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
-	if claims.Role != "SUPER_ADMIN" && claims.Role != "PLATFORM_SUPPORT" {
-		writeError(w, http.StatusForbidden, "super-admin or platform support role required")
+	if !canAccessDemoLeads(claims.Role) {
+		writeError(w, http.StatusForbidden, "super-admin, support, or sales role required")
 		return
 	}
 	rows, err := s.Store.Pool.Query(r.Context(), `
-		SELECT id::text, name, company_name, phone, tally_setup, notes, source_ip, status, created_at::text
+		SELECT id::text, name, company_name, phone, tally_setup, notes, source_ip,
+		       COALESCE(source, 'WEBSITE'), COALESCE(assigned_to, ''), COALESCE(next_follow_up, ''),
+		       status, created_at::text
 		FROM demo_requests
 		ORDER BY created_at DESC
 		LIMIT 100
@@ -1602,20 +1621,23 @@ func (s *Server) handleSuperAdminDemoRequests(w http.ResponseWriter, r *http.Req
 	}
 	defer rows.Close()
 	type demoReqDTO struct {
-		ID         string `json:"id"`
-		Name       string `json:"name"`
-		Company    string `json:"company_name"`
-		Phone      string `json:"phone"`
-		TallySetup string `json:"tally_setup"`
-		Notes      string `json:"notes"`
-		SourceIP   string `json:"source_ip"`
-		Status     string `json:"status"`
-		CreatedAt  string `json:"created_at"`
+		ID           string `json:"id"`
+		Name         string `json:"name"`
+		Company      string `json:"company_name"`
+		Phone        string `json:"phone"`
+		TallySetup   string `json:"tally_setup"`
+		Notes        string `json:"notes"`
+		SourceIP     string `json:"source_ip"`
+		Source       string `json:"source"`
+		AssignedTo   string `json:"assigned_to"`
+		NextFollowUp string `json:"next_follow_up"`
+		Status       string `json:"status"`
+		CreatedAt    string `json:"created_at"`
 	}
 	items := make([]demoReqDTO, 0)
 	for rows.Next() {
 		var it demoReqDTO
-		if err := rows.Scan(&it.ID, &it.Name, &it.Company, &it.Phone, &it.TallySetup, &it.Notes, &it.SourceIP, &it.Status, &it.CreatedAt); err != nil {
+		if err := rows.Scan(&it.ID, &it.Name, &it.Company, &it.Phone, &it.TallySetup, &it.Notes, &it.SourceIP, &it.Source, &it.AssignedTo, &it.NextFollowUp, &it.Status, &it.CreatedAt); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -1624,32 +1646,215 @@ func (s *Server) handleSuperAdminDemoRequests(w http.ResponseWriter, r *http.Req
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
+func (s *Server) handleSuperAdminCreateDemoRequest(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if !canAccessDemoLeads(claims.Role) {
+		writeError(w, http.StatusForbidden, "super-admin, support, or sales role required")
+		return
+	}
+	var in struct {
+		Name         string `json:"name"`
+		Company      string `json:"company_name"`
+		Phone        string `json:"phone"`
+		TallySetup   string `json:"tally_setup"`
+		Notes        string `json:"notes"`
+		Source       string `json:"source"`
+		AssignedTo   string `json:"assigned_to"`
+		NextFollowUp string `json:"next_follow_up"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	in.Name = strings.TrimSpace(in.Name)
+	in.Company = strings.TrimSpace(in.Company)
+	in.Phone = strings.TrimSpace(in.Phone)
+	in.TallySetup = strings.TrimSpace(in.TallySetup)
+	in.Notes = strings.TrimSpace(in.Notes)
+	in.Source = strings.ToUpper(strings.TrimSpace(in.Source))
+	in.AssignedTo = strings.TrimSpace(in.AssignedTo)
+	in.NextFollowUp = strings.TrimSpace(in.NextFollowUp)
+	if in.Name == "" || in.Company == "" || in.Phone == "" {
+		writeError(w, http.StatusBadRequest, "name, company_name, and phone are required")
+		return
+	}
+	if in.TallySetup == "" {
+		in.TallySetup = "Single Tally Company"
+	}
+	if in.Source == "" {
+		in.Source = "OUTBOUND"
+	}
+	var actorName string
+	_ = s.Store.Pool.QueryRow(r.Context(), `SELECT COALESCE(full_name, '') FROM users WHERE id = $1`, claims.UserID).Scan(&actorName)
+	if actorName == "" {
+		actorName = claims.Role
+	}
+	if in.AssignedTo == "" {
+		in.AssignedTo = actorName
+	}
+	id := uuid.NewString()
+	_, err := s.Store.Pool.Exec(r.Context(), `
+		INSERT INTO demo_requests (id, name, company_name, phone, tally_setup, notes, source_ip, source, assigned_to, next_follow_up, status)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'NEW')
+	`, id, in.Name, in.Company, in.Phone, in.TallySetup, in.Notes, clientIP(r), in.Source, in.AssignedTo, in.NextFollowUp)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	_, _ = s.Store.Pool.Exec(r.Context(), `
+		INSERT INTO demo_lead_activities (lead_id, actor_user_id, actor_name, activity_type, stage_to, note)
+		VALUES ($1, $2, $3, 'CREATED', 'NEW', $4)
+	`, id, claims.UserID, actorName, "Lead added ("+in.Source+")")
+	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "status": "NEW"})
+}
+
 func (s *Server) handleSuperAdminUpdateDemoRequest(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
-	if claims.Role != "SUPER_ADMIN" && claims.Role != "PLATFORM_SUPPORT" {
-		writeError(w, http.StatusForbidden, "super-admin or platform support role required")
+	if !canAccessDemoLeads(claims.Role) {
+		writeError(w, http.StatusForbidden, "super-admin, support, or sales role required")
 		return
 	}
 	id := r.PathValue("id")
 	var in struct {
-		Status string `json:"status"`
+		Status       string `json:"status"`
+		AssignedTo   string `json:"assigned_to"`
+		NextFollowUp string `json:"next_follow_up"`
+		Note         string `json:"note"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
 	in.Status = strings.ToUpper(strings.TrimSpace(in.Status))
-	if in.Status != "NEW" && in.Status != "CONTACTED" && in.Status != "SCHEDULED" && in.Status != "CLOSED" {
-		writeError(w, http.StatusBadRequest, "status must be NEW, CONTACTED, SCHEDULED, or CLOSED")
+	if in.Status != "" && !isValidLeadStage(in.Status) {
+		writeError(w, http.StatusBadRequest, "invalid lead stage")
 		return
 	}
-	tag, err := s.Store.Pool.Exec(r.Context(), `UPDATE demo_requests SET status = $2 WHERE id = $1`, id, in.Status)
+	var prevStatus, prevAssigned, prevFollow string
+	err := s.Store.Pool.QueryRow(r.Context(), `
+		SELECT status, COALESCE(assigned_to,''), COALESCE(next_follow_up,'') FROM demo_requests WHERE id = $1
+	`, id).Scan(&prevStatus, &prevAssigned, &prevFollow)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "demo request not found")
+		return
+	}
+	nextStatus := prevStatus
+	if in.Status != "" {
+		nextStatus = in.Status
+	}
+	nextAssigned := prevAssigned
+	if strings.TrimSpace(in.AssignedTo) != "" {
+		nextAssigned = strings.TrimSpace(in.AssignedTo)
+	}
+	nextFollow := prevFollow
+	if strings.TrimSpace(in.NextFollowUp) != "" {
+		nextFollow = strings.TrimSpace(in.NextFollowUp)
+	}
+	_, err = s.Store.Pool.Exec(r.Context(), `
+		UPDATE demo_requests SET status = $2, assigned_to = $3, next_follow_up = $4 WHERE id = $1
+	`, id, nextStatus, nextAssigned, nextFollow)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if tag.RowsAffected() == 0 {
-		writeError(w, http.StatusNotFound, "demo request not found")
+	var actorName string
+	_ = s.Store.Pool.QueryRow(r.Context(), `SELECT COALESCE(full_name, '') FROM users WHERE id = $1`, claims.UserID).Scan(&actorName)
+	if actorName == "" {
+		actorName = claims.Role
+	}
+	if nextStatus != prevStatus {
+		_, _ = s.Store.Pool.Exec(r.Context(), `
+			INSERT INTO demo_lead_activities (lead_id, actor_user_id, actor_name, activity_type, stage_from, stage_to, note)
+			VALUES ($1, $2, $3, 'STAGE_CHANGE', $4, $5, $6)
+		`, id, claims.UserID, actorName, prevStatus, nextStatus, strings.TrimSpace(in.Note))
+	} else if strings.TrimSpace(in.Note) != "" || nextAssigned != prevAssigned || nextFollow != prevFollow {
+		noteText := strings.TrimSpace(in.Note)
+		if noteText == "" {
+			noteText = fmt.Sprintf("Updated owner=%s follow-up=%s", nextAssigned, nextFollow)
+		}
+		_, _ = s.Store.Pool.Exec(r.Context(), `
+			INSERT INTO demo_lead_activities (lead_id, actor_user_id, actor_name, activity_type, note)
+			VALUES ($1, $2, $3, 'UPDATE', $4)
+		`, id, claims.UserID, actorName, noteText)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id":             id,
+		"status":         nextStatus,
+		"assigned_to":    nextAssigned,
+		"next_follow_up": nextFollow,
+	})
+}
+
+func (s *Server) handleDemoLeadTimeline(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if !canAccessDemoLeads(claims.Role) {
+		writeError(w, http.StatusForbidden, "super-admin, support, or sales role required")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"id": id, "status": in.Status})
+	leadID := r.PathValue("id")
+	if r.Method == http.MethodPost {
+		var in struct {
+			ActivityType string `json:"activity_type"`
+			Note         string `json:"note"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid request body")
+			return
+		}
+		in.Note = strings.TrimSpace(in.Note)
+		if in.Note == "" {
+			writeError(w, http.StatusBadRequest, "note is required")
+			return
+		}
+		actType := strings.ToUpper(strings.TrimSpace(in.ActivityType))
+		if actType == "" {
+			actType = "NOTE"
+		}
+		var actorName string
+		_ = s.Store.Pool.QueryRow(r.Context(), `SELECT COALESCE(full_name, '') FROM users WHERE id = $1`, claims.UserID).Scan(&actorName)
+		if actorName == "" {
+			actorName = claims.Role
+		}
+		id := uuid.NewString()
+		_, err := s.Store.Pool.Exec(r.Context(), `
+			INSERT INTO demo_lead_activities (id, lead_id, actor_user_id, actor_name, activity_type, note)
+			VALUES ($1, $2, $3, $4, $5, $6)
+		`, id, leadID, claims.UserID, actorName, actType, in.Note)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"id": id})
+		return
+	}
+
+	rows, err := s.Store.Pool.Query(r.Context(), `
+		SELECT id::text, lead_id::text, COALESCE(actor_name, ''), activity_type, COALESCE(stage_from, ''), COALESCE(stage_to, ''), COALESCE(note, ''), created_at::text
+		FROM demo_lead_activities
+		WHERE lead_id = $1
+		ORDER BY created_at DESC
+		LIMIT 100
+	`, leadID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+	type actDTO struct {
+		ID           string `json:"id"`
+		LeadID       string `json:"lead_id"`
+		ActorName    string `json:"actor_name"`
+		ActivityType string `json:"activity_type"`
+		StageFrom    string `json:"stage_from"`
+		StageTo      string `json:"stage_to"`
+		Note         string `json:"note"`
+		CreatedAt    string `json:"created_at"`
+	}
+	items := make([]actDTO, 0)
+	for rows.Next() {
+		var it actDTO
+		if err := rows.Scan(&it.ID, &it.LeadID, &it.ActorName, &it.ActivityType, &it.StageFrom, &it.StageTo, &it.Note, &it.CreatedAt); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		items = append(items, it)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }

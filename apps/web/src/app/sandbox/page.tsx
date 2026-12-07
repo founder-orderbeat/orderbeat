@@ -58,6 +58,15 @@ const SANDBOX_ACCOUNTS: { group: string; items: SandboxAccount[] }[] = [
           { label: "Support Requests", href: "/admin?tab=support" },
         ],
       },
+      {
+        label: "Rohan Kapoor (Platform Sales)",
+        role: "PLATFORM_SALES",
+        workspace: "QS-PLATFORM",
+        phone: "+91-90000-00003",
+        desc: "Sales pipeline, inbound demo requests, outbound lead creation, stage tracking, and follow-up timeline.",
+        icon: Users,
+        links: [{ label: "Sales Pipeline & Leads", href: "/admin?tab=leads" }],
+      },
     ],
   },
   {
@@ -120,7 +129,9 @@ export default function SandboxDirectoryPage() {
   const envEnabled =
     process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_ENABLE_SANDBOX === "true";
   const staffAllowed =
-    session?.role === "SUPER_ADMIN" || session?.role === "PLATFORM_SUPPORT";
+    session?.role === "SUPER_ADMIN" ||
+    session?.role === "PLATFORM_SUPPORT" ||
+    session?.role === "PLATFORM_SALES";
 
   if (!envEnabled && loading) {
     return (

@@ -71,6 +71,8 @@ export default function LoginPage() {
             ? "/super-admin"
             : verified.role === "PLATFORM_SUPPORT"
             ? "/admin?tab=tenants"
+            : verified.role === "PLATFORM_SALES"
+            ? "/admin?tab=leads"
             : "/ops")
       );
     } catch (err) {
