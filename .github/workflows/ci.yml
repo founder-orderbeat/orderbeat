@@ -13,9 +13,12 @@ jobs:
       postgres:
         image: postgres:16
         env:
-          POSTGRES_USER: orderbeat_app
-          POSTGRES_PASSWORD: orderbeat_dev_pw
-          POSTGRES_DB: orderbeat_dev
+          # The superuser owns the schema and runs migrations. The API and tests
+          # connect as orderbeat_app (created by migration 002), which does not
+          # own the tables, so row-level security is actually enforced in tests.
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: orderbeat_test
         ports:
           - 5432:5432
         options: >-
@@ -24,18 +27,25 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     env:
-      DATABASE_URL: postgres://orderbeat_app:orderbeat_dev_pw@127.0.0.1:5432/orderbeat_dev?sslmode=disable
+      DATABASE_URL: postgres://orderbeat_app:orderbeat_dev_pw@127.0.0.1:5432/orderbeat_test?sslmode=disable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.23"
-      - name: Run migrations & seed
+          go-version-file: go.mod
+      - name: Run migrations & seed (as schema owner)
+        env:
+          PGPASSWORD: postgres
+          PGOPTIONS: "-c client_min_messages=warning"
         run: |
           sudo apt-get update && sudo apt-get install -y postgresql-client
           for f in db/migrations/*.sql db/seeds/*.sql; do
-            PGPASSWORD=orderbeat_dev_pw psql -h 127.0.0.1 -U orderbeat_app -d orderbeat_dev -v ON_ERROR_STOP=1 -f "$f"
+            psql -h 127.0.0.1 -U postgres -d orderbeat_test -v ON_ERROR_STOP=1 -q -f "$f"
           done
+      - name: go mod tidy check
+        run: |
+          go mod tidy
+          git diff --exit-code go.mod go.sum || (echo "go.mod/go.sum are not tidy; run 'go mod tidy' and commit" && exit 1)
       - name: Go vet, test & build
         run: |
           go vet ./...
@@ -48,12 +58,28 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
       - name: Typecheck & build web
+        working-directory: apps/web
         run: |
-          cd apps/web
+          npm ci
+          npm run typecheck
+          npm run build
+
+  website:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/website/package-lock.json
+      - name: Typecheck & build marketing site
+        working-directory: apps/website
+        run: |
           npm ci
           npm run typecheck
           npm run build
@@ -64,12 +90,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: npm
           cache-dependency-path: apps/mobile/package-lock.json
       - name: Typecheck & test mobile
+        working-directory: apps/mobile
         run: |
-          cd apps/mobile
           npm ci
           npm run typecheck
           npm test

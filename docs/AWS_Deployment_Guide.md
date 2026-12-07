@@ -28,9 +28,12 @@ openssl rand -hex 32
 # 2. Generate Ed25519 License Keypair (for tenant_licenses)
 cd /path/to/quicksilver
 go run ./backend/cmd/licensegen -keygen
+
+# 3. Generate the key that encrypts stored provider API keys (32 random bytes, base64)
+openssl rand -base64 32
 ```
 
-Save the generated `JWT_SECRET`, `LICENSE_PUBLIC_KEY_B64`, and `LICENSE_PRIVATE_KEY_B64` in a password manager / AWS Secrets Manager.
+Save the generated `JWT_SECRET`, `LICENSE_PUBLIC_KEY_B64`, `LICENSE_PRIVATE_KEY_B64` and `SECRETS_ENCRYPTION_KEY` in a password manager / AWS Secrets Manager. If `SECRETS_ENCRYPTION_KEY` is lost, provider keys saved in Super Admin → Integrations must be re-entered.
 
 ---
 
@@ -88,18 +91,33 @@ docker build -t orderbeat-api .
 
 cat > ~/.orderbeat.env << 'EOF'
 PORT=8080
-APP_ENV=prod
+# Production is the default; APP_ENV=dev is only for local development.
+APP_ENV=production
 DATABASE_URL=postgres://orderbeat_app:<PASSWORD>@<RDS_ENDPOINT>:5432/orderbeat-prod?sslmode=require
 JWT_SECRET=<generated_64_char_hex>
 LICENSE_PUBLIC_KEY_B64=<generated_ed25519_pub>
 LICENSE_PRIVATE_KEY_B64=<generated_ed25519_priv>
+SECRETS_ENCRYPTION_KEY=<generated_base64_32_bytes>
 CORS_ALLOWED_ORIGINS=https://app.orderbeat.in,https://orderbeat.in,https://www.orderbeat.in
 AI_PROVIDER=auto
+# Caddy/ALB sits in front of the API and appends the client IP to X-Forwarded-For.
+TRUST_PROXY_HEADERS=true
+# Passkeys: the web app's domain, and every origin users sign in from.
+WEBAUTHN_RP_ID=app.orderbeat.in
+WEBAUTHN_ORIGINS=https://app.orderbeat.in
+# Photos (delivery proof, shop-closed). Without a bucket they go to local disk and are lost on redeploy.
+MEDIA_S3_BUCKET=<your-bucket-name>
+MEDIA_S3_PREFIX=media
+AWS_REGION=ap-south-1
 EOF
 
 docker run -d --name orderbeat-api --restart unless-stopped \
   --env-file ~/.orderbeat.env -p 127.0.0.1:8080:8080 orderbeat-api
 ```
+
+The API needs S3 access for photos: attach an instance role to the EC2 host with `s3:PutObject` and `s3:GetObject` on `arn:aws:s3:::<your-bucket-name>/media/*` (no access keys in the env file). Keep the bucket private; the API hands out 10-minute signed links.
+
+Run database migrations as the RDS master user (the schema owner), never as `orderbeat_app`. The API must connect as `orderbeat_app` so row-level security applies to it.
 
 5. Configure Caddy for automatic free HTTPS (`api.orderbeat.in`):
 

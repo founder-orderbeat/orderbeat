@@ -20,15 +20,15 @@
    createdb orderbeat_dev
    make migrate && make seed
    ```
-2. **Run all verification suites**:
+2. **Run all verification suites** (uses a separate `orderbeat_test` database, so your dev data is untouched):
    ```sh
-   make test-all
+   ./scripts/verify.sh
    ```
 3. **Start local stack (separate terminals)**:
    - `make dev-api` (`:8080`)
    - `make dev-mock-tally` (`:9000`)
    - `make dev-agent`
-   - `make dev-web` (`:3000`)
+   - `make dev-web` (`:3000`), or `make dev-web-proxy` to serve the API through `localhost:3000` for embedded browsers
    - `make dev-mobile` (Expo Go / Simulator)
 
 ## Dev Login Presets (OTP: `849201`)
@@ -37,3 +37,12 @@
 - `ACME26` Field Rep: `+91-98450-11204` (Ramesh Kumar)
 - `ACME26` Delivery Exec: `+91-98450-33002` (Suresh Babu)
 - `SISTERS26` Tenant 2 Admin: `+91-98451-99001` (Kiran Shetty)
+
+## Production configuration (required)
+The API refuses to start outside `APP_ENV=dev` unless these are set: `JWT_SECRET` (32+ chars), `AGENT_LAN_TOKEN` (not the dev token), `LICENSE_PUBLIC_KEY_B64`, `LICENSE_PRIVATE_KEY_B64`, `SECRETS_ENCRYPTION_KEY` (`openssl rand -base64 32`). Also set `MEDIA_S3_BUCKET`, `TRUST_PROXY_HEADERS=true` behind a proxy, and `WEBAUTHN_RP_ID` / `WEBAUTHN_ORIGINS` for passkeys. See `docs/AWS_Deployment_Guide.md`.
+
+## Tally agent (agent-lan)
+Outside `AGENT_DEV=1` the agent requires `CLOUD_API_URL` (https), `COMPANY_ID`, `AGENT_LAN_TOKEN` (generated in Admin), `TALLY_COMPANY_NAME` and `TALLY_COMPANY_GUID`. Build release binaries with the TDL signing public key baked in:
+```sh
+cd agent-lan && GOOS=windows GOARCH=amd64 go build -ldflags "-X main.embeddedTDLPublicKeyB64=$LICENSE_PUBLIC_KEY_B64" -o ../dist/agent-lan.exe .
+```
