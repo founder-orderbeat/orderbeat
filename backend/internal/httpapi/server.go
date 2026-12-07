@@ -180,8 +180,6 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("POST /v1/visits", s.requireAuth(s.handleLogVisit))
 	s.Mux.HandleFunc("POST /v1/deliveries/pod", s.requireAuth(s.handleDeliveryPOD))
 	s.Mux.HandleFunc("POST /v1/deliveries/van-eod", s.requireAuth(s.handleVanEOD))
-	s.Mux.HandleFunc("GET /v1/expenses", s.requireAuth(s.handleListExpenses))
-	s.Mux.HandleFunc("POST /v1/expenses", s.requireAuth(s.handleCreateExpense))
 	s.Mux.HandleFunc("POST /v1/expenses/{id}/review", s.requireAuth(s.handleReviewExpense))
 
 	s.Mux.HandleFunc("POST /v1/routes/optimize", s.requireAuth(s.handleOptimizeRoute))
