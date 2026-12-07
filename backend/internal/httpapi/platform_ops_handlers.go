@@ -1075,6 +1075,443 @@ func (s *Server) serveTDLArtifact(w http.ResponseWriter, r *http.Request, buildI
 	_, _ = w.Write(artifact)
 }
 
+type platformIntegrationsDTO struct {
+	AIProvider      string `json:"ai_provider"`
+	GeminiAPIKey    string `json:"gemini_api_key"`
+	GeminiModel     string `json:"gemini_model"`
+	OpenAIAPIKey    string `json:"openai_api_key"`
+	OpenAIBaseURL   string `json:"openai_base_url"`
+	OpenAIModel     string `json:"openai_model"`
+	AnthropicAPIKey string `json:"anthropic_api_key"`
+	AnthropicModel  string `json:"anthropic_model"`
+	SMSProvider     string `json:"sms_provider"`
+	SMSWebhookURL   string `json:"sms_webhook_url"`
+	SMSSenderID     string `json:"sms_sender_id"`
+	SMSAPIKey       string `json:"sms_api_key"`
+	WAProvider      string `json:"wa_provider"`
+	WAPhoneNumberID string `json:"wa_phone_number_id"`
+	WAEndpointURL   string `json:"wa_endpoint_url"`
+	WAAccessToken   string `json:"wa_access_token"`
+}
+
+func maskSecret(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	if len(s) <= 4 {
+		return "••••"
+	}
+	return "••••" + s[len(s)-4:]
+}
+
+func resolveUpdatedSecret(incoming, existing string) string {
+	trimmed := strings.TrimSpace(incoming)
+	if strings.HasPrefix(trimmed, "••••") {
+		return existing
+	}
+	return trimmed
+}
+
+func (s *Server) loadPlatformIntegrations(r *http.Request, companyID string) platformIntegrationsDTO {
+	out := platformIntegrationsDTO{
+		AIProvider:      s.Cfg.AIProvider,
+		GeminiAPIKey:    s.Cfg.GeminiAPIKey,
+		GeminiModel:     s.Cfg.GeminiModel,
+		OpenAIAPIKey:    s.Cfg.OpenAIAPIKey,
+		OpenAIBaseURL:   s.Cfg.OpenAIBaseURL,
+		OpenAIModel:     s.Cfg.OpenAIModel,
+		AnthropicAPIKey: s.Cfg.AnthropicAPIKey,
+		AnthropicModel:  s.Cfg.AnthropicModel,
+		SMSProvider:     "dev_console",
+		SMSWebhookURL:   s.Cfg.SMSWebhookURL,
+		WAProvider:      "disabled",
+	}
+	if s.Cfg.SMSWebhookURL != "" {
+		out.SMSProvider = "webhook"
+	}
+	var ledgerRaw []byte
+	_ = s.Store.WithTenantTx(r.Context(), companyID, func(tx pgx.Tx) error {
+		return tx.QueryRow(r.Context(), `SELECT COALESCE(ledger_mappings, '{}'::jsonb) FROM company_policies WHERE company_id = $1`, companyID).Scan(&ledgerRaw)
+	})
+	ledgerMap := map[string]any{}
+	if len(ledgerRaw) > 0 && json.Unmarshal(ledgerRaw, &ledgerMap) == nil {
+		if rawInt, ok := ledgerMap["_platform_integrations"]; ok {
+			if b, err := json.Marshal(rawInt); err == nil {
+				var stored platformIntegrationsDTO
+				if json.Unmarshal(b, &stored) == nil {
+					if stored.AIProvider != "" {
+						out.AIProvider = stored.AIProvider
+					}
+					if stored.GeminiAPIKey != "" {
+						out.GeminiAPIKey = stored.GeminiAPIKey
+					}
+					if stored.GeminiModel != "" {
+						out.GeminiModel = stored.GeminiModel
+					}
+					if stored.OpenAIAPIKey != "" {
+						out.OpenAIAPIKey = stored.OpenAIAPIKey
+					}
+					if stored.OpenAIBaseURL != "" {
+						out.OpenAIBaseURL = stored.OpenAIBaseURL
+					}
+					if stored.OpenAIModel != "" {
+						out.OpenAIModel = stored.OpenAIModel
+					}
+					if stored.AnthropicAPIKey != "" {
+						out.AnthropicAPIKey = stored.AnthropicAPIKey
+					}
+					if stored.AnthropicModel != "" {
+						out.AnthropicModel = stored.AnthropicModel
+					}
+					if stored.SMSProvider != "" {
+						out.SMSProvider = stored.SMSProvider
+					}
+					if stored.SMSWebhookURL != "" {
+						out.SMSWebhookURL = stored.SMSWebhookURL
+					}
+					out.SMSSenderID = stored.SMSSenderID
+					out.SMSAPIKey = stored.SMSAPIKey
+					if stored.WAProvider != "" {
+						out.WAProvider = stored.WAProvider
+					}
+					out.WAPhoneNumberID = stored.WAPhoneNumberID
+					out.WAEndpointURL = stored.WAEndpointURL
+					out.WAAccessToken = stored.WAAccessToken
+				}
+			}
+		}
+	}
+	return out
+}
+
+func (s *Server) handleSuperAdminIntegrations(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if !requireSuperAdmin(w, claims) {
+		return
+	}
+	cur := s.loadPlatformIntegrations(r, claims.CompanyID)
+	if r.Method == http.MethodPut {
+		var in platformIntegrationsDTO
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid json")
+			return
+		}
+		in.GeminiAPIKey = resolveUpdatedSecret(in.GeminiAPIKey, cur.GeminiAPIKey)
+		in.OpenAIAPIKey = resolveUpdatedSecret(in.OpenAIAPIKey, cur.OpenAIAPIKey)
+		in.AnthropicAPIKey = resolveUpdatedSecret(in.AnthropicAPIKey, cur.AnthropicAPIKey)
+		in.SMSAPIKey = resolveUpdatedSecret(in.SMSAPIKey, cur.SMSAPIKey)
+		in.WAAccessToken = resolveUpdatedSecret(in.WAAccessToken, cur.WAAccessToken)
+		if in.AIProvider == "" {
+			in.AIProvider = "auto"
+		}
+		if in.SMSProvider == "" {
+			in.SMSProvider = "dev_console"
+		}
+		if in.WAProvider == "" {
+			in.WAProvider = "disabled"
+		}
+		err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+			var ledgerRaw []byte
+			_ = tx.QueryRow(r.Context(), `SELECT COALESCE(ledger_mappings, '{}'::jsonb) FROM company_policies WHERE company_id = $1`, claims.CompanyID).Scan(&ledgerRaw)
+			ledgerMap := map[string]any{}
+			if len(ledgerRaw) > 0 {
+				_ = json.Unmarshal(ledgerRaw, &ledgerMap)
+			}
+			ledgerMap["_platform_integrations"] = in
+			raw, _ := json.Marshal(ledgerMap)
+			if _, err := tx.Exec(r.Context(), `UPDATE company_policies SET ledger_mappings = $2::jsonb, updated_at = NOW() WHERE company_id = $1`, claims.CompanyID, string(raw)); err != nil {
+				return err
+			}
+			return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "PLATFORM_INTEGRATIONS_UPDATED", "INTEGRATIONS", claims.CompanyID, map[string]string{
+				"ai_provider":  in.AIProvider,
+				"sms_provider": in.SMSProvider,
+				"wa_provider":  in.WAProvider,
+			})
+		})
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+
+		// Hot-swap live AI and SMS providers without restarting the server.
+		s.Cfg.AIProvider = in.AIProvider
+		s.Cfg.GeminiAPIKey = in.GeminiAPIKey
+		s.Cfg.GeminiModel = in.GeminiModel
+		s.Cfg.OpenAIAPIKey = in.OpenAIAPIKey
+		s.Cfg.OpenAIBaseURL = in.OpenAIBaseURL
+		s.Cfg.OpenAIModel = in.OpenAIModel
+		s.Cfg.AnthropicAPIKey = in.AnthropicAPIKey
+		s.Cfg.AnthropicModel = in.AnthropicModel
+		s.AI.Provider = selectAIProvider(s.Cfg)
+
+		s.Cfg.SMSWebhookURL = in.SMSWebhookURL
+		if in.SMSProvider != "dev_console" && strings.TrimSpace(in.SMSWebhookURL) != "" {
+			s.Auth.SMS = &auth.WebhookSMSProvider{WebhookURL: strings.TrimSpace(in.SMSWebhookURL), Client: &http.Client{Timeout: 5 * time.Second}}
+		} else {
+			s.Auth.SMS = nil
+		}
+		cur = in
+	}
+
+	masked := cur
+	masked.GeminiAPIKey = maskSecret(cur.GeminiAPIKey)
+	masked.OpenAIAPIKey = maskSecret(cur.OpenAIAPIKey)
+	masked.AnthropicAPIKey = maskSecret(cur.AnthropicAPIKey)
+	masked.SMSAPIKey = maskSecret(cur.SMSAPIKey)
+	masked.WAAccessToken = maskSecret(cur.WAAccessToken)
+	writeJSON(w, http.StatusOK, masked)
+}
+
+// ---------- Platform Support & Consent-Gated Tenant Access ----------
+
+type supportRequestDTO struct {
+	ID              string  `json:"id"`
+	CompanyID       string  `json:"company_id"`
+	LegalName       string  `json:"legal_name"`
+	WorkspaceCode   string  `json:"workspace_code"`
+	SupportUserID   string  `json:"support_user_id"`
+	SupportUserName string  `json:"support_user_name"`
+	Reason          string  `json:"reason"`
+	AccessScope     string  `json:"access_scope"`
+	DurationHours   int     `json:"duration_hours"`
+	Status          string  `json:"status"`
+	ExpiresAt       *string `json:"expires_at,omitempty"`
+	CreatedAt       string  `json:"created_at"`
+}
+
+func (s *Server) handleSupportRequests(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if claims.Role != "PLATFORM_SUPPORT" && claims.Role != "SUPER_ADMIN" {
+		writeError(w, http.StatusForbidden, "platform support or super-admin role required")
+		return
+	}
+	if r.Method == http.MethodPost {
+		var in struct {
+			CompanyID     string `json:"company_id"`
+			Reason        string `json:"reason"`
+			AccessScope   string `json:"access_scope"`
+			DurationHours int    `json:"duration_hours"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || strings.TrimSpace(in.CompanyID) == "" || strings.TrimSpace(in.Reason) == "" {
+			writeError(w, http.StatusBadRequest, "company_id and reason required")
+			return
+		}
+		if in.AccessScope != "FULL_ADMIN" {
+			in.AccessScope = "VIEW_AND_SYNC"
+		}
+		if in.DurationHours <= 0 || in.DurationHours > 24 {
+			in.DurationHours = 2
+		}
+		var supportName string
+		_ = s.Store.Pool.QueryRow(r.Context(), `SELECT full_name FROM users WHERE id = $1`, claims.UserID).Scan(&supportName)
+		if supportName == "" {
+			supportName = "Platform Support"
+		}
+		reqID := uuid.NewString()
+		err := s.Store.WithTenantTx(r.Context(), in.CompanyID, func(tx pgx.Tx) error {
+			_, err := tx.Exec(r.Context(), `
+				INSERT INTO support_access_requests (id, company_id, support_user_id, support_user_name, reason, access_scope, duration_hours, status)
+				VALUES ($1,$2,$3,$4,$5,$6,$7,'PENDING')
+			`, reqID, in.CompanyID, claims.UserID, supportName, strings.TrimSpace(in.Reason), in.AccessScope, in.DurationHours)
+			if err != nil {
+				return err
+			}
+			return db.LogAudit(r.Context(), tx, in.CompanyID, "", "SUPPORT_ACCESS_REQUESTED", "SUPPORT_REQUEST", reqID, in)
+		})
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"id": reqID, "status": "PENDING"})
+		return
+	}
+
+	rows, err := s.Store.Pool.Query(r.Context(), `
+		SELECT sr.id::text, sr.company_id::text, c.legal_name, COALESCE(c.workspace_code, c.code, ''),
+		       sr.support_user_id::text, sr.support_user_name, sr.reason, sr.access_scope,
+		       sr.duration_hours, sr.status, sr.expires_at::text, sr.created_at::text
+		FROM support_access_requests sr
+		JOIN companies c ON c.id = sr.company_id
+		ORDER BY sr.created_at DESC
+		LIMIT 50
+	`)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+	items := make([]supportRequestDTO, 0)
+	for rows.Next() {
+		var it supportRequestDTO
+		if err := rows.Scan(&it.ID, &it.CompanyID, &it.LegalName, &it.WorkspaceCode, &it.SupportUserID, &it.SupportUserName, &it.Reason, &it.AccessScope, &it.DurationHours, &it.Status, &it.ExpiresAt, &it.CreatedAt); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		items = append(items, it)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) handleSupportEnterTenant(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if claims.Role != "PLATFORM_SUPPORT" && claims.Role != "SUPER_ADMIN" {
+		writeError(w, http.StatusForbidden, "platform support or super-admin role required")
+		return
+	}
+	reqID := r.PathValue("id")
+	var companyID, wsCode, legalName, scope, status, supportName string
+	var expiresAt time.Time
+	var hasExp bool
+	var expPtr *time.Time
+	err := s.Store.Pool.QueryRow(r.Context(), `
+		SELECT sr.company_id::text, COALESCE(c.workspace_code, c.code, ''), c.legal_name,
+		       sr.access_scope, sr.status, sr.support_user_name, sr.expires_at
+		FROM support_access_requests sr
+		JOIN companies c ON c.id = sr.company_id
+		WHERE sr.id = $1
+	`, reqID).Scan(&companyID, &wsCode, &legalName, &scope, &status, &supportName, &expPtr)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "support request not found")
+		return
+	}
+	if expPtr != nil {
+		expiresAt = *expPtr
+		hasExp = true
+	}
+	if status != "APPROVED" || !hasExp || time.Now().UTC().After(expiresAt) {
+		writeError(w, http.StatusForbidden, "support access is not approved or has expired")
+		return
+	}
+	scopedRole := "ACCOUNTANT"
+	if scope == "FULL_ADMIN" {
+		scopedRole = "ADMIN"
+	}
+	ttl := time.Until(expiresAt)
+	tok, expSec, err := s.Auth.MintSupportSessionToken(companyID, claims.UserID, scopedRole, reqID, ttl)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	_ = s.Store.WithTenantTx(r.Context(), companyID, func(tx pgx.Tx) error {
+		return db.LogAudit(r.Context(), tx, companyID, "", "SUPPORT_IMPERSONATION_STARTED", "SUPPORT_REQUEST", reqID, map[string]string{
+			"support_user": supportName,
+			"access_scope": scope,
+		})
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"access_token":    tok,
+		"refresh_token":   "",
+		"session_id":      "support-" + reqID,
+		"device_id":       "platform-support",
+		"company_id":      companyID,
+		"user_id":         claims.UserID,
+		"full_name":       supportName + " [Support]",
+		"role":            scopedRole,
+		"can_manage_sync": true,
+		"workspace_code":  wsCode,
+		"legal_name":      legalName,
+		"expires_in_sec":  expSec,
+		"access_scope":    scope,
+	})
+}
+
+func (s *Server) handleAdminSupportRequests(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if claims.Role != "ADMIN" {
+		writeError(w, http.StatusForbidden, "admin role required")
+		return
+	}
+	rows, err := s.Store.Pool.Query(r.Context(), `
+		SELECT sr.id::text, sr.company_id::text, c.legal_name, COALESCE(c.workspace_code, c.code, ''),
+		       sr.support_user_id::text, sr.support_user_name, sr.reason, sr.access_scope,
+		       sr.duration_hours, sr.status, sr.expires_at::text, sr.created_at::text
+		FROM support_access_requests sr
+		JOIN companies c ON c.id = sr.company_id
+		WHERE sr.company_id = $1
+		ORDER BY sr.created_at DESC
+		LIMIT 25
+	`, claims.CompanyID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+	items := make([]supportRequestDTO, 0)
+	for rows.Next() {
+		var it supportRequestDTO
+		if err := rows.Scan(&it.ID, &it.CompanyID, &it.LegalName, &it.WorkspaceCode, &it.SupportUserID, &it.SupportUserName, &it.Reason, &it.AccessScope, &it.DurationHours, &it.Status, &it.ExpiresAt, &it.CreatedAt); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		items = append(items, it)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) handleAdminDecideSupportRequest(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	if claims.Role != "ADMIN" {
+		writeError(w, http.StatusForbidden, "admin role required")
+		return
+	}
+	reqID := r.PathValue("id")
+	var in struct {
+		Action      string `json:"action"`       // APPROVE | DENY | REVOKE
+		AccessScope string `json:"access_scope"` // optional override: VIEW_AND_SYNC | FULL_ADMIN
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	action := strings.ToUpper(strings.TrimSpace(in.Action))
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		var curHours int
+		var curScope string
+		if err := tx.QueryRow(r.Context(), `
+			SELECT duration_hours, access_scope FROM support_access_requests WHERE id = $1 AND company_id = $2
+		`, reqID, claims.CompanyID).Scan(&curHours, &curScope); err != nil {
+			return errors.New("support request not found")
+		}
+		if in.AccessScope == "VIEW_AND_SYNC" || in.AccessScope == "FULL_ADMIN" {
+			curScope = in.AccessScope
+		}
+		switch action {
+		case "APPROVE":
+			_, err := tx.Exec(r.Context(), `
+				UPDATE support_access_requests
+				SET status = 'APPROVED', access_scope = $3, reviewed_by = $4,
+				    expires_at = NOW() + ($5 * INTERVAL '1 hour'), updated_at = NOW()
+				WHERE id = $1 AND company_id = $2
+			`, reqID, claims.CompanyID, curScope, claims.UserID, curHours)
+			if err != nil {
+				return err
+			}
+			return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "SUPPORT_ACCESS_APPROVED", "SUPPORT_REQUEST", reqID, map[string]any{"access_scope": curScope})
+		case "DENY":
+			_, err := tx.Exec(r.Context(), `
+				UPDATE support_access_requests SET status = 'DENIED', reviewed_by = $3, updated_at = NOW()
+				WHERE id = $1 AND company_id = $2
+			`, reqID, claims.CompanyID, claims.UserID)
+			if err != nil {
+				return err
+			}
+			return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "SUPPORT_ACCESS_DENIED", "SUPPORT_REQUEST", reqID, nil)
+		case "REVOKE":
+			_, err := tx.Exec(r.Context(), `
+				UPDATE support_access_requests SET status = 'REVOKED', reviewed_by = $3, expires_at = NOW(), updated_at = NOW()
+				WHERE id = $1 AND company_id = $2
+			`, reqID, claims.CompanyID, claims.UserID)
+			if err != nil {
+				return err
+			}
+			return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "SUPPORT_ACCESS_REVOKED", "SUPPORT_REQUEST", reqID, nil)
+		default:
+			return errors.New("action must be APPROVE, DENY, or REVOKE")
+		}
+	})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": reqID, "action": action})
+}
+
 func (s *Server) handleAgentTDLLatest(w http.ResponseWriter, r *http.Request) {
 	companyID, ok := s.resolveAgentCompany(r, r.URL.Query().Get("company_id"))
 	if !ok {

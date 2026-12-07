@@ -34,7 +34,13 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (!loading && session && !prefilled) {
-      router.replace(session.role === "SUPER_ADMIN" ? "/super-admin" : "/ops");
+      router.replace(
+        session.role === "SUPER_ADMIN"
+          ? "/super-admin"
+          : session.role === "PLATFORM_SUPPORT"
+          ? "/admin?tab=tenants"
+          : "/ops"
+      );
     }
   }, [loading, session, router, prefilled]);
 
@@ -59,7 +65,14 @@ export default function LoginPage() {
     setError("");
     try {
       const verified = await verifyOTPAndLogin({ workspaceCode, phone, otp });
-      router.push(nextPath || (verified.role === "SUPER_ADMIN" ? "/super-admin" : "/ops"));
+      router.push(
+        nextPath ||
+          (verified.role === "SUPER_ADMIN"
+            ? "/super-admin"
+            : verified.role === "PLATFORM_SUPPORT"
+            ? "/admin?tab=tenants"
+            : "/ops")
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Invalid OTP or workspace");
     } finally {

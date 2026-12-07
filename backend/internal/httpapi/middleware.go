@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"log/slog"
@@ -13,7 +14,19 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/orderbeat/backend-api/backend/internal/db"
 )
+
+type reqContextKey string
+
+const reqAuditMetaKey reqContextKey = "req_audit_meta"
+
+type requestAuditMeta struct {
+	UserID           string
+	CompanyID        string
+	Role             string
+	SupportRequestID string
+}
 
 type ipRateLimiter struct {
 	mu      sync.Mutex
@@ -113,16 +126,51 @@ func (s *Server) withProductionMiddleware(next http.Handler) http.Handler {
 			}
 		}()
 
+		meta := &requestAuditMeta{}
+		r = r.WithContext(context.WithValue(r.Context(), reqAuditMetaKey, meta))
+
 		start := time.Now()
 		sr := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(sr, r)
-		logger.Info("http_request",
+		durMs := time.Since(start).Milliseconds()
+		ip := clientIP(r)
+
+		logAttrs := []any{
 			"request_id", reqID,
 			"method", r.Method,
 			"path", r.URL.Path,
 			"status", sr.status,
-			"duration_ms", time.Since(start).Milliseconds(),
-		)
+			"duration_ms", durMs,
+			"ip", ip,
+		}
+		if meta.UserID != "" {
+			logAttrs = append(logAttrs,
+				"user_id", meta.UserID,
+				"company_id", meta.CompanyID,
+				"role", meta.Role,
+			)
+		}
+		if meta.SupportRequestID != "" {
+			logAttrs = append(logAttrs, "support_request_id", meta.SupportRequestID)
+		}
+		logger.Info("http_request", logAttrs...)
+
+		// Record every tenant API call made during an active support impersonation session.
+		if meta.SupportRequestID != "" && meta.CompanyID != "" && s.Store != nil && s.Store.Pool != nil {
+			auditCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = s.Store.WithTenantTx(auditCtx, meta.CompanyID, func(tx pgx.Tx) error {
+				return db.LogAudit(auditCtx, tx, meta.CompanyID, meta.UserID, "SUPPORT_SESSION_API_CALL", "SUPPORT_REQUEST", meta.SupportRequestID, map[string]any{
+					"request_id":  reqID,
+					"method":      r.Method,
+					"path":        r.URL.Path,
+					"status":      sr.status,
+					"duration_ms": durMs,
+					"ip":          ip,
+					"role":        meta.Role,
+				})
+			})
+			cancel()
+		}
 	})
 }
 

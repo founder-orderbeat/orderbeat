@@ -9,6 +9,7 @@ const SUPER_TAB_LINKS = [
   { label: "Renewals, Trials & NEFT", href: "/admin?tab=renewals" },
   { label: "Feature Flags", href: "/admin?tab=flags_sa" },
   { label: ".tcp Signing & OTA", href: "/admin?tab=tcp" },
+  { label: "Integrations", href: "/admin?tab=integrations" },
   { label: "Onboarding & Licenses", href: "/super-admin" },
 ];
 
@@ -43,6 +44,18 @@ const SANDBOX_ACCOUNTS: { group: string; items: SandboxAccount[] }[] = [
         desc: "Tenant health, usage & margins, renewals/trials/NEFT approvals, feature flags, .tcp signing & OTA, onboarding & licenses.",
         icon: Crown,
         links: SUPER_TAB_LINKS,
+      },
+      {
+        label: "Neha Verma (Platform Support)",
+        role: "PLATFORM_SUPPORT",
+        workspace: "QS-PLATFORM",
+        phone: "+91-90000-00002",
+        desc: "Partial platform view (Tenants & Health only) + consent-gated Tenant Support Access Requests.",
+        icon: ShieldCheck,
+        links: [
+          { label: "Tenants & Health", href: "/admin?tab=tenants" },
+          { label: "Support Requests", href: "/admin?tab=support" },
+        ],
       },
     ],
   },

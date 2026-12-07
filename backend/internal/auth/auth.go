@@ -28,12 +28,13 @@ var (
 )
 
 type Claims struct {
-	UserID        string `json:"user_id"`
-	CompanyID     string `json:"company_id"`
-	Role          string `json:"role"`
-	CanManageSync bool   `json:"can_manage_sync"`
-	SessionID     string `json:"session_id"`
-	DeviceID      string `json:"device_id"`
+	UserID           string `json:"user_id"`
+	CompanyID        string `json:"company_id"`
+	Role             string `json:"role"`
+	CanManageSync    bool   `json:"can_manage_sync"`
+	SessionID        string `json:"session_id"`
+	DeviceID         string `json:"device_id"`
+	SupportRequestID string `json:"support_request_id,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -284,6 +285,35 @@ func (s *Service) VerifyOTPAndBind(ctx context.Context, in VerifyOTPInput) (*Log
 		return nil, err
 	}
 	return &out, nil
+}
+
+// MintSupportSessionToken issues a time-boxed scoped JWT for an approved PLATFORM_SUPPORT session.
+func (s *Service) MintSupportSessionToken(targetCompanyID, supportUserID, role, supportRequestID string, ttl time.Duration) (string, int, error) {
+	if ttl <= 0 || ttl > 24*time.Hour {
+		ttl = 2 * time.Hour
+	}
+	now := time.Now().UTC()
+	claims := Claims{
+		UserID:           supportUserID,
+		CompanyID:        targetCompanyID,
+		Role:             role,
+		CanManageSync:    true,
+		SessionID:        uuid.NewString(),
+		DeviceID:         "platform-support",
+		SupportRequestID: supportRequestID,
+		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        uuid.NewString(),
+			Subject:   supportUserID,
+			IssuedAt:  jwt.NewNumericDate(now),
+			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
+		},
+	}
+	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	signed, err := tok.SignedString([]byte(s.Cfg.JWTSecret))
+	if err != nil {
+		return "", 0, err
+	}
+	return signed, int(ttl.Seconds()), nil
 }
 
 func (s *Service) mintTokens(userID, companyID, role string, canSync bool, sessionID, deviceID, tokenJTI, refreshJTI string, refreshExp time.Time) (string, string, int, error) {

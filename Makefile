@@ -11,7 +11,8 @@ migrate:
 		-f db/migrations/004_super_admin_platform.sql \
 		-f db/migrations/005_sync_halt_and_gst_print.sql \
 		-f db/migrations/006_platform_billing_flags_ota.sql \
-		-f db/migrations/007_production_schema_normalization.sql
+		-f db/migrations/007_production_schema_normalization.sql \
+		-f db/migrations/008_platform_support_role.sql
 
 seed:
 	$(PSQL) -h 127.0.0.1 -d $(DB_NAME) -v ON_ERROR_STOP=1 -f db/seeds/001_dev_seed.sql

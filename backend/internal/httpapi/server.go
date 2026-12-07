@@ -196,6 +196,13 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("GET /v1/super-admin/tcp-builds", s.requireAuth(s.handleSuperAdminTCPBuilds))
 	s.Mux.HandleFunc("POST /v1/super-admin/tcp-builds", s.requireAuth(s.handleSuperAdminTCPBuilds))
 	s.Mux.HandleFunc("POST /v1/super-admin/tcp-builds/{id}/rollout", s.requireAuth(s.handleSuperAdminTCPRollout))
+	s.Mux.HandleFunc("GET /v1/super-admin/integrations", s.requireAuth(s.handleSuperAdminIntegrations))
+	s.Mux.HandleFunc("PUT /v1/super-admin/integrations", s.requireAuth(s.handleSuperAdminIntegrations))
+	s.Mux.HandleFunc("GET /v1/support/requests", s.requireAuth(s.handleSupportRequests))
+	s.Mux.HandleFunc("POST /v1/support/requests", s.requireAuth(s.handleSupportRequests))
+	s.Mux.HandleFunc("POST /v1/support/requests/{id}/enter", s.requireAuth(s.handleSupportEnterTenant))
+	s.Mux.HandleFunc("GET /v1/admin/support-requests", s.requireAuth(s.handleAdminSupportRequests))
+	s.Mux.HandleFunc("POST /v1/admin/support-requests/{id}/decide", s.requireAuth(s.handleAdminDecideSupportRequest))
 	s.Mux.HandleFunc("GET /v1/admin/billing", s.requireAuth(s.handleAdminBilling))
 	s.Mux.HandleFunc("GET /v1/admin/payments", s.requireAuth(s.handleAdminPayments))
 	s.Mux.HandleFunc("POST /v1/admin/payments", s.requireAuth(s.handleAdminPayments))
@@ -254,6 +261,12 @@ func (s *Server) requireAuth(fn authedHandler) http.HandlerFunc {
 		if err != nil {
 			writeError(w, http.StatusUnauthorized, "unauthorized")
 			return
+		}
+		if meta, ok := r.Context().Value(reqAuditMetaKey).(*requestAuditMeta); ok && meta != nil {
+			meta.UserID = claims.UserID
+			meta.CompanyID = claims.CompanyID
+			meta.Role = claims.Role
+			meta.SupportRequestID = claims.SupportRequestID
 		}
 		fn(w, r, claims)
 	}

@@ -229,7 +229,7 @@ const CONFLICT_SPEC_CARDS: { key: keyof ConflictPriorityRules; label: string; hi
 ];
 
 type TenantTab = "companies" | "sync" | "users" | "field_pol" | "analytics" | "billing";
-type SuperTab = "tenants" | "usage" | "renewals" | "flags_sa" | "tcp";
+type SuperTab = "tenants" | "usage" | "renewals" | "flags_sa" | "tcp" | "integrations" | "support";
 type AdminTab = TenantTab | SuperTab;
 
 const TENANT_TABS: [TenantTab, string][] = [
@@ -247,6 +247,13 @@ const SUPER_TABS: [SuperTab, string][] = [
   ["renewals", "3. Renewals, Trials & NEFT"],
   ["flags_sa", "4. Tenant Feature Flags"],
   ["tcp", "5. .tcp Signing & OTA"],
+  ["integrations", "6. Integrations & Providers"],
+  ["support", "7. Support Access Requests"],
+];
+
+const SUPPORT_TABS: [SuperTab, string][] = [
+  ["tenants", "1. Tenants & Health"],
+  ["support", "2. Support Access Requests"],
 ];
 
 interface AIUsageState {
@@ -418,9 +425,10 @@ function AdminConsolePageInner() {
   // Super-admin tabs: tenants, usage, renewals, flags_sa, tcp
   const [tab, setTab] = useState<AdminTab>("companies");
   const isSuper = session?.role === "SUPER_ADMIN";
+  const isSupport = session?.role === "PLATFORM_SUPPORT";
   const isAdmin = session?.role === "ADMIN";
-  const canSyncDelegated = Boolean(session && !isSuper && !isAdmin && session.can_manage_sync);
-  const noAdminAccess = Boolean(session && !isSuper && !isAdmin && !session.can_manage_sync);
+  const canSyncDelegated = Boolean(session && !isSuper && !isSupport && !isAdmin && session.can_manage_sync);
+  const noAdminAccess = Boolean(session && !isSuper && !isSupport && !isAdmin && !session.can_manage_sync);
   const [companies, setCompanies] = useState<any[]>([]);
   const [tenants, setTenants] = useState<PlatformTenantRow[]>([]);
   const [aiUsage, setAiUsage] = useState<AIUsageState | null>(null);
@@ -450,6 +458,30 @@ function AdminConsolePageInner() {
   const [envCompany, setEnvCompany] = useState<{ legal_name: string; tally_company_guid: string } | null>(null);
   const [tallySyncLic, setTallySyncLic] = useState<TallySyncLicenseState | null>(null);
   const [saSyncEdits, setSaSyncEdits] = useState<Record<string, { max_companies: number; expires_at: string }>>({});
+  const [integrations, setIntegrations] = useState({
+    ai_provider: "auto",
+    gemini_api_key: "",
+    gemini_model: "gemini-2.0-flash",
+    openai_api_key: "",
+    openai_base_url: "https://api.openai.com/v1",
+    openai_model: "gpt-4o-mini",
+    anthropic_api_key: "",
+    anthropic_model: "claude-3-5-sonnet-latest",
+    sms_provider: "dev_console",
+    sms_webhook_url: "",
+    sms_sender_id: "",
+    sms_api_key: "",
+    wa_provider: "disabled",
+    wa_phone_number_id: "",
+    wa_endpoint_url: "",
+    wa_access_token: "",
+  });
+  const [supportReqs, setSupportReqs] = useState<any[]>([]);
+  const [adminSupportReqs, setAdminSupportReqs] = useState<any[]>([]);
+  const [supTargetCo, setSupTargetCo] = useState("");
+  const [supReason, setSupReason] = useState("");
+  const [supHours, setSupHours] = useState(2);
+  const [supScope, setSupScope] = useState<"VIEW_AND_SYNC" | "FULL_ADMIN">("VIEW_AND_SYNC");
   const [tcpChannels, setTcpChannels] = useState<Record<string, number>>({});
   const [tcpVersion, setTcpVersion] = useState("");
   const [tcpNotes, setTcpNotes] = useState("");
@@ -473,13 +505,15 @@ function AdminConsolePageInner() {
     }
     const allowed: AdminTab[] = isSuper
       ? SUPER_TABS.map(([k]) => k)
+      : isSupport
+      ? SUPPORT_TABS.map(([k]) => k)
       : canSyncDelegated
       ? ["sync"]
       : TENANT_TABS.map(([k]) => k);
     if (!allowed.includes(tab)) {
       setTab(queryTab && allowed.includes(queryTab as AdminTab) ? (queryTab as AdminTab) : allowed[0]);
     }
-  }, [session, isSuper, canSyncDelegated, noAdminAccess, tab, queryTab, router]);
+  }, [session, isSuper, isSupport, canSyncDelegated, noAdminAccess, tab, queryTab, router]);
 
   const changeTab = (t: AdminTab) => {
     setTab(t);
@@ -490,10 +524,14 @@ function AdminConsolePageInner() {
   const loadRoleData = useCallback(async () => {
     if (!session) return;
     const tk = session.access_token;
-    if (session.role === "SUPER_ADMIN") {
+    if (session.role === "SUPER_ADMIN" || session.role === "PLATFORM_SUPPORT") {
       try {
         const res = await apiFetch<{ items: PlatformTenantRow[] }>("/v1/super-admin/tenants", {}, tk);
         setTenants(res.items || []);
+      } catch { /* ignore */ }
+      try {
+        const sr = await apiFetch<{ items: any[] }>("/v1/support/requests", {}, tk);
+        setSupportReqs(sr.items || []);
       } catch { /* ignore */ }
     } else {
       try {
@@ -507,12 +545,13 @@ function AdminConsolePageInner() {
   const loadSuper = useCallback(async () => {
     if (!session || session.role !== "SUPER_ADMIN") return;
     const tk = session.access_token;
-    const [us, pr, pa, fl, tb] = await Promise.allSettled([
+    const [us, pr, pa, fl, tb, ig] = await Promise.allSettled([
       apiFetch<UsageState>(`/v1/super-admin/usage?days=${usageDays}`, {}, tk),
       apiFetch<PricingState>("/v1/super-admin/pricing", {}, tk),
       apiFetch<{ items: PaymentRow[] }>("/v1/super-admin/payments", {}, tk),
       apiFetch<{ definitions: FlagDef[]; items: TenantFlagsRow[] }>("/v1/super-admin/feature-flags", {}, tk),
       apiFetch<{ items: TCPBuild[]; tenant_channels: Record<string, number> }>("/v1/super-admin/tcp-builds", {}, tk),
+      apiFetch<typeof integrations>("/v1/super-admin/integrations", {}, tk),
     ]);
     if (us.status === "fulfilled") setUsage(us.value);
     if (pr.status === "fulfilled") setPricing(pr.value);
@@ -525,6 +564,7 @@ function AdminConsolePageInner() {
       setTcpBuilds(tb.value.items || []);
       setTcpChannels(tb.value.tenant_channels || {});
     }
+    if (ig.status === "fulfilled") setIntegrations(ig.value);
   }, [session, usageDays]);
 
   useEffect(() => {
@@ -602,7 +642,7 @@ function AdminConsolePageInner() {
   const loadAdmin = useCallback(async () => {
     if (!session) return;
     const tk = session.access_token;
-    const [u, dv, ak, p, l, al, ai, bl, pm, ff, tdl] = await Promise.allSettled([
+    const [u, dv, ak, p, l, al, ai, bl, pm, ff, tdl, asr] = await Promise.allSettled([
       apiFetch<{ items: AdminUser[] }>("/v1/admin/users", {}, tk),
       apiFetch<{ items: DeviceRow[] }>("/v1/admin/devices", {}, tk),
       apiFetch<{ items: AgentKeyRow[] }>("/v1/admin/agent-keys", {}, tk),
@@ -614,6 +654,7 @@ function AdminConsolePageInner() {
       apiFetch<{ items: PaymentRow[] }>("/v1/admin/payments", {}, tk),
       apiFetch<{ flags: Record<string, boolean> }>("/v1/admin/feature-flags", {}, tk),
       apiFetch<{ ota_channel: string; build: TCPBuild | null; download_url?: string }>("/v1/admin/tdl/latest", {}, tk),
+      apiFetch<{ items: any[] }>("/v1/admin/support-requests", {}, tk),
     ]);
     if (u.status === "fulfilled") setUsers(u.value.items || []);
     if (dv.status === "fulfilled") setDevices(dv.value.items || []);
@@ -650,6 +691,7 @@ function AdminConsolePageInner() {
     if (pm.status === "fulfilled") setPayments(pm.value.items || []);
     if (ff.status === "fulfilled") setTenantFlags(ff.value.flags || {});
     if (tdl.status === "fulfilled") setTenantTDL(tdl.value);
+    if (asr.status === "fulfilled") setAdminSupportReqs(asr.value.items || []);
   }, [session]);
 
   useEffect(() => {
@@ -759,6 +801,8 @@ function AdminConsolePageInner() {
 
   const visibleTabs: [AdminTab, string][] = isSuper
     ? SUPER_TABS
+    : isSupport
+    ? SUPPORT_TABS
     : canSyncDelegated
     ? [["sync", "2. Tally Mapping & Conflict Rules"]]
     : TENANT_TABS;
@@ -768,13 +812,17 @@ function AdminConsolePageInner() {
       title={
         isSuper
           ? "OrderBeat Platform Super-Admin"
+          : isSupport
+          ? "OrderBeat Platform Support"
           : canSyncDelegated
           ? "Tally Sync Mapping & Conflict Rules"
           : "Organization Admin"
       }
       subtitle={
         isSuper
-          ? "Tenants, fleet health, usage & margins, renewals, feature flags and .tcp OTA"
+          ? "Tenants, fleet health, usage & margins, renewals, feature flags, .tcp OTA & providers"
+          : isSupport
+          ? "Partial platform view — tenant health & consent-gated support access requests"
           : canSyncDelegated
           ? "Delegated Tally Sync configuration — voucher mappings, conflict priority, ledgers & scope"
           : "Companies & FY, Tally mapping, users & AI caps, field policies, analytics and plan entitlements"
@@ -1366,6 +1414,103 @@ function AdminConsolePageInner() {
               )}
 
             </div>
+
+            {adminSupportReqs.length > 0 && (
+              <div className="space-y-3 rounded-2xl border border-amber-300 bg-amber-50/50 p-5 text-xs shadow-xs lg:col-span-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-sm font-bold text-amber-950">
+                    <ShieldCheck className="h-4 w-4 text-amber-700" /> Platform Support Access Requests ({adminSupportReqs.length})
+                  </div>
+                  <span className="text-[11px] text-amber-800">Approve or deny support access to your tenant portal</span>
+                </div>
+                <table className="w-full text-left">
+                  <thead>
+                    <tr className="border-b border-amber-200 text-amber-900">
+                      <th className="pb-2 pr-3">Support User</th>
+                      <th className="pb-2 pr-3">Reason</th>
+                      <th className="pb-2 pr-3">Scope &amp; Duration</th>
+                      <th className="pb-2 pr-3">Status</th>
+                      <th className="pb-2 text-right">Decision</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {adminSupportReqs.map((sr: any) => (
+                      <tr key={sr.id} className="border-b border-amber-100">
+                        <td className="py-2 pr-3 font-semibold text-[#0f2744]">{sr.support_user_name}</td>
+                        <td className="py-2 pr-3 text-slate-700">{sr.reason}</td>
+                        <td className="py-2 pr-3 font-mono text-[11px]">
+                          {sr.access_scope} · {sr.duration_hours}h
+                          {sr.expires_at && <div className="text-[10px] text-slate-500">Expires: {sr.expires_at.slice(0, 16)}</div>}
+                        </td>
+                        <td className="py-2 pr-3">
+                          <span className={`rounded px-2 py-0.5 font-mono text-[10px] font-bold ${
+                            sr.status === "APPROVED" ? "bg-emerald-100 text-emerald-800" : sr.status === "PENDING" ? "bg-amber-200 text-amber-900" : "bg-slate-200 text-slate-600"
+                          }`}>
+                            {sr.status}
+                          </span>
+                        </td>
+                        <td className="py-2 text-right space-x-1.5">
+                          {sr.status === "PENDING" && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (!session) return;
+                                  await apiFetch(`/v1/admin/support-requests/${sr.id}/decide`, { method: "POST", body: JSON.stringify({ action: "APPROVE", access_scope: "VIEW_AND_SYNC" }) }, session.access_token);
+                                  showToast("Approved View & Sync support access.");
+                                  void loadAdmin();
+                                }}
+                                className="rounded-lg bg-teal-700 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-teal-800"
+                              >
+                                Approve (View &amp; Sync)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (!session) return;
+                                  await apiFetch(`/v1/admin/support-requests/${sr.id}/decide`, { method: "POST", body: JSON.stringify({ action: "APPROVE", access_scope: "FULL_ADMIN" }) }, session.access_token);
+                                  showToast("Approved Full Admin support access.");
+                                  void loadAdmin();
+                                }}
+                                className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1 text-[10px] font-semibold text-indigo-800"
+                              >
+                                Approve (Full Admin)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (!session) return;
+                                  await apiFetch(`/v1/admin/support-requests/${sr.id}/decide`, { method: "POST", body: JSON.stringify({ action: "DENY" }) }, session.access_token);
+                                  showToast("Denied support request.");
+                                  void loadAdmin();
+                                }}
+                                className="rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1 text-[10px] font-semibold text-rose-700"
+                              >
+                                Deny
+                              </button>
+                            </>
+                          )}
+                          {sr.status === "APPROVED" && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (!session) return;
+                                await apiFetch(`/v1/admin/support-requests/${sr.id}/decide`, { method: "POST", body: JSON.stringify({ action: "REVOKE" }) }, session.access_token);
+                                showToast("Revoked support access immediately.");
+                                void loadAdmin();
+                              }}
+                              className="rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1 text-[10px] font-semibold text-rose-700"
+                            >
+                              Revoke Now
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
 
@@ -2784,9 +2929,11 @@ function AdminConsolePageInner() {
               <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
                 <Crown className="h-4 w-4 text-teal-700" /> Tenant Directory, Active Seats &amp; Tally Fleet Health ({tenants.length})
               </div>
-              <Link href="/super-admin" className="rounded-lg bg-teal-700 px-3 py-1.5 font-semibold text-white hover:bg-teal-800">
-                Onboard / Manage Tenants
-              </Link>
+              {isSuper && (
+                <Link href="/super-admin" className="rounded-lg bg-teal-700 px-3 py-1.5 font-semibold text-white hover:bg-teal-800">
+                  Onboard / Manage Tenants
+                </Link>
+              )}
             </div>
             {tenants.length === 0 ? (
               <p className="text-slate-500">No tenants found.</p>
@@ -2830,12 +2977,24 @@ function AdminConsolePageInner() {
                           </span>
                         </td>
                         <td className="py-2">
-                          {!t.is_platform_hq && (
+                          {!t.is_platform_hq && isSuper && (
                             <button
                               onClick={() => void superCall("/v1/super-admin/tenants", "PATCH", { company_id: t.id, is_read_only: !t.is_read_only }, `${t.is_read_only ? "Unfroze" : "Froze"} ${t.legal_name}.`)}
                               className="rounded border border-rose-300 px-2 py-0.5 text-[11px] font-semibold text-rose-700"
                             >
                               {t.is_read_only ? "Unfreeze" : "Freeze"}
+                            </button>
+                          )}
+                          {!t.is_platform_hq && isSupport && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSupTargetCo(t.id);
+                                changeTab("support");
+                              }}
+                              className="rounded border border-teal-300 bg-teal-50 px-2 py-0.5 text-[11px] font-semibold text-teal-800"
+                            >
+                              Request Access
                             </button>
                           )}
                         </td>
@@ -3345,6 +3504,367 @@ function AdminConsolePageInner() {
               <p className="text-[11px] text-slate-500">
                 AGENT_LAN polls <span className="font-mono">GET /v1/agent/tdl/latest</span>, downloads the artifact and verifies the Ed25519 signature over <span className="font-mono">orderbeat-tcp:v1:&lt;version&gt;:&lt;sha256&gt;</span> before loading it into Tally.
               </p>
+            </div>
+          </div>
+        )}
+
+        {tab === "integrations" && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              await superCall(
+                "/v1/super-admin/integrations",
+                "PUT",
+                integrations,
+                "Saved & hot-swapped AI, SMS & WhatsApp provider settings."
+              );
+            }}
+            className="space-y-6 text-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+              <div>
+                <div className="text-sm font-bold text-[#0f2744]">
+                  Platform Service Providers (AI Co-Pilot, SMS OTP &amp; WhatsApp)
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  Switch providers or rotate API keys without redeploying. Saved secrets are masked on reload (<span className="font-mono">••••</span>).
+                </p>
+              </div>
+              <button
+                type="submit"
+                className="rounded-lg bg-teal-700 px-4 py-2 font-semibold text-white hover:bg-teal-800"
+              >
+                Save &amp; Apply Providers
+              </button>
+            </div>
+
+            <div className="grid gap-6 lg:grid-cols-3">
+              {/* 1. AI Co-Pilot */}
+              <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+                <div className="text-sm font-bold text-[#0f2744]">1. AI Co-Pilot Provider</div>
+                <label className="block font-semibold">
+                  Active AI Provider
+                  <select
+                    value={integrations.ai_provider}
+                    onChange={(e) => setIntegrations({ ...integrations, ai_provider: e.target.value })}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono font-normal"
+                  >
+                    <option value="auto">auto (first configured key)</option>
+                    <option value="gemini">gemini (Google Gemini)</option>
+                    <option value="openai">openai (OpenAI / Compatible)</option>
+                    <option value="anthropic">anthropic (Claude)</option>
+                    <option value="fallback">fallback (Deterministic Offline)</option>
+                  </select>
+                </label>
+                <label className="block font-semibold">
+                  Gemini API Key &amp; Model
+                  <input
+                    type="password"
+                    value={integrations.gemini_api_key}
+                    onChange={(e) => setIntegrations({ ...integrations, gemini_api_key: e.target.value })}
+                    placeholder="AIza..."
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-normal"
+                  />
+                  <input
+                    value={integrations.gemini_model}
+                    onChange={(e) => setIntegrations({ ...integrations, gemini_model: e.target.value })}
+                    placeholder="gemini-2.0-flash"
+                    className="mt-1.5 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-normal"
+                  />
+                </label>
+                <label className="block font-semibold">
+                  OpenAI API Key, Base URL &amp; Model
+                  <input
+                    type="password"
+                    value={integrations.openai_api_key}
+                    onChange={(e) => setIntegrations({ ...integrations, openai_api_key: e.target.value })}
+                    placeholder="sk-..."
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-normal"
+                  />
+                  <input
+                    value={integrations.openai_base_url}
+                    onChange={(e) => setIntegrations({ ...integrations, openai_base_url: e.target.value })}
+                    placeholder="https://api.openai.com/v1"
+                    className="mt-1.5 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-normal"
+                  />
+                  <input
+                    value={integrations.openai_model}
+                    onChange={(e) => setIntegrations({ ...integrations, openai_model: e.target.value })}
+                    placeholder="gpt-4o-mini"
+                    className="mt-1.5 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-normal"
+                  />
+                </label>
+                <label className="block font-semibold">
+                  Anthropic API Key &amp; Model
+                  <input
+                    type="password"
+                    value={integrations.anthropic_api_key}
+                    onChange={(e) => setIntegrations({ ...integrations, anthropic_api_key: e.target.value })}
+                    placeholder="sk-ant-..."
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-normal"
+                  />
+                  <input
+                    value={integrations.anthropic_model}
+                    onChange={(e) => setIntegrations({ ...integrations, anthropic_model: e.target.value })}
+                    placeholder="claude-3-5-sonnet-latest"
+                    className="mt-1.5 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-normal"
+                  />
+                </label>
+              </div>
+
+              {/* 2. SMS OTP */}
+              <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+                <div className="text-sm font-bold text-[#0f2744]">2. SMS OTP Provider</div>
+                <label className="block font-semibold">
+                  Active SMS Gateway
+                  <select
+                    value={integrations.sms_provider}
+                    onChange={(e) => setIntegrations({ ...integrations, sms_provider: e.target.value })}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono font-normal"
+                  >
+                    <option value="dev_console">dev_console (Dev OTP Bypass)</option>
+                    <option value="webhook">webhook (Custom HTTP Adapter)</option>
+                    <option value="msg91">msg91 (MSG91 Gateway)</option>
+                    <option value="twilio">twilio (Twilio SMS)</option>
+                  </select>
+                </label>
+                <label className="block font-semibold">
+                  SMS Webhook / Gateway URL
+                  <input
+                    value={integrations.sms_webhook_url}
+                    onChange={(e) => setIntegrations({ ...integrations, sms_webhook_url: e.target.value })}
+                    placeholder="https://sms-adapter.yourdomain.com/otp"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-normal"
+                  />
+                </label>
+                <label className="block font-semibold">
+                  Sender ID / DLT Header
+                  <input
+                    value={integrations.sms_sender_id}
+                    onChange={(e) => setIntegrations({ ...integrations, sms_sender_id: e.target.value })}
+                    placeholder="ORDBET"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-normal"
+                  />
+                </label>
+                <label className="block font-semibold">
+                  Gateway API Key / Auth Token
+                  <input
+                    type="password"
+                    value={integrations.sms_api_key}
+                    onChange={(e) => setIntegrations({ ...integrations, sms_api_key: e.target.value })}
+                    placeholder="API Key"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-normal"
+                  />
+                </label>
+              </div>
+
+              {/* 3. WhatsApp */}
+              <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+                <div className="text-sm font-bold text-[#0f2744]">3. WhatsApp Business Provider</div>
+                <label className="block font-semibold">
+                  Active WhatsApp Provider
+                  <select
+                    value={integrations.wa_provider}
+                    onChange={(e) => setIntegrations({ ...integrations, wa_provider: e.target.value })}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono font-normal"
+                  >
+                    <option value="disabled">disabled (Credit Tracking Only)</option>
+                    <option value="meta_cloud">meta_cloud (Meta Cloud API)</option>
+                    <option value="gupshup">gupshup (Gupshup BSP)</option>
+                    <option value="interakt">interakt (Interakt BSP)</option>
+                    <option value="webhook">webhook (Custom WA Adapter)</option>
+                  </select>
+                </label>
+                <label className="block font-semibold">
+                  Phone Number ID / WABA Sender
+                  <input
+                    value={integrations.wa_phone_number_id}
+                    onChange={(e) => setIntegrations({ ...integrations, wa_phone_number_id: e.target.value })}
+                    placeholder="102938475610293"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-normal"
+                  />
+                </label>
+                <label className="block font-semibold">
+                  API Endpoint / Webhook URL
+                  <input
+                    value={integrations.wa_endpoint_url}
+                    onChange={(e) => setIntegrations({ ...integrations, wa_endpoint_url: e.target.value })}
+                    placeholder="https://graph.facebook.com/v20.0/..."
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-normal"
+                  />
+                </label>
+                <label className="block font-semibold">
+                  Permanent Access Token / API Key
+                  <input
+                    type="password"
+                    value={integrations.wa_access_token}
+                    onChange={(e) => setIntegrations({ ...integrations, wa_access_token: e.target.value })}
+                    placeholder="EAAG..."
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-normal"
+                  />
+                </label>
+              </div>
+            </div>
+          </form>
+        )}
+
+        {tab === "support" && (
+          <div className="space-y-6 text-xs">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!session || !supTargetCo) {
+                  showToast("Select a tenant first.");
+                  return;
+                }
+                try {
+                  await apiFetch(
+                    "/v1/support/requests",
+                    {
+                      method: "POST",
+                      body: JSON.stringify({
+                        company_id: supTargetCo,
+                        reason: supReason,
+                        duration_hours: supHours,
+                        access_scope: supScope,
+                      }),
+                    },
+                    session.access_token
+                  );
+                  setSupReason("");
+                  showToast("Support access request sent to Tenant Admin for approval.");
+                  void loadRoleData();
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : "Failed to submit request");
+                }
+              }}
+              className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
+            >
+              <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
+                <ShieldCheck className="h-4 w-4 text-teal-700" /> Request Consent-Gated Tenant Access
+              </div>
+              <div className="grid gap-3 sm:grid-cols-4">
+                <label className="block font-semibold">
+                  Tenant Organization
+                  <select
+                    value={supTargetCo}
+                    onChange={(e) => setSupTargetCo(e.target.value)}
+                    required
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-normal"
+                  >
+                    <option value="">Select tenant…</option>
+                    {tenants.filter((t) => !t.is_platform_hq).map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.legal_name} ({t.workspace_code})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block font-semibold sm:col-span-2">
+                  Support Ticket / Reason
+                  <input
+                    value={supReason}
+                    onChange={(e) => setSupReason(e.target.value)}
+                    placeholder="e.g. Investigating Tally DLQ halt on Sales Order"
+                    required
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-normal"
+                  />
+                </label>
+                <label className="block font-semibold">
+                  Scope &amp; Duration
+                  <div className="mt-1 flex gap-1.5">
+                    <select
+                      value={supScope}
+                      onChange={(e) => setSupScope(e.target.value as "VIEW_AND_SYNC" | "FULL_ADMIN")}
+                      className="flex-1 rounded-lg border border-slate-300 bg-white px-2 py-1.5 font-normal"
+                    >
+                      <option value="VIEW_AND_SYNC">View &amp; Sync</option>
+                      <option value="FULL_ADMIN">Full Admin</option>
+                    </select>
+                    <select
+                      value={supHours}
+                      onChange={(e) => setSupHours(Number(e.target.value))}
+                      className="w-20 rounded-lg border border-slate-300 bg-white px-2 py-1.5 font-mono font-normal"
+                    >
+                      <option value={2}>2h</option>
+                      <option value={4}>4h</option>
+                      <option value={8}>8h</option>
+                    </select>
+                  </div>
+                </label>
+              </div>
+              <button
+                type="submit"
+                className="rounded-lg bg-[#0f2744] px-4 py-2 font-semibold text-white hover:bg-teal-700"
+              >
+                Send Access Request to Tenant Admin
+              </button>
+            </form>
+
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+              <div className="mb-3 text-sm font-bold text-[#0f2744]">
+                Support Access Requests ({supportReqs.length})
+              </div>
+              {supportReqs.length === 0 ? (
+                <p className="text-slate-500">No support access requests yet.</p>
+              ) : (
+                <table className="w-full text-left">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-slate-500">
+                      <th className="pb-2 pr-3">Tenant</th>
+                      <th className="pb-2 pr-3">Requested By</th>
+                      <th className="pb-2 pr-3">Reason</th>
+                      <th className="pb-2 pr-3">Scope / Expiry</th>
+                      <th className="pb-2 pr-3">Status</th>
+                      <th className="pb-2 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {supportReqs.map((sr: any) => (
+                      <tr key={sr.id} className="border-b border-slate-100">
+                        <td className="py-2 pr-3 font-medium">
+                          {sr.legal_name} <span className="font-mono text-[10px] text-slate-500">({sr.workspace_code})</span>
+                        </td>
+                        <td className="py-2 pr-3">{sr.support_user_name}</td>
+                        <td className="py-2 pr-3 text-slate-600">{sr.reason}</td>
+                        <td className="py-2 pr-3 font-mono text-[11px]">
+                          {sr.access_scope} · {sr.duration_hours}h
+                          {sr.expires_at && <div className="text-[10px] text-slate-500">Until {sr.expires_at.slice(0, 16)}</div>}
+                        </td>
+                        <td className="py-2 pr-3">
+                          <span className={`rounded px-2 py-0.5 font-mono text-[10px] font-bold ${
+                            sr.status === "APPROVED" ? "bg-emerald-100 text-emerald-800" : sr.status === "PENDING" ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-600"
+                          }`}>
+                            {sr.status}
+                          </span>
+                        </td>
+                        <td className="py-2 text-right">
+                          {sr.status === "APPROVED" && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (!session) return;
+                                try {
+                                  const scoped = await apiFetch<any>(`/v1/support/requests/${sr.id}/enter`, { method: "POST" }, session.access_token);
+                                  const curRaw = localStorage.getItem("orderbeat_web_session_v2");
+                                  if (curRaw) localStorage.setItem("orderbeat_platform_return_session", curRaw);
+                                  localStorage.setItem("orderbeat_web_session_v2", JSON.stringify(scoped));
+                                  window.location.href = "/ops";
+                                } catch (err) {
+                                  showToast(err instanceof Error ? err.message : "Failed to enter tenant portal");
+                                }
+                              }}
+                              className="rounded-lg bg-teal-700 px-3 py-1 text-[11px] font-semibold text-white hover:bg-teal-800"
+                            >
+                              Open Tenant Portal
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
             </div>
           </div>
         )}

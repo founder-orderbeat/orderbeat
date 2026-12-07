@@ -558,7 +558,12 @@ func (s *Server) handlePasskeys(w http.ResponseWriter, r *http.Request, claims *
 }
 
 func (s *Server) handleSuperAdminTenants(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
-	if claims.Role != "SUPER_ADMIN" {
+	if r.Method == http.MethodGet {
+		if claims.Role != "SUPER_ADMIN" && claims.Role != "PLATFORM_SUPPORT" {
+			writeError(w, http.StatusForbidden, "platform super-admin or support role required")
+			return
+		}
+	} else if claims.Role != "SUPER_ADMIN" {
 		writeError(w, http.StatusForbidden, "platform super-admin role required")
 		return
 	}

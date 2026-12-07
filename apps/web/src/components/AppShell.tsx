@@ -27,6 +27,11 @@ const PLATFORM_NAV_ITEMS = [
   { href: "/admin", label: "Health, Usage, Renewals, Flags & OTA", icon: Key },
 ];
 
+const SUPPORT_NAV_ITEMS = [
+  { href: "/admin?tab=tenants", label: "Tenants & Health", icon: Crown },
+  { href: "/admin?tab=support", label: "Support Access Requests", icon: ShieldCheck },
+];
+
 interface OpsNavItem {
   href: string;
   label: string;
@@ -100,12 +105,17 @@ export function AppShell({
   const navItems =
     session.role === "SUPER_ADMIN"
       ? PLATFORM_NAV_ITEMS
+      : session.role === "PLATFORM_SUPPORT"
+      ? SUPPORT_NAV_ITEMS
       : OPS_NAV_ITEMS.filter(
           (item) =>
             !(item.hideForRoles && item.hideForRoles.includes(session.role)) &&
             (item.roles.includes(session.role) ||
               (item.requireSyncPerm && session.can_manage_sync))
         );
+
+  const hasSupportReturn =
+    typeof window !== "undefined" && Boolean(localStorage.getItem("orderbeat_platform_return_session"));
 
   async function handleLogout(force = false) {
     try {
@@ -246,6 +256,21 @@ export function AppShell({
             <div className="mb-2 rounded bg-amber-500/20 p-2 text-[11px] text-amber-200">
               {logoutError}
             </div>
+          )}
+          {hasSupportReturn && (
+            <button
+              onClick={() => {
+                const raw = localStorage.getItem("orderbeat_platform_return_session");
+                if (raw) {
+                  localStorage.setItem("orderbeat_web_session_v2", raw);
+                  localStorage.removeItem("orderbeat_platform_return_session");
+                  window.location.href = "/admin?tab=support";
+                }
+              }}
+              className="mb-2 flex w-full items-center justify-center gap-2 rounded-lg bg-amber-500 py-2 text-xs font-bold text-slate-950 hover:bg-amber-400"
+            >
+              Exit Support Session
+            </button>
           )}
           <button
             onClick={() => void handleLogout(Boolean(logoutError))}
