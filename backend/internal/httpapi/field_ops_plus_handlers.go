@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
@@ -52,8 +53,16 @@ func (s *Server) handleTargets(w http.ResponseWriter, r *http.Request, claims *a
 			return
 		}
 		id := uuid.NewString()
+		errOutOfScope := errors.New("you can only set targets for your own team")
 		err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
-			_, err := tx.Exec(r.Context(), `
+			scope, err := resolveDataScope(r.Context(), tx, claims)
+			if err != nil {
+				return err
+			}
+			if !scope.Whole() && !scope.Contains(in.UserID) {
+				return errOutOfScope
+			}
+			_, err = tx.Exec(r.Context(), `
 				INSERT INTO sales_targets (id, company_id, user_id, period_month, revenue_target, order_count_target, outlet_visit_target, created_by, updated_at)
 				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
 				ON CONFLICT (company_id, user_id, period_month) DO UPDATE SET
@@ -67,8 +76,12 @@ func (s *Server) handleTargets(w http.ResponseWriter, r *http.Request, claims *a
 			}
 			return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "SALES_TARGET_SET", "SALES_TARGET", in.UserID, in)
 		})
+		if errors.Is(err, errOutOfScope) {
+			s.clientError(w, r, http.StatusForbidden, err)
+			return
+		}
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			s.internalError(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"status": "saved", "period_month": in.PeriodMonth})
@@ -87,9 +100,14 @@ func (s *Server) handleTargets(w http.ResponseWriter, r *http.Request, claims *a
 		OutletVisitTarget int     `json:"outlet_visit_target"`
 		AchievedVisits    int     `json:"achieved_visits"`
 		AttainmentPct     float64 `json:"attainment_pct"`
+		HasTarget         bool    `json:"has_target"`
 	}
 	items := make([]targetRow, 0)
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		scope, err := resolveDataScope(r.Context(), tx, claims)
+		if err != nil {
+			return err
+		}
 		rows, err := tx.Query(r.Context(), `
 			SELECT u.id::text, u.full_name, u.role,
 			       COALESCE(st.revenue_target, 0)::float8,
@@ -125,9 +143,10 @@ func (s *Server) handleTargets(w http.ResponseWriter, r *http.Request, claims *a
 			  ON st.company_id = u.company_id AND st.user_id = u.id AND st.period_month = $2
 			WHERE u.company_id = $1
 			  AND u.status = 'ACTIVE'
-			  AND u.role IN ('FIELD_REP', 'DELIVERY_EXEC', 'SALES_MGR')
+			  AND u.role IN ('FIELD_REP', 'SALES_MGR')
+			  AND ($3::text[] IS NULL OR u.id::text = ANY($3::text[]))
 			ORDER BY achieved_rev DESC, achieved_visits DESC, u.full_name ASC
-		`, claims.CompanyID, periodMonth)
+		`, claims.CompanyID, periodMonth, scope.Arg())
 		if err != nil {
 			return err
 		}
@@ -138,15 +157,16 @@ func (s *Server) handleTargets(w http.ResponseWriter, r *http.Request, claims *a
 			if err := rows.Scan(&it.UserID, &it.FullName, &it.Role, &it.RevenueTarget, &it.AchievedRevenue, &it.OrderCountTarget, &it.AchievedOrders, &it.OutletVisitTarget, &it.AchievedVisits); err != nil {
 				return err
 			}
+			it.HasTarget = it.RevenueTarget > 0 || it.OrderCountTarget > 0 || it.OutletVisitTarget > 0
 			if it.RevenueTarget > 0 {
 				it.AttainmentPct = float64(int((it.AchievedRevenue/it.RevenueTarget)*1000)) / 10.0
 			}
 			items = append(items, it)
 		}
-		return nil
+		return rows.Err()
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"period_month": periodMonth, "items": items})
@@ -196,7 +216,7 @@ func (s *Server) handlePJPRequests(w http.ResponseWriter, r *http.Request, claim
 			return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "PJP_REQUESTED", "PJP_REQUEST", id, in)
 		})
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			s.clientError(w, r, http.StatusBadRequest, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{"id": id, "status": "PENDING"})
@@ -242,7 +262,7 @@ func (s *Server) handlePJPRequests(w http.ResponseWriter, r *http.Request, claim
 		return nil
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -290,7 +310,7 @@ func (s *Server) handleDecidePJPRequest(w http.ResponseWriter, r *http.Request, 
 		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "PJP_"+nextStatus, "PJP_REQUEST", id, in)
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "status": nextStatus})
@@ -351,7 +371,7 @@ func (s *Server) handleBeatAdherence(w http.ResponseWriter, r *http.Request, cla
 		return nil
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"date": day, "items": items})
@@ -377,7 +397,13 @@ func (s *Server) handleReportCSV(w http.ResponseWriter, r *http.Request, claims 
 	var headers []string
 	var rowsOut [][]string
 
+	errBadType := errors.New("type must be orders, dues, collections, or rep_activity")
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		// Managers export only their team; admins and accountants the whole company.
+		scope, err := resolveDataScope(r.Context(), tx, claims)
+		if err != nil {
+			return err
+		}
 		switch repType {
 		case "orders", "collections":
 			vType := "SALES_ORDER"
@@ -394,8 +420,9 @@ func (s *Server) handleReportCSV(w http.ResponseWriter, r *http.Request, claims 
 				WHERE v.company_id = $1
 				  AND v.voucher_type = $2
 				  AND v.voucher_date >= (CURRENT_DATE - $3::int)
+				  AND ($4::text[] IS NULL OR v.created_by::text = ANY($4::text[]))
 				ORDER BY v.voucher_date DESC, v.created_at DESC
-			`, claims.CompanyID, vType, days)
+			`, claims.CompanyID, vType, days, scope.Arg())
 			if err != nil {
 				return err
 			}
@@ -412,10 +439,12 @@ func (s *Server) handleReportCSV(w http.ResponseWriter, r *http.Request, claims 
 			rows, err := tx.Query(r.Context(), `
 				SELECT party_code, name, city_name, area_name, COALESCE(phone,''), COALESCE(gstin,''),
 				       credit_limit::text, open_due::text, days_since_order::text
-				FROM parties
-				WHERE company_id = $1 AND open_due > 0
-				ORDER BY open_due DESC
-			`, claims.CompanyID)
+				FROM parties p
+				WHERE p.company_id = $1 AND p.open_due > 0
+				  AND ($2::text[] IS NULL OR EXISTS (
+				      SELECT 1 FROM vouchers v WHERE v.party_id = p.id AND v.created_by::text = ANY($2::text[])))
+				ORDER BY p.open_due DESC
+			`, claims.CompanyID, scope.Arg())
 			if err != nil {
 				return err
 			}
@@ -435,9 +464,10 @@ func (s *Server) handleReportCSV(w http.ResponseWriter, r *http.Request, claims 
 				       COALESCE(fs.battery_pct::text,''), COALESCE(fs.compliance_issue,'')
 				FROM field_shifts fs
 				JOIN users u ON u.id = fs.user_id
-				WHERE fs.company_id = $1 AND fs.started_at >= (NOW() - ($2::text || ' days')::interval)
+				WHERE fs.company_id = $1 AND fs.started_at >= (NOW() - make_interval(days => $2::int))
+				  AND ($3::text[] IS NULL OR fs.user_id::text = ANY($3::text[]))
 				ORDER BY fs.started_at DESC
-			`, claims.CompanyID, days)
+			`, claims.CompanyID, days, scope.Arg())
 			if err != nil {
 				return err
 			}
@@ -450,12 +480,16 @@ func (s *Server) handleReportCSV(w http.ResponseWriter, r *http.Request, claims 
 				rowsOut = append(rowsOut, []string{c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11})
 			}
 		default:
-			return fmt.Errorf("type must be orders, dues, collections, or rep_activity")
+			return errBadType
 		}
 		return nil
 	})
+	if errors.Is(err, errBadType) {
+		s.clientError(w, r, http.StatusBadRequest, err)
+		return
+	}
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 
@@ -527,7 +561,7 @@ func (s *Server) handlePresencePing(w http.ResponseWriter, r *http.Request, clai
 		return nil
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "compliance_issue": issue})
@@ -661,7 +695,7 @@ func (s *Server) handlePresenceMap(w http.ResponseWriter, r *http.Request, claim
 		return nil
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"reps": reps, "outlets": outlets, "trail": trail})
@@ -719,7 +753,7 @@ func (s *Server) handleExpenses(w http.ResponseWriter, r *http.Request, claims *
 			return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "EXPENSE_SUBMITTED", "FIELD_EXPENSE", id, in)
 		})
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			s.clientError(w, r, http.StatusBadRequest, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{"id": id, "approval_state": "PENDING_APPROVAL"})
@@ -768,7 +802,7 @@ func (s *Server) handleExpenses(w http.ResponseWriter, r *http.Request, claims *
 		return nil
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -816,7 +850,7 @@ func (s *Server) handleDecideExpense(w http.ResponseWriter, r *http.Request, cla
 		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "EXPENSE_"+nextState, "FIELD_EXPENSE", id, in)
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "approval_state": nextState})
@@ -862,7 +896,7 @@ func (s *Server) handleCustomForms(w http.ResponseWriter, r *http.Request, claim
 			return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "CUSTOM_FORM_CREATED", "CUSTOM_FORM", id, map[string]any{"title": in.Title})
 		})
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			s.clientError(w, r, http.StatusBadRequest, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{"id": id, "title": in.Title})
@@ -901,7 +935,7 @@ func (s *Server) handleCustomForms(w http.ResponseWriter, r *http.Request, claim
 		return nil
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -938,7 +972,7 @@ func (s *Server) handleCustomFormResponses(w http.ResponseWriter, r *http.Reques
 			return err
 		})
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			s.clientError(w, r, http.StatusBadRequest, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{"id": id})
@@ -977,7 +1011,7 @@ func (s *Server) handleCustomFormResponses(w http.ResponseWriter, r *http.Reques
 		return nil
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -1026,7 +1060,7 @@ func (s *Server) handleTeamChatMessages(w http.ResponseWriter, r *http.Request, 
 			return err
 		})
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			s.clientError(w, r, http.StatusBadRequest, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{"id": id, "channel": ch})
@@ -1065,7 +1099,7 @@ func (s *Server) handleTeamChatMessages(w http.ResponseWriter, r *http.Request, 
 		return nil
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"channel": channel, "items": items})

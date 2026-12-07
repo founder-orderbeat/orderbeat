@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -12,10 +13,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/orderbeat/backend-api/backend/internal/auth"
 	"github.com/orderbeat/backend-api/backend/internal/db"
 	"github.com/orderbeat/backend-api/backend/internal/licensing"
+	"github.com/orderbeat/backend-api/backend/internal/money"
 )
 
 func canManageSync(c *auth.Claims) bool {
@@ -107,7 +110,7 @@ func (s *Server) handleSyncWatermarks(w http.ResponseWriter, r *http.Request, cl
 		return rows.Err()
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	halt := loadSyncHaltState(r.Context(), s.Store.Pool, s.Store, claims.CompanyID)
@@ -157,7 +160,7 @@ func (s *Server) handleAgentWatermarks(w http.ResponseWriter, r *http.Request) {
 		return rows.Err()
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	halt := loadSyncHaltState(r.Context(), s.Store.Pool, s.Store, companyID)
@@ -355,6 +358,8 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return err
 			}
+			// Sum tax in paise so the totals sent to Tally match the lines exactly.
+			var cgst, sgst, igst money.Paise
 			for lRows.Next() {
 				var l outboxLine
 				if err := lRows.Scan(&l.LineNo, &l.SKU, &l.ItemName, &l.Boxes, &l.LoosePcs, &l.FreeBoxes,
@@ -362,11 +367,12 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 					lRows.Close()
 					return err
 				}
-				out[i].CGSTTotal += l.CGSTAmount
-				out[i].SGSTTotal += l.SGSTAmount
-				out[i].IGSTTotal += l.IGSTAmount
+				cgst += money.FromRupees(l.CGSTAmount)
+				sgst += money.FromRupees(l.SGSTAmount)
+				igst += money.FromRupees(l.IGSTAmount)
 				out[i].Lines = append(out[i].Lines, l)
 			}
+			out[i].CGSTTotal, out[i].SGSTTotal, out[i].IGSTTotal = cgst.Rupees(), sgst.Rupees(), igst.Rupees()
 			if err := lRows.Err(); err != nil {
 				lRows.Close()
 				return err
@@ -383,7 +389,7 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out, "ledger_mappings": ledgerMappings})
@@ -444,7 +450,7 @@ func (s *Server) handleOutboxAck(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
 	if in.Status != "SYNCED" {
@@ -1006,7 +1012,7 @@ func (s *Server) handleSyncPull(w http.ResponseWriter, r *http.Request) {
 			haltReason = err.Error()
 		}
 		haltTenantSync(r.Context(), s.Store.Pool, companyID, haltCode, haltReason, "TALLY_TO_CLOUD")
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	if haltCode != "" {
@@ -1092,7 +1098,7 @@ func (s *Server) handleSyncResume(w http.ResponseWriter, r *http.Request, claims
 		})
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	if openConflicts > 0 || failedDLQ > 0 {
@@ -1110,7 +1116,7 @@ func (s *Server) handleSyncResume(w http.ResponseWriter, r *http.Request, claims
 		WHERE id = $1
 	`, claims.CompanyID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sync_halted": false, "status": "RESUMED"})
@@ -1146,7 +1152,7 @@ func (s *Server) handleListConflicts(w http.ResponseWriter, r *http.Request, cla
 		return rows.Err()
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
@@ -1192,7 +1198,7 @@ func (s *Server) handleResolveConflict(w http.ResponseWriter, r *http.Request, c
 		})
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"conflict_id": conflictID, "resolution_status": in.Resolution})
@@ -1228,7 +1234,7 @@ func (s *Server) handleListDLQ(w http.ResponseWriter, r *http.Request, claims *a
 		return rows.Err()
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
@@ -1263,7 +1269,7 @@ func (s *Server) handleRetryDLQ(w http.ResponseWriter, r *http.Request, claims *
 		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "DLQ_RETRY_QUEUED", "SYNC_DLQ", dlqID, map[string]any{"status": nextStatus})
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"dlq_id": dlqID, "status": nextStatus})
@@ -1388,7 +1394,7 @@ func (s *Server) handleAdminPolicies(w http.ResponseWriter, r *http.Request, cla
 			return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "POLICIES_UPDATED", "COMPANY_POLICY", claims.CompanyID, in)
 		})
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			s.clientError(w, r, http.StatusBadRequest, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"status": "UPDATED"})
@@ -1543,7 +1549,7 @@ func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request, claims
 			return err
 		})
 		if err != nil {
-			writeError(w, http.StatusForbidden, err.Error())
+			s.clientError(w, r, http.StatusForbidden, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{"user_id": userID, "status": "ACTIVE"})
@@ -1560,6 +1566,8 @@ func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request, claims
 		Status        string `json:"status"`
 		AIDailyCap    *int   `json:"ai_daily_credit_cap"`
 		AIUsedToday   int    `json:"ai_credits_used_today"`
+		ManagerUserID string `json:"manager_user_id"`
+		ManagerName   string `json:"manager_name"`
 	}
 	out := make([]userDTO, 0)
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
@@ -1567,8 +1575,10 @@ func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request, claims
 			SELECT u.id::text, u.full_name, u.phone_e164, COALESCE(u.email, ''), u.role, u.can_manage_sync, u.status,
 			       u.ai_daily_credit_cap,
 			       COALESCE((SELECT sum(l.credits_used) FROM ai_usage_ledger l WHERE l.company_id = $1 AND l.user_id = u.id
-			                 AND l.created_at >= date_trunc('day', NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'), 0)
-			FROM users u WHERE u.company_id = $1 ORDER BY u.full_name
+			                 AND l.created_at >= date_trunc('day', NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'), 0),
+			       COALESCE(u.manager_user_id::text, ''), COALESCE(m.full_name, '')
+			FROM users u LEFT JOIN users m ON m.id = u.manager_user_id
+			WHERE u.company_id = $1 ORDER BY u.full_name
 		`, claims.CompanyID)
 		if err != nil {
 			return err
@@ -1576,7 +1586,7 @@ func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request, claims
 		defer rows.Close()
 		for rows.Next() {
 			var u userDTO
-			if err := rows.Scan(&u.ID, &u.FullName, &u.PhoneE164, &u.Email, &u.Role, &u.CanManageSync, &u.Status, &u.AIDailyCap, &u.AIUsedToday); err != nil {
+			if err := rows.Scan(&u.ID, &u.FullName, &u.PhoneE164, &u.Email, &u.Role, &u.CanManageSync, &u.Status, &u.AIDailyCap, &u.AIUsedToday, &u.ManagerUserID, &u.ManagerName); err != nil {
 				return err
 			}
 			out = append(out, u)
@@ -1584,7 +1594,7 @@ func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request, claims
 		return rows.Err()
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
@@ -1606,6 +1616,8 @@ func (s *Server) handleAdminPatchUser(w http.ResponseWriter, r *http.Request, cl
 		ForceLogout   bool    `json:"force_logout"`
 		AIDailyCap    *int    `json:"ai_daily_credit_cap"`
 		ClearAICap    bool    `json:"clear_ai_daily_credit_cap"`
+		// ManagerUserID sets who this user reports to; "" removes the manager.
+		ManagerUserID *string `json:"manager_user_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -1665,6 +1677,20 @@ func (s *Server) handleAdminPatchUser(w http.ResponseWriter, r *http.Request, cl
 		`, targetID, derefTrim(in.FullName), derefTrim(in.PhoneE164), in.Email, derefTrim(in.Role), derefTrim(in.Status), in.CanManageSync); err != nil {
 			return err
 		}
+		if in.ManagerUserID != nil {
+			mgr := strings.TrimSpace(*in.ManagerUserID)
+			if mgr == targetID {
+				return errors.New("a user cannot be their own manager")
+			}
+			if mgr != "" {
+				if err := validateManager(r.Context(), tx, claims.CompanyID, mgr); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.Exec(r.Context(), `UPDATE users SET manager_user_id = NULLIF($2,'')::uuid WHERE id = $1`, targetID, mgr); err != nil {
+				return err
+			}
+		}
 		if in.AIDailyCap != nil || in.ClearAICap {
 			if _, err := tx.Exec(r.Context(), `UPDATE users SET ai_daily_credit_cap = $2 WHERE id = $1`, targetID, in.AIDailyCap); err != nil {
 				return err
@@ -1677,7 +1703,7 @@ func (s *Server) handleAdminPatchUser(w http.ResponseWriter, r *http.Request, cl
 		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "USER_UPDATED", "USER", targetID, in)
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"user_id": targetID, "updated": true})
@@ -1715,7 +1741,7 @@ func (s *Server) handleAdminFYSplit(w http.ResponseWriter, r *http.Request, clai
 		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "FY_SPLIT_RECORDED", "COMPANY_FY_SPLIT", splitID, in)
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"split_id": splitID, "status": "COMPLETED"})
@@ -1897,7 +1923,7 @@ func (s *Server) handleAdminCompanies(w http.ResponseWriter, r *http.Request, cl
 			return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "SISTER_COMPANY_LINKED", "COMPANY", newItem.ID, newItem)
 		})
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			s.clientError(w, r, http.StatusBadRequest, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, newItem)
@@ -1916,7 +1942,7 @@ func (s *Server) handleAdminCompanies(w http.ResponseWriter, r *http.Request, cl
 		return nil
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out, "tally_sync_license": lic})
@@ -1979,7 +2005,7 @@ func (s *Server) handleAdminEnableCompanyTallySync(w http.ResponseWriter, r *htt
 		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "TALLY_SYNC_COMPANY_LOCKED", "COMPANY", targetID, lic)
 	})
 	if err != nil {
-		writeError(w, http.StatusForbidden, err.Error())
+		s.clientError(w, r, http.StatusForbidden, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "LOCKED", "company_id": targetID, "tally_sync_license": updatedLic})
@@ -2041,7 +2067,7 @@ func (s *Server) handleSuperAdminTallySyncLicense(w http.ResponseWriter, r *http
 		return db.LogAudit(r.Context(), tx, tenantID, "", "TALLY_SYNC_LICENSE_UPDATED", "TALLY_SYNC_LICENSE", tenantID, updatedLic)
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"company_id": tenantID, "tally_sync_license": updatedLic})
@@ -2074,8 +2100,66 @@ func (s *Server) handleAdminDeleteCompany(w http.ResponseWriter, r *http.Request
 		return err
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "UNLINKED"})
+}
+
+// validateManager checks that managerID is an active SALES_MGR or ADMIN in the same company.
+func validateManager(ctx context.Context, tx pgx.Tx, companyID, managerID string) error {
+	var role, status string
+	if err := tx.QueryRow(ctx, `SELECT role, status FROM users WHERE id::text = $1 AND company_id = $2`, managerID, companyID).Scan(&role, &status); err != nil {
+		return errors.New("manager not found in this company")
+	}
+	if role != RoleSalesMgr && role != RoleAdmin {
+		return errors.New("manager must be a sales manager or admin")
+	}
+	if status != "ACTIVE" {
+		return errors.New("manager account is not active")
+	}
+	return nil
+}
+
+// handleAdminAssignManager assigns one manager to many users at once.
+// With "all": true it assigns every active FIELD_REP and DELIVERY_EXEC in the company.
+func (s *Server) handleAdminAssignManager(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	var in struct {
+		ManagerUserID string   `json:"manager_user_id"`
+		UserIDs       []string `json:"user_ids"`
+		All           bool     `json:"all"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || strings.TrimSpace(in.ManagerUserID) == "" || (!in.All && len(in.UserIDs) == 0) {
+		writeError(w, http.StatusBadRequest, "manager_user_id and either user_ids or all=true are required")
+		return
+	}
+	var updated int64
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		if err := validateManager(r.Context(), tx, claims.CompanyID, in.ManagerUserID); err != nil {
+			return err
+		}
+		var tag pgconn.CommandTag
+		var err error
+		if in.All {
+			tag, err = tx.Exec(r.Context(), `
+				UPDATE users SET manager_user_id = $2::uuid
+				WHERE company_id = $1 AND status = 'ACTIVE' AND role IN ('FIELD_REP','DELIVERY_EXEC') AND id <> $2::uuid
+			`, claims.CompanyID, in.ManagerUserID)
+		} else {
+			tag, err = tx.Exec(r.Context(), `
+				UPDATE users SET manager_user_id = $2::uuid
+				WHERE company_id = $1 AND id::text = ANY($3::text[]) AND id <> $2::uuid
+			`, claims.CompanyID, in.ManagerUserID, in.UserIDs)
+		}
+		if err != nil {
+			return err
+		}
+		updated = tag.RowsAffected()
+		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "MANAGER_ASSIGNED", "USER", in.ManagerUserID, map[string]any{"all": in.All, "user_ids": in.UserIDs, "updated": updated})
+	})
+	if err != nil {
+		s.clientError(w, r, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"updated": updated})
 }

@@ -1,6 +1,9 @@
 package httpapi
 
 import (
+	"errors"
+	"encoding/hex"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,8 +13,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/orderbeat/backend-api/backend/internal/auth"
 	"github.com/orderbeat/backend-api/backend/internal/db"
+	"github.com/orderbeat/backend-api/backend/internal/money"
 	"github.com/orderbeat/backend-api/backend/internal/rules"
 )
 
@@ -80,7 +85,7 @@ func (s *Server) handleCreateParty(w http.ResponseWriter, r *http.Request, claim
 		})
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "party_code": in.PartyCode, "name": in.Name})
@@ -141,7 +146,7 @@ func (s *Server) handleCreateItem(w http.ResponseWriter, r *http.Request, claims
 		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "ITEM_CREATED", "STOCK_ITEM", id, map[string]any{"sku": in.SKU})
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "sku": in.SKU, "name": in.Name})
@@ -182,7 +187,7 @@ func (s *Server) handleListBatches(w http.ResponseWriter, r *http.Request, claim
 		return rows.Err()
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
@@ -217,7 +222,7 @@ func (s *Server) handleListAliases(w http.ResponseWriter, r *http.Request, claim
 		return rows.Err()
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
@@ -252,7 +257,7 @@ func (s *Server) handleCreateAlias(w http.ResponseWriter, r *http.Request, claim
 		return err
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "canonical_code": in.CanonicalCode, "alias_name": in.AliasName})
@@ -294,16 +299,28 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 		in.OriginMode = "MANUAL"
 	}
 
+	reqHash := requestFingerprint(in)
 	var resp map[string]any
-	var httpStatus = http.StatusCreated
-	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+	var httpStatus int
+	var err error
+	// Two copies of the same request can race past the replay check; the loser hits
+	// the unique (company_id, app_sync_txn_id) constraint and is retried once, which
+	// then takes the replay path.
+	for attempt := 0; attempt < 2; attempt++ {
+	httpStatus = http.StatusCreated
+	err = s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		// Idempotent replay check
 		var existingID, existingNum, existingState, existingSync string
 		var existingNet float64
+		var existingHash *string
 		if err := tx.QueryRow(r.Context(), `
-			SELECT id::text, voucher_number, workflow_state, sync_status, net_amount
+			SELECT id::text, voucher_number, workflow_state, sync_status, net_amount, request_hash
 			FROM vouchers WHERE company_id = $1 AND app_sync_txn_id = $2
-		`, claims.CompanyID, in.AppSyncTxnID).Scan(&existingID, &existingNum, &existingState, &existingSync, &existingNet); err == nil {
+		`, claims.CompanyID, in.AppSyncTxnID).Scan(&existingID, &existingNum, &existingState, &existingSync, &existingNet, &existingHash); err == nil {
+			if existingHash != nil && *existingHash != reqHash {
+				httpStatus = http.StatusConflict
+				return errIdempotencyMismatch
+			}
 			httpStatus = http.StatusOK
 			resp = map[string]any{
 				"voucher_id":        existingID,
@@ -359,9 +376,13 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 		}
 
 		voucherID := uuid.NewString()
-		voucherNum := "SO/26-27/" + strings.ToUpper(voucherID[:6])
+		voucherNum, err := db.NextVoucherNumber(r.Context(), tx, claims.CompanyID, "SO", time.Now())
+		if err != nil {
+			return err
+		}
 
-		var totalGross, totalTax, totalNet float64
+		// Totals are summed in integer paise so they match Tally to the paisa.
+		var grossPaise, taxPaise, netPaise money.Paise
 		type preparedLine struct {
 			ItemID    string
 			BatchID   *string
@@ -389,8 +410,8 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 				boxQty = 12
 			}
 			equivBoxes := float64(ln.Boxes) + float64(ln.LoosePcs)/float64(boxQty)
-			taxable := equivBoxes * rate
-			gst := rules.ComputeGST(companyStateCode, partyStateCode, taxable, gstRate)
+			taxable := money.LineAmount(money.FromRupees(rate), ln.Boxes, ln.LoosePcs, boxQty)
+			gst := rules.ComputeGSTPaise(companyStateCode, partyStateCode, taxable, gstRate)
 
 			// Schemes
 			var slabs []rules.SchemeSlab
@@ -442,9 +463,9 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 				}
 			}
 
-			totalGross += gst.TaxableAmount
-			totalTax += gst.TotalTax
-			totalNet += gst.GrossTotal
+			grossPaise += gst.TaxablePaise
+			taxPaise += gst.TaxPaise
+			netPaise += gst.GrossPaise
 			prepLines = append(prepLines, preparedLine{
 				ItemID:    itemID,
 				BatchID:   firstBatchID,
@@ -458,6 +479,7 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 			})
 		}
 
+		totalGross, totalTax, totalNet := grossPaise.Rupees(), taxPaise.Rupees(), netPaise.Rupees()
 		needApproval, creditReason := rules.EvaluateCreditGate(creditLimit, openDue, totalNet)
 		reasonCodes = append(reasonCodes, creditReason)
 		workflowState := "COMMITTED"
@@ -472,11 +494,11 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 			INSERT INTO vouchers (
 				id, company_id, app_sync_txn_id, voucher_type, voucher_number, voucher_date, party_id,
 				workflow_state, sync_status, origin_mode, rule_reason_codes,
-				gross_amount, tax_amount, net_amount, created_by, source_prompt
-			) VALUES ($1,$2,$3,'SALES_ORDER',$4,$5::date,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14,NULLIF($15,''))
+				gross_amount, tax_amount, net_amount, created_by, source_prompt, request_hash
+			) VALUES ($1,$2,$3,'SALES_ORDER',$4,$5::date,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14,NULLIF($15,''),$16)
 		`, voucherID, claims.CompanyID, in.AppSyncTxnID, voucherNum, in.VoucherDate, in.PartyID,
 			workflowState, syncStatus, in.OriginMode, string(rcJSON),
-			totalGross, totalTax, totalNet, claims.UserID, in.SourcePrompt)
+			totalGross, totalTax, totalNet, claims.UserID, in.SourcePrompt, reqHash)
 		if err != nil {
 			return err
 		}
@@ -521,15 +543,23 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 		}
 		return nil
 	})
+	if isUniqueViolation(err) && attempt == 0 {
+		continue
+	}
+	break
+	}
 	if err != nil {
 		if httpStatus < 400 {
 			httpStatus = http.StatusInternalServerError
 		}
-		writeError(w, httpStatus, err.Error())
+		s.clientError(w, r, httpStatus, err)
 		return
 	}
 	writeJSON(w, httpStatus, resp)
 }
+
+// voucherPrefixes maps voucher types to their numbering prefix.
+var voucherPrefixes = map[string]string{"SALES_ORDER": "SO", "SALES_INVOICE": "SI", "RECEIPT": "RCT"}
 
 func (s *Server) handleApproveVoucher(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
 	if claims.Role != "SALES_MGR" && claims.Role != "ADMIN" && claims.Role != "ACCOUNTANT" {
@@ -537,26 +567,50 @@ func (s *Server) handleApproveVoucher(w http.ResponseWriter, r *http.Request, cl
 		return
 	}
 	voucherID := r.PathValue("id")
+	var finalNumber string
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(r.Context(), `
-			UPDATE vouchers
-			SET workflow_state = 'COMMITTED', sync_status = 'QUEUED_OUTBOX',
-			    approved_by = $2, approved_at = NOW(), updated_at = NOW()
-			WHERE id = $1 AND workflow_state IN ('DRAFT', 'PENDING_APPROVAL')
-		`, voucherID, claims.UserID)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 0 {
+		var number, vType string
+		var partyID *string
+		if err := tx.QueryRow(r.Context(), `
+			SELECT voucher_number, voucher_type, party_id::text FROM vouchers
+			WHERE id::text = $1 AND workflow_state IN ('DRAFT', 'PENDING_APPROVAL')
+			FOR UPDATE
+		`, voucherID).Scan(&number, &vType, &partyID); err != nil {
 			return fmt.Errorf("voucher not found or not awaiting approval")
 		}
-		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "VOUCHER_APPROVED", "VOUCHER", voucherID, map[string]any{"status": "COMMITTED"})
+		// A committed order goes to Tally, which needs a customer ledger.
+		if partyID == nil || *partyID == "" {
+			return fmt.Errorf("choose a customer for this order before approving it")
+		}
+		finalNumber = number
+		// Drafts carry a temporary DRAFT/... number; give them a real sequential one now.
+		if strings.HasPrefix(number, "DRAFT/") {
+			prefix := voucherPrefixes[vType]
+			if prefix == "" {
+				prefix = "VCH"
+			}
+			n, err := db.NextVoucherNumber(r.Context(), tx, claims.CompanyID, prefix, time.Now())
+			if err != nil {
+				return err
+			}
+			finalNumber = n
+		}
+		if _, err := tx.Exec(r.Context(), `
+			UPDATE vouchers
+			SET workflow_state = 'COMMITTED', sync_status = 'QUEUED_OUTBOX', voucher_number = $3,
+			    approved_by = $2, approved_at = NOW(), updated_at = NOW()
+			WHERE id::text = $1
+		`, voucherID, claims.UserID, finalNumber); err != nil {
+			return err
+		}
+		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "VOUCHER_APPROVED", "VOUCHER", voucherID,
+			map[string]any{"status": "COMMITTED", "draft_number": number, "voucher_number": finalNumber})
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"voucher_id": voucherID, "workflow_state": "COMMITTED", "sync_status": "QUEUED_OUTBOX"})
+	writeJSON(w, http.StatusOK, map[string]any{"voucher_id": voucherID, "voucher_number": finalNumber, "workflow_state": "COMMITTED", "sync_status": "QUEUED_OUTBOX"})
 }
 
 func (s *Server) handleHoldVoucher(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
@@ -575,7 +629,7 @@ func (s *Server) handleHoldVoucher(w http.ResponseWriter, r *http.Request, claim
 		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "VOUCHER_HELD", "VOUCHER", voucherID, map[string]any{"status": "QUARANTINED"})
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"voucher_id": voucherID, "workflow_state": "QUARANTINED"})
@@ -604,12 +658,16 @@ func (s *Server) handleCreateReceipt(w http.ResponseWriter, r *http.Request, cla
 		in.AgstRef = "ON_ACCOUNT"
 	}
 	voucherID := uuid.NewString()
-	voucherNum := "RCT/26-27/" + strings.ToUpper(voucherID[:6])
+	var voucherNum string
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		if _, err := s.ensureWritableCompany(r, tx, claims.CompanyID); err != nil {
 			return err
 		}
-		_, err := tx.Exec(r.Context(), `
+		var err error
+		if voucherNum, err = db.NextVoucherNumber(r.Context(), tx, claims.CompanyID, "RCT", time.Now()); err != nil {
+			return err
+		}
+		_, err = tx.Exec(r.Context(), `
 			INSERT INTO vouchers (id, company_id, app_sync_txn_id, voucher_type, voucher_number, voucher_date, party_id, workflow_state, sync_status, origin_mode, net_amount, created_by)
 			VALUES ($1,$2,$3,'RECEIPT',$4,CURRENT_DATE,$5,'COMMITTED','QUEUED_OUTBOX','MANUAL',$6,$7)
 		`, voucherID, claims.CompanyID, in.AppSyncTxnID, voucherNum, in.PartyID, in.Amount, claims.UserID)
@@ -632,7 +690,7 @@ func (s *Server) handleCreateReceipt(w http.ResponseWriter, r *http.Request, cla
 		})
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"voucher_id": voucherID, "voucher_number": voucherNum, "sync_status": "QUEUED_OUTBOX"})
@@ -687,7 +745,7 @@ func (s *Server) handleLogVisit(w http.ResponseWriter, r *http.Request, claims *
 		return err
 	})
 	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		s.clientError(w, r, http.StatusUnprocessableEntity, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"visit_id": visitID, "distance_m": distM, "geofence_passed": passed})
@@ -723,7 +781,7 @@ func (s *Server) handleDeliveryPOD(w http.ResponseWriter, r *http.Request, claim
 		return err
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"pod_id": id, "app_sync_txn_id": in.AppSyncTxnID})
@@ -755,7 +813,7 @@ func (s *Server) handleVanEOD(w http.ResponseWriter, r *http.Request, claims *au
 		return err
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"settlement_id": id, "status": "SETTLED"})
@@ -790,7 +848,7 @@ func (s *Server) handleListExpenses(w http.ResponseWriter, r *http.Request, clai
 		return rows.Err()
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
@@ -824,7 +882,7 @@ func (s *Server) handleCreateExpense(w http.ResponseWriter, r *http.Request, cla
 		return err
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"expense_id": id, "approval_state": "PENDING_APPROVAL"})
@@ -854,7 +912,7 @@ func (s *Server) handleReviewExpense(w http.ResponseWriter, r *http.Request, cla
 		return err
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"expense_id": expID, "approval_state": in.Action})
@@ -892,7 +950,7 @@ func (s *Server) handlePresence(w http.ResponseWriter, r *http.Request, claims *
 		return rows.Err()
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
@@ -938,7 +996,7 @@ func (s *Server) handleOptimizeRoute(w http.ResponseWriter, r *http.Request, cla
 		return rows.Err()
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	sort.Slice(stops, func(i, j int) bool { return stops[i].PriorityScore > stops[j].PriorityScore })
@@ -947,30 +1005,62 @@ func (s *Server) handleOptimizeRoute(w http.ResponseWriter, r *http.Request, cla
 
 func (s *Server) handleAnalyticsSummary(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
 	var orderTotal, receiptTotal, openDueTotal float64
-	var openConflicts, dlqCount, committedCount, draftCount int
+	var openConflicts, unresolvedDLQ, committedCount, draftCount int
+	var scope dataScope
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
-		_ = tx.QueryRow(r.Context(), `SELECT COALESCE(SUM(net_amount), 0) FROM vouchers WHERE voucher_type = 'SALES_ORDER' AND workflow_state = 'COMMITTED'`).Scan(&orderTotal)
-		_ = tx.QueryRow(r.Context(), `SELECT COALESCE(SUM(net_amount), 0) FROM vouchers WHERE voucher_type = 'RECEIPT' AND workflow_state = 'COMMITTED'`).Scan(&receiptTotal)
-		_ = tx.QueryRow(r.Context(), `SELECT COALESCE(SUM(open_due), 0) FROM parties`).Scan(&openDueTotal)
-		_ = tx.QueryRow(r.Context(), `SELECT count(*) FROM sync_conflicts WHERE resolution_status = 'OPEN'`).Scan(&openConflicts)
-		_ = tx.QueryRow(r.Context(), `SELECT count(*) FROM sync_dlq WHERE status = 'FAILED_DLQ'`).Scan(&dlqCount)
-		_ = tx.QueryRow(r.Context(), `SELECT count(*) FROM vouchers WHERE workflow_state = 'COMMITTED'`).Scan(&committedCount)
-		_ = tx.QueryRow(r.Context(), `SELECT count(*) FROM vouchers WHERE workflow_state IN ('DRAFT','PENDING_APPROVAL')`).Scan(&draftCount)
+		var err error
+		if scope, err = resolveDataScope(r.Context(), tx, claims); err != nil {
+			return err
+		}
+		// Vouchers are attributed to the user who created them; non-admins only see their scope.
+		if err := tx.QueryRow(r.Context(), `
+			SELECT
+			  COALESCE(SUM(net_amount) FILTER (WHERE voucher_type = 'SALES_ORDER' AND workflow_state = 'COMMITTED'), 0)::float8,
+			  COALESCE(SUM(net_amount) FILTER (WHERE voucher_type = 'RECEIPT' AND workflow_state = 'COMMITTED'), 0)::float8,
+			  COUNT(*) FILTER (WHERE workflow_state = 'COMMITTED'),
+			  COUNT(*) FILTER (WHERE workflow_state IN ('DRAFT','PENDING_APPROVAL'))
+			FROM vouchers
+			WHERE ($1::text[] IS NULL OR created_by::text = ANY($1::text[]))
+		`, scope.Arg()).Scan(&orderTotal, &receiptTotal, &committedCount, &draftCount); err != nil {
+			return err
+		}
+		// Receivables: whole company for admins; otherwise only customers the caller's scope has billed.
+		if err := tx.QueryRow(r.Context(), `
+			SELECT COALESCE(SUM(p.open_due), 0)::float8 FROM parties p
+			WHERE $1::text[] IS NULL OR EXISTS (
+				SELECT 1 FROM vouchers v WHERE v.party_id = p.id AND v.created_by::text = ANY($1::text[]))
+		`, scope.Arg()).Scan(&openDueTotal); err != nil {
+			return err
+		}
+		if canManageSync(claims) {
+			if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM sync_conflicts WHERE resolution_status = 'OPEN'`).Scan(&openConflicts); err != nil {
+				return err
+			}
+			// Anything not yet RESOLVED still needs attention: FAILED_DLQ and RETRY_QUEUED.
+			if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM sync_dlq WHERE status <> 'RESOLVED'`).Scan(&unresolvedDLQ); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	out := map[string]any{
 		"committed_order_total": orderTotal,
 		"receipt_total":         receiptTotal,
 		"open_due_total":        openDueTotal,
-		"open_conflicts":        openConflicts,
-		"dlq_count":             dlqCount,
 		"committed_vouchers":    committedCount,
 		"draft_or_pending":      draftCount,
-	})
+		"scope":                 scope.Label(claims),
+	}
+	// Sync health is only reported to users who can act on it.
+	if canManageSync(claims) {
+		out["open_conflicts"] = openConflicts
+		out["dlq_count"] = unresolvedDLQ
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) handleAnalyticsPins(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
@@ -990,7 +1080,18 @@ func (s *Server) handleAnalyticsPins(w http.ResponseWriter, r *http.Request, cla
 		}
 		qs, _ := json.Marshal(in.QuerySpec)
 		id := uuid.NewString()
+		duplicate := false
 		err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+			// Pinning the same card twice keeps one copy instead of stacking duplicates.
+			var existing string
+			if err := tx.QueryRow(r.Context(), `
+				SELECT id::text FROM pinned_analytics_cards
+				WHERE user_id = $1 AND title = $2 AND chart_type = $3 AND COALESCE(summary_text,'') = $4
+				LIMIT 1
+			`, claims.UserID, in.Title, in.ChartType, in.SummaryText).Scan(&existing); err == nil {
+				id, duplicate = existing, true
+				return nil
+			}
 			_, err := tx.Exec(r.Context(), `
 				INSERT INTO pinned_analytics_cards (id, company_id, user_id, title, chart_type, query_spec, summary_text)
 				VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7)
@@ -998,10 +1099,14 @@ func (s *Server) handleAnalyticsPins(w http.ResponseWriter, r *http.Request, cla
 			return err
 		})
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			s.clientError(w, r, http.StatusBadRequest, err)
 			return
 		}
-		writeJSON(w, http.StatusCreated, map[string]any{"id": id, "title": in.Title})
+		status := http.StatusCreated
+		if duplicate {
+			status = http.StatusOK
+		}
+		writeJSON(w, status, map[string]any{"id": id, "title": in.Title, "already_pinned": duplicate})
 		return
 	}
 
@@ -1014,8 +1119,9 @@ func (s *Server) handleAnalyticsPins(w http.ResponseWriter, r *http.Request, cla
 	var out []pinDTO
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(r.Context(), `
-			SELECT id::text, title, chart_type, COALESCE(summary_text,'') FROM pinned_analytics_cards ORDER BY sort_order, created_at DESC
-		`)
+			SELECT id::text, title, chart_type, COALESCE(summary_text,'') FROM pinned_analytics_cards
+			WHERE user_id = $1 ORDER BY sort_order, created_at DESC
+		`, claims.UserID)
 		if err != nil {
 			return err
 		}
@@ -1030,8 +1136,23 @@ func (s *Server) handleAnalyticsPins(w http.ResponseWriter, r *http.Request, cla
 		return rows.Err()
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+}
+
+var errIdempotencyMismatch = errors.New("this Idempotency-Key was already used for a different request")
+
+// requestFingerprint hashes the decoded request, so key order and whitespace
+// differences between retries of the same request do not matter.
+func requestFingerprint(v any) string {
+	b, _ := json.Marshal(v)
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }

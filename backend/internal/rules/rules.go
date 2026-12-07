@@ -3,6 +3,8 @@ package rules
 import (
 	"fmt"
 	"math"
+
+	"github.com/orderbeat/backend-api/backend/internal/money"
 )
 
 const (
@@ -46,6 +48,8 @@ func CheckGeofence(repLat, repLng, shopLat, shopLng float64, radiusM int) Geofen
 	return GeofenceResult{DistanceM: dist, Allowed: true, Reason: ReasonGeofenceInside}
 }
 
+// GSTBreakdown holds a line's tax split. The *Paise fields are exact and should be
+// summed for totals; the float fields are the same values in rupees, for output.
 type GSTBreakdown struct {
 	TaxableAmount float64
 	CGST          float64
@@ -53,27 +57,37 @@ type GSTBreakdown struct {
 	IGST          float64
 	TotalTax      float64
 	GrossTotal    float64
-}
 
-func round2(v float64) float64 {
-	return math.Round(v*100) / 100
+	TaxablePaise money.Paise
+	CGSTPaise    money.Paise
+	SGSTPaise    money.Paise
+	IGSTPaise    money.Paise
+	TaxPaise     money.Paise
+	GrossPaise   money.Paise
 }
 
 // ComputeGST splits GST deterministically: 50/50 CGST+SGST for intra-state, IGST for inter-state.
+// taxableAmount is in rupees; use ComputeGSTPaise when you already have paise.
 func ComputeGST(companyStateCode, partyStateCode string, taxableAmount, gstRatePct float64) GSTBreakdown {
-	tax := round2(taxableAmount * gstRatePct / 100.0)
-	out := GSTBreakdown{
-		TaxableAmount: round2(taxableAmount),
-		TotalTax:      tax,
-		GrossTotal:    round2(taxableAmount + tax),
-	}
+	return ComputeGSTPaise(companyStateCode, partyStateCode, money.FromRupees(taxableAmount), gstRatePct)
+}
+
+// ComputeGSTPaise computes GST in integer paise. CGST and SGST always add up to the
+// total tax exactly.
+func ComputeGSTPaise(companyStateCode, partyStateCode string, taxable money.Paise, gstRatePct float64) GSTBreakdown {
+	tax := taxable.Percent(gstRatePct)
+	out := GSTBreakdown{TaxablePaise: taxable, TaxPaise: tax, GrossPaise: taxable + tax}
 	if companyStateCode == "" || partyStateCode == "" || companyStateCode == partyStateCode {
-		half := round2(tax / 2.0)
-		out.CGST = half
-		out.SGST = round2(tax - half)
+		out.CGSTPaise, out.SGSTPaise = tax.SplitHalf()
 	} else {
-		out.IGST = tax
+		out.IGSTPaise = tax
 	}
+	out.TaxableAmount = out.TaxablePaise.Rupees()
+	out.CGST = out.CGSTPaise.Rupees()
+	out.SGST = out.SGSTPaise.Rupees()
+	out.IGST = out.IGSTPaise.Rupees()
+	out.TotalTax = out.TaxPaise.Rupees()
+	out.GrossTotal = out.GrossPaise.Rupees()
 	return out
 }
 
@@ -170,4 +184,9 @@ func EvaluateCreditGate(creditLimit, openDue, orderNet float64) (requiresApprova
 		return true, ReasonCreditExceeded
 	}
 	return false, ReasonCreditOK
+}
+
+// round2 rounds box quantities (not money) to two decimals.
+func round2(v float64) float64 {
+	return math.Round(v*100) / 100
 }

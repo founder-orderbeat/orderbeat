@@ -10,14 +10,11 @@ import (
 	"github.com/orderbeat/backend-api/backend/internal/auth"
 )
 
-func (s *Server) handleAIDraftOrder(w http.ResponseWriter, r *http.Request) {
-	var companyID, userID string
-	if claims, err := s.Auth.AuthenticateRequest(r); err == nil {
-		companyID = claims.CompanyID
-		userID = claims.UserID
-	}
+// handleAIDraftOrder drafts a sales order for the caller's own company only.
+// The company always comes from the verified session, never from the request body.
+func (s *Server) handleAIDraftOrder(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	companyID, userID := claims.CompanyID, claims.UserID
 	var req struct {
-		CompanyID    string `json:"company_id"`
 		PartyID      string `json:"party_id"`
 		PromptText   string `json:"prompt_text"`
 		PersistDraft *bool  `json:"persist_draft"`
@@ -26,12 +23,6 @@ func (s *Server) handleAIDraftOrder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if companyID == "" {
-		companyID = req.CompanyID
-	}
-	if companyID == "" {
-		companyID = "00000000-0000-0000-0000-000000000001"
-	}
 	persist := true
 	if req.PersistDraft != nil {
 		persist = *req.PersistDraft
@@ -39,10 +30,10 @@ func (s *Server) handleAIDraftOrder(w http.ResponseWriter, r *http.Request) {
 	res, err := s.AI.DraftSalesOrder(r.Context(), companyID, userID, req.PartyID, req.PromptText, persist)
 	if err != nil {
 		if errors.Is(err, ai.ErrInsufficientCredits) {
-			writeError(w, http.StatusPaymentRequired, err.Error())
+			s.clientError(w, r, http.StatusPaymentRequired, err)
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
@@ -93,7 +84,7 @@ func (s *Server) handleAIProposals(w http.ResponseWriter, r *http.Request, claim
 		return rows.Err()
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
@@ -102,7 +93,7 @@ func (s *Server) handleAIProposals(w http.ResponseWriter, r *http.Request, claim
 func (s *Server) handleAIGrowthSuggestions(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
 	nudges, err := s.AI.GrowthNudges(r.Context(), claims.CompanyID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": nudges})
@@ -163,7 +154,7 @@ func (s *Server) handleAIUsage(w http.ResponseWriter, r *http.Request, claims *a
 		return rows.Err()
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ai_credit_balance": bal, "recent_usage": rowsOut})
@@ -173,6 +164,10 @@ func (s *Server) handleAIUsage(w http.ResponseWriter, r *http.Request, claims *a
 func writeAIError(w http.ResponseWriter, fallback int, err error) {
 	if errors.Is(err, ai.ErrInsufficientCredits) {
 		writeError(w, http.StatusPaymentRequired, err.Error())
+		return
+	}
+	if fallback >= 500 || isInternalErr(err) {
+		writeError(w, fallback, "AI request could not be completed; please try again")
 		return
 	}
 	writeError(w, fallback, err.Error())

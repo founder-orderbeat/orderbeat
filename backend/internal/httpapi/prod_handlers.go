@@ -1,20 +1,22 @@
 package httpapi
 
 import (
+	"time"
+	"errors"
+	"strconv"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/orderbeat/backend-api/backend/internal/auth"
 	"github.com/orderbeat/backend-api/backend/internal/db"
+	"github.com/orderbeat/backend-api/backend/internal/media"
 )
 
 func (s *Server) handleAuthRefresh(w http.ResponseWriter, r *http.Request) {
@@ -27,7 +29,7 @@ func (s *Server) handleAuthRefresh(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := s.Auth.RefreshSession(r.Context(), in.RefreshToken)
 	if err != nil {
-		writeError(w, http.StatusUnauthorized, err.Error())
+		s.clientError(w, r, http.StatusUnauthorized, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
@@ -60,6 +62,15 @@ func (s *Server) handleGetVoucherDetail(w http.ResponseWriter, r *http.Request, 
 			}
 		}
 
+		// Same visibility rule as the voucher list: reps own, managers their team.
+		var detailScope any
+		if claims.Role == RoleFieldRep || claims.Role == RoleSalesMgr {
+			sc, err := resolveDataScope(r.Context(), tx, claims)
+			if err != nil {
+				return err
+			}
+			detailScope = sc.Arg()
+		}
 		if err := tx.QueryRow(r.Context(), `
 			SELECT v.app_sync_txn_id, v.voucher_type, v.voucher_number, v.voucher_date::text,
 			       v.workflow_state, v.sync_status, v.origin_mode,
@@ -75,7 +86,8 @@ func (s *Server) handleGetVoucherDetail(w http.ResponseWriter, r *http.Request, 
 			FROM vouchers v
 			LEFT JOIN parties p ON p.id = v.party_id
 			WHERE v.id = $1
-		`, voucherID).Scan(
+			  AND ($2::text[] IS NULL OR v.created_by::text = ANY($2::text[]))
+		`, voucherID, detailScope).Scan(
 			&appTxnID, &vType, &vNum, &vDate,
 			&wfState, &syncSt, &originMode,
 			&partyID, &partyName,
@@ -181,7 +193,7 @@ func (s *Server) handleGetVoucherDetail(w http.ResponseWriter, r *http.Request, 
 		return nil
 	})
 	if err != nil {
-		writeError(w, http.StatusNotFound, err.Error())
+		s.clientError(w, r, http.StatusNotFound, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, detail)
@@ -202,6 +214,10 @@ func (s *Server) handleAnalyticsRoutes(w http.ResponseWriter, r *http.Request, c
 	}
 	var out []routeMetric
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		scope, err := resolveDataScope(r.Context(), tx, claims)
+		if err != nil {
+			return err
+		}
 		rows, err := tx.Query(r.Context(), `
 			SELECT p.area_name, p.city_name,
 			       COALESCE(SUM(CASE WHEN v.voucher_type IN ('SALES_ORDER','SALES_INVOICE') AND v.workflow_state = 'COMMITTED' THEN v.net_amount ELSE 0 END), 0) AS committed_sales,
@@ -212,12 +228,18 @@ func (s *Server) handleAnalyticsRoutes(w http.ResponseWriter, r *http.Request, c
 			LEFT JOIN vouchers v ON v.party_id = p.id
 			  AND ($1 = '' OR v.voucher_date >= $1::date)
 			  AND ($2 = '' OR v.voucher_date <= $2::date)
+			  AND ($3::text[] IS NULL OR v.created_by::text = ANY($3::text[]))
 			LEFT JOIN (
-				SELECT area_name, SUM(open_due) AS total_due FROM parties GROUP BY area_name
+				SELECT pp.area_name, SUM(pp.open_due) AS total_due FROM parties pp
+				WHERE $3::text[] IS NULL OR EXISTS (
+					SELECT 1 FROM vouchers sv WHERE sv.party_id = pp.id AND sv.created_by::text = ANY($3::text[]))
+				GROUP BY pp.area_name
 			) area_dues ON area_dues.area_name = p.area_name
+			WHERE $3::text[] IS NULL OR EXISTS (
+				SELECT 1 FROM vouchers sv WHERE sv.party_id = p.id AND sv.created_by::text = ANY($3::text[]))
 			GROUP BY p.area_name, p.city_name
 			ORDER BY committed_sales DESC, open_due DESC
-		`, fromDate, toDate)
+		`, fromDate, toDate, scope.Arg())
 		if err != nil {
 			return err
 		}
@@ -232,30 +254,48 @@ func (s *Server) handleAnalyticsRoutes(w http.ResponseWriter, r *http.Request, c
 		return rows.Err()
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
 }
 
+// handleAnalyticsTimeseries returns one point per calendar day for the last `days`
+// days (default 30, max 365), ending today. Days without activity are zero, so
+// charts keep a true time axis instead of squashing gaps together.
 func (s *Server) handleAnalyticsTimeseries(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
 	type tsPoint struct {
 		Date        string  `json:"date"`
 		Sales       float64 `json:"sales"`
 		Collections float64 `json:"collections"`
 	}
-	var out []tsPoint
+	days := 30
+	if raw := strings.TrimSpace(r.URL.Query().Get("days")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 365 {
+			days = n
+		}
+	}
+	out := make([]tsPoint, 0, days)
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		scope, err := resolveDataScope(r.Context(), tx, claims)
+		if err != nil {
+			return err
+		}
 		rows, err := tx.Query(r.Context(), `
-			SELECT voucher_date::text,
-			       COALESCE(SUM(CASE WHEN voucher_type IN ('SALES_ORDER','SALES_INVOICE') AND workflow_state = 'COMMITTED' THEN net_amount ELSE 0 END), 0),
-			       COALESCE(SUM(CASE WHEN voucher_type = 'RECEIPT' AND workflow_state = 'COMMITTED' THEN net_amount ELSE 0 END), 0)
-			FROM vouchers
-			WHERE workflow_state = 'COMMITTED'
-			GROUP BY voucher_date
-			ORDER BY voucher_date ASC
-			LIMIT 30
-		`)
+			WITH day AS (
+				SELECT generate_series(CURRENT_DATE - ($1::int - 1), CURRENT_DATE, INTERVAL '1 day')::date AS d
+			)
+			SELECT day.d::text,
+			       COALESCE(SUM(v.net_amount) FILTER (WHERE v.voucher_type IN ('SALES_ORDER','SALES_INVOICE')), 0)::float8,
+			       COALESCE(SUM(v.net_amount) FILTER (WHERE v.voucher_type = 'RECEIPT'), 0)::float8
+			FROM day
+			LEFT JOIN vouchers v
+			  ON v.voucher_date = day.d
+			 AND v.workflow_state = 'COMMITTED'
+			 AND ($2::text[] IS NULL OR v.created_by::text = ANY($2::text[]))
+			GROUP BY day.d
+			ORDER BY day.d ASC
+		`, days, scope.Arg())
 		if err != nil {
 			return err
 		}
@@ -270,10 +310,10 @@ func (s *Server) handleAnalyticsTimeseries(w http.ResponseWriter, r *http.Reques
 		return rows.Err()
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+	writeJSON(w, http.StatusOK, map[string]any{"items": out, "days": days})
 }
 
 // handleSyncBootstrap returns all offline master data needed for Mobile cold-start SQLite caching.
@@ -372,7 +412,7 @@ func (s *Server) handleSyncBootstrap(w http.ResponseWriter, r *http.Request, cla
 		return nil
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, payload)
@@ -407,7 +447,7 @@ func (s *Server) handleAgentKeys(w http.ResponseWriter, r *http.Request, claims 
 			return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "AGENT_KEY_CREATED", "AGENT_CREDENTIAL", id, map[string]any{"label": in.Label})
 		})
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			s.clientError(w, r, http.StatusBadRequest, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{"id": id, "label": in.Label, "token": plainToken, "prefix": prefix})
@@ -440,7 +480,7 @@ func (s *Server) handleAgentKeys(w http.ResponseWriter, r *http.Request, claims 
 		return rows.Err()
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
@@ -457,7 +497,7 @@ func (s *Server) handleRevokeAgentKey(w http.ResponseWriter, r *http.Request, cl
 		return err
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": keyID, "status": "REVOKED"})
@@ -492,7 +532,7 @@ func (s *Server) handleAdminDevices(w http.ResponseWriter, r *http.Request, clai
 		return rows.Err()
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
@@ -513,30 +553,35 @@ func (s *Server) handleRevokeDevice(w http.ResponseWriter, r *http.Request, clai
 		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "DEVICE_REVOKED", "USER_DEVICE", devID, map[string]any{})
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"device_id": devID, "status": "REVOKED"})
 }
 
+const maxMediaBytes = 5 << 20
+
+// handleMediaUpload stores a photo (JPEG, PNG or WebP, up to 5 MiB). The type is
+// detected from the bytes, not trusted from the Content-Type header.
 func (s *Server) handleMediaUpload(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
-	if err := os.MkdirAll(s.Cfg.MediaDir, 0o750); err != nil {
-		writeError(w, http.StatusInternalServerError, "media storage init failed")
-		return
-	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, 5<<20)) // 5MB cap
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxMediaBytes+1))
 	if err != nil || len(body) == 0 {
 		writeError(w, http.StatusBadRequest, "non-empty media body required")
 		return
 	}
-	contentType := r.Header.Get("Content-Type")
-	if contentType == "" {
-		contentType = "image/jpeg"
+	if len(body) > maxMediaBytes {
+		writeError(w, http.StatusRequestEntityTooLarge, "photos must be 5 MB or smaller")
+		return
 	}
-	objKey := fmt.Sprintf("%s_%s.jpg", claims.CompanyID[:8], uuid.NewString()[:12])
-	targetPath := filepath.Join(s.Cfg.MediaDir, objKey)
-	if err := os.WriteFile(targetPath, body, 0o640); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed writing media")
+	contentType, ext, ok := media.DetectType(body)
+	if !ok {
+		writeError(w, http.StatusUnsupportedMediaType, "only JPEG, PNG or WebP photos are accepted")
+		return
+	}
+	now := time.Now().UTC()
+	objKey := fmt.Sprintf("%s/%04d/%02d/%s.%s", claims.CompanyID, now.Year(), int(now.Month()), uuid.NewString(), ext)
+	if err := s.Media.Put(r.Context(), objKey, contentType, body); err != nil {
+		s.internalError(w, r, fmt.Errorf("store media: %w", err))
 		return
 	}
 	err = s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
@@ -547,8 +592,43 @@ func (s *Server) handleMediaUpload(w http.ResponseWriter, r *http.Request, claim
 		return err
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"object_key": objKey, "byte_size": len(body)})
+	writeJSON(w, http.StatusCreated, map[string]any{"object_key": objKey, "byte_size": len(body), "content_type": contentType})
+}
+
+// handleMediaGet serves a photo to users of the company that owns it. S3 objects
+// redirect to a 10-minute signed URL; local files are streamed.
+func (s *Server) handleMediaGet(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	key := r.PathValue("key")
+	var contentType string
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		return tx.QueryRow(r.Context(), `SELECT content_type FROM media_objects WHERE object_key = $1 AND company_id = $2`,
+			key, claims.CompanyID).Scan(&contentType)
+	})
+	if err != nil {
+		writeError(w, http.StatusNotFound, "photo not found")
+		return
+	}
+	if url, err := s.Media.SignedURL(r.Context(), key); err != nil {
+		s.internalError(w, r, err)
+		return
+	} else if url != "" {
+		http.Redirect(w, r, url, http.StatusFound)
+		return
+	}
+	rc, err := s.Media.Open(r.Context(), key)
+	if errors.Is(err, media.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "photo not found")
+		return
+	}
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	defer rc.Close()
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "private, max-age=600")
+	_, _ = io.Copy(w, rc)
 }
