@@ -1148,6 +1148,11 @@ type platformIntegrationsDTO struct {
 	WAPhoneNumberID string `json:"wa_phone_number_id"`
 	WAEndpointURL   string `json:"wa_endpoint_url"`
 	WAAccessToken   string `json:"wa_access_token"`
+	EmailProvider   string `json:"email_provider"`
+	EmailFrom       string `json:"email_from"`
+	EmailSMTPHost   string `json:"email_smtp_host"`
+	EmailSMTPPort   string `json:"email_smtp_port"`
+	EmailAPIKey     string `json:"email_api_key"`
 }
 
 func maskSecret(s string) string {
@@ -1234,6 +1239,15 @@ func (s *Server) loadPlatformIntegrations(r *http.Request, companyID string) pla
 					out.WAPhoneNumberID = stored.WAPhoneNumberID
 					out.WAEndpointURL = stored.WAEndpointURL
 					out.WAAccessToken = stored.WAAccessToken
+					if stored.EmailProvider != "" {
+						out.EmailProvider = stored.EmailProvider
+					} else {
+						out.EmailProvider = "disabled"
+					}
+					out.EmailFrom = stored.EmailFrom
+					out.EmailSMTPHost = stored.EmailSMTPHost
+					out.EmailSMTPPort = stored.EmailSMTPPort
+					out.EmailAPIKey = stored.EmailAPIKey
 				}
 			}
 		}
@@ -1257,6 +1271,7 @@ func (s *Server) handleSuperAdminIntegrations(w http.ResponseWriter, r *http.Req
 		in.AnthropicAPIKey = resolveUpdatedSecret(in.AnthropicAPIKey, cur.AnthropicAPIKey)
 		in.SMSAPIKey = resolveUpdatedSecret(in.SMSAPIKey, cur.SMSAPIKey)
 		in.WAAccessToken = resolveUpdatedSecret(in.WAAccessToken, cur.WAAccessToken)
+		in.EmailAPIKey = resolveUpdatedSecret(in.EmailAPIKey, cur.EmailAPIKey)
 		if in.AIProvider == "" {
 			in.AIProvider = "auto"
 		}
@@ -1265,6 +1280,9 @@ func (s *Server) handleSuperAdminIntegrations(w http.ResponseWriter, r *http.Req
 		}
 		if in.WAProvider == "" {
 			in.WAProvider = "disabled"
+		}
+		if in.EmailProvider == "" {
+			in.EmailProvider = "disabled"
 		}
 		err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 			var ledgerRaw []byte
@@ -1301,7 +1319,7 @@ func (s *Server) handleSuperAdminIntegrations(w http.ResponseWriter, r *http.Req
 		s.AI.Provider = selectAIProvider(s.Cfg)
 
 		s.Cfg.SMSWebhookURL = in.SMSWebhookURL
-		if in.SMSProvider != "dev_console" && strings.TrimSpace(in.SMSWebhookURL) != "" {
+		if in.SMSProvider == "webhook" && strings.TrimSpace(in.SMSWebhookURL) != "" {
 			s.Auth.SMS = &auth.WebhookSMSProvider{WebhookURL: strings.TrimSpace(in.SMSWebhookURL), Client: &http.Client{Timeout: 5 * time.Second}}
 		} else {
 			s.Auth.SMS = nil
@@ -1315,6 +1333,7 @@ func (s *Server) handleSuperAdminIntegrations(w http.ResponseWriter, r *http.Req
 	masked.AnthropicAPIKey = maskSecret(cur.AnthropicAPIKey)
 	masked.SMSAPIKey = maskSecret(cur.SMSAPIKey)
 	masked.WAAccessToken = maskSecret(cur.WAAccessToken)
+	masked.EmailAPIKey = maskSecret(cur.EmailAPIKey)
 	writeJSON(w, http.StatusOK, masked)
 }
 

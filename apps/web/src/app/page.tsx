@@ -145,12 +145,12 @@ export default function LoginPage() {
 
               <label className="block text-xs font-semibold text-slate-700">
                 <span className="mb-1.5 flex items-center gap-1.5">
-                  <Smartphone className="h-3.5 w-3.5 text-teal-700" /> Mobile Number (E.164)
+                  <Smartphone className="h-3.5 w-3.5 text-teal-700" /> Mobile Number or Email
                 </span>
                 <input
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  placeholder="+91-98450-44003"
+                  placeholder="+91-98450-44003 or you@company.com"
                   required
                   className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 font-mono text-sm focus:border-teal-600 focus:outline-none"
                 />

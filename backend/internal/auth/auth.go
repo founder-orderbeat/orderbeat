@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/http"
+	"net/smtp"
 	"net/url"
 	"os"
 	"strings"
@@ -108,6 +109,11 @@ type runtimeSMSConfig struct {
 	SMSWebhookURL string `json:"sms_webhook_url"`
 	SMSSenderID   string `json:"sms_sender_id"`
 	SMSAPIKey     string `json:"sms_api_key"`
+	EmailProvider string `json:"email_provider"`
+	EmailFrom     string `json:"email_from"`
+	EmailSMTPHost string `json:"email_smtp_host"`
+	EmailSMTPPort string `json:"email_smtp_port"`
+	EmailAPIKey   string `json:"email_api_key"`
 }
 
 func (s *Service) loadRuntimeSMSConfig(ctx context.Context) runtimeSMSConfig {
@@ -137,11 +143,88 @@ func (s *Service) loadRuntimeSMSConfig(ctx context.Context) runtimeSMSConfig {
 					}
 					out.SMSSenderID = strings.TrimSpace(stored.SMSSenderID)
 					out.SMSAPIKey = strings.TrimSpace(stored.SMSAPIKey)
+					if stored.EmailProvider != "" {
+						out.EmailProvider = strings.ToLower(strings.TrimSpace(stored.EmailProvider))
+					}
+					out.EmailFrom = strings.TrimSpace(stored.EmailFrom)
+					out.EmailSMTPHost = strings.TrimSpace(stored.EmailSMTPHost)
+					out.EmailSMTPPort = strings.TrimSpace(stored.EmailSMTPPort)
+					out.EmailAPIKey = strings.TrimSpace(stored.EmailAPIKey)
 				}
 			}
 		}
 	}
 	return out
+}
+
+func (s *Service) isSuperAdminIdentifier(ctx context.Context, identifier string) bool {
+	const platformCoID = "00000000-0000-0000-0000-0000000000ff"
+	var ok bool
+	_ = s.Store.WithTenantTx(ctx, platformCoID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT EXISTS(
+				SELECT 1 FROM users
+				WHERE company_id = $1
+				  AND (phone_e164 = $2 OR (email IS NOT NULL AND LOWER(email) = LOWER($2)))
+				  AND role = 'SUPER_ADMIN'
+				  AND status = 'ACTIVE'
+			)
+		`, platformCoID, identifier).Scan(&ok)
+	})
+	return ok
+}
+
+func (s *Service) deliverViaConfiguredEmail(ctx context.Context, cfg runtimeSMSConfig, toEmail, code string) error {
+	from := cfg.EmailFrom
+	if from == "" {
+		from = "noreply@orderbeat.in"
+	}
+	client := &http.Client{Timeout: 8 * time.Second}
+	switch cfg.EmailProvider {
+	case "resend":
+		if cfg.EmailAPIKey == "" {
+			return errors.New("Resend email_api_key not configured in Admin -> Integrations")
+		}
+		payload, _ := json.Marshal(map[string]any{
+			"from":    from,
+			"to":      []string{toEmail},
+			"subject": "Your OrderBeat Login OTP: " + code,
+			"text":    fmt.Sprintf("Your OrderBeat login OTP is %s. Valid for 10 minutes.", code),
+		})
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.resend.com/emails", bytes.NewReader(payload))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+cfg.EmailAPIKey)
+		resp, err := client.Do(req)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode >= 400 {
+			return fmt.Errorf("Resend returned HTTP %d", resp.StatusCode)
+		}
+		return nil
+	case "smtp":
+		if cfg.EmailSMTPHost == "" || cfg.EmailAPIKey == "" {
+			return errors.New("SMTP host and password/app-key required in Admin -> Integrations")
+		}
+		port := cfg.EmailSMTPPort
+		if port == "" {
+			port = "587"
+		}
+		smtpUser := from
+		if parts := strings.SplitN(cfg.EmailAPIKey, ":", 2); len(parts) == 2 && strings.Contains(parts[0], "@") {
+			smtpUser = parts[0]
+			cfg.EmailAPIKey = parts[1]
+		}
+		msg := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: Your OrderBeat Login OTP: %s\r\n\r\nYour OrderBeat login OTP is %s. Valid for 10 minutes.\r\n", from, toEmail, code, code)
+		auth := smtp.PlainAuth("", smtpUser, cfg.EmailAPIKey, cfg.EmailSMTPHost)
+		return smtp.SendMail(cfg.EmailSMTPHost+":"+port, auth, from, []string{toEmail}, []byte(msg))
+	default:
+		return errors.New("Email OTP provider not configured in Admin -> Integrations (select Resend or SMTP)")
+	}
 }
 
 func (s *Service) deliverViaConfiguredSMS(ctx context.Context, cfg runtimeSMSConfig, phone, code string) error {
@@ -240,12 +323,16 @@ func (s *Service) deliverViaConfiguredSMS(ctx context.Context, cfg runtimeSMSCon
 func (s *Service) RequestOTP(ctx context.Context, phone string) (*OTPRequestResult, error) {
 	phone = strings.TrimSpace(phone)
 	if phone == "" {
-		return nil, errors.New("phone_e164 is required")
+		return nil, errors.New("phone_e164 or email is required")
+	}
+	isEmail := strings.Contains(phone, "@")
+	if isEmail {
+		phone = strings.ToLower(phone)
 	}
 	smsCfg := s.loadRuntimeSMSConfig(ctx)
+	isSuperAdmin := s.isSuperAdminIdentifier(ctx, phone)
 	allowDummy := s.Cfg.AppEnv == "dev" ||
-		strings.EqualFold(os.Getenv("ALLOW_DUMMY_OTP"), "true") ||
-		(smsCfg.SMSProvider == "dev_console" && s.SMS == nil)
+		(isSuperAdmin && (strings.EqualFold(os.Getenv("ALLOW_DUMMY_OTP"), "true") || smsCfg.SMSProvider == "dev_console"))
 
 	code := s.Cfg.DevOTPBypass
 	if !allowDummy || code == "" {
@@ -264,7 +351,15 @@ func (s *Service) RequestOTP(ctx context.Context, phone string) (*OTPRequestResu
 	if err != nil {
 		return nil, fmt.Errorf("create otp challenge: %w", err)
 	}
-	if s.SMS != nil {
+	if isEmail {
+		if smsCfg.EmailProvider != "" && smsCfg.EmailProvider != "disabled" {
+			if err := s.deliverViaConfiguredEmail(ctx, smsCfg, phone, code); err != nil {
+				return nil, fmt.Errorf("deliver email otp: %w", err)
+			}
+		} else if !allowDummy {
+			return nil, errors.New("Email OTP not configured in Admin -> Integrations")
+		}
+	} else if s.SMS != nil {
 		if err := s.SMS.SendOTP(ctx, phone, code); err != nil {
 			return nil, fmt.Errorf("deliver otp: %w", err)
 		}
@@ -272,6 +367,8 @@ func (s *Service) RequestOTP(ctx context.Context, phone string) (*OTPRequestResu
 		if err := s.deliverViaConfiguredSMS(ctx, smsCfg, phone, code); err != nil {
 			return nil, fmt.Errorf("deliver otp: %w", err)
 		}
+	} else if !allowDummy {
+		return nil, errors.New("SMS OTP provider not configured; contact Super Admin or use Email login")
 	}
 	res := &OTPRequestResult{
 		ChallengeID: challengeID,
@@ -308,6 +405,9 @@ type LoginResponse struct {
 
 func (s *Service) VerifyOTPAndBind(ctx context.Context, in VerifyOTPInput) (*LoginResponse, error) {
 	in.PhoneE164 = strings.TrimSpace(in.PhoneE164)
+	if strings.Contains(in.PhoneE164, "@") {
+		in.PhoneE164 = strings.ToLower(in.PhoneE164)
+	}
 	in.OTPCode = strings.TrimSpace(in.OTPCode)
 	in.DeviceFingerprint = strings.TrimSpace(in.DeviceFingerprint)
 	if in.DeviceFingerprint == "" {
@@ -363,7 +463,8 @@ func (s *Service) VerifyOTPAndBind(ctx context.Context, in VerifyOTPInput) (*Log
 		err := tx.QueryRow(ctx, `
 			SELECT id::text, full_name, role, can_manage_sync, status
 			FROM users
-			WHERE company_id = $1 AND phone_e164 = $2
+			WHERE company_id = $1
+			  AND (phone_e164 = $2 OR (email IS NOT NULL AND LOWER(email) = LOWER($2)))
 		`, companyID, in.PhoneE164).Scan(&out.UserID, &out.FullName, &out.Role, &out.CanManageSync, &status)
 		if err != nil {
 			return fmt.Errorf("%w: user not found in company", ErrUnauthorized)

@@ -534,6 +534,11 @@ function AdminConsolePageInner() {
     wa_phone_number_id: "",
     wa_endpoint_url: "",
     wa_access_token: "",
+    email_provider: "disabled",
+    email_from: "",
+    email_smtp_host: "",
+    email_smtp_port: "587",
+    email_api_key: "",
   });
   const [supportReqs, setSupportReqs] = useState<any[]>([]);
   const [adminSupportReqs, setAdminSupportReqs] = useState<any[]>([]);
@@ -3837,6 +3842,62 @@ function AdminConsolePageInner() {
                     value={integrations.wa_access_token}
                     onChange={(e) => setIntegrations({ ...integrations, wa_access_token: e.target.value })}
                     placeholder="EAAG..."
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-normal"
+                  />
+                </label>
+              </div>
+
+              {/* 4. Email OTP Provider */}
+              <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+                <div className="text-sm font-bold text-[#0f2744]">4. Email OTP Provider (Low-Cost Login)</div>
+                <label className="block font-semibold">
+                  Active Email Provider
+                  <select
+                    value={integrations.email_provider}
+                    onChange={(e) => setIntegrations({ ...integrations, email_provider: e.target.value })}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono font-normal"
+                  >
+                    <option value="disabled">disabled</option>
+                    <option value="resend">resend (Resend API — 3k/mo free)</option>
+                    <option value="smtp">smtp (AWS SES / Gmail / Zoho SMTP)</option>
+                  </select>
+                </label>
+                <label className="block font-semibold">
+                  From Email Address
+                  <input
+                    value={integrations.email_from}
+                    onChange={(e) => setIntegrations({ ...integrations, email_from: e.target.value })}
+                    placeholder="noreply@orderbeat.in"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-normal"
+                  />
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block font-semibold">
+                    SMTP Host (if SMTP)
+                    <input
+                      value={integrations.email_smtp_host}
+                      onChange={(e) => setIntegrations({ ...integrations, email_smtp_host: e.target.value })}
+                      placeholder="email-smtp.ap-southeast-2.amazonaws.com"
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-normal"
+                    />
+                  </label>
+                  <label className="block font-semibold">
+                    SMTP Port
+                    <input
+                      value={integrations.email_smtp_port}
+                      onChange={(e) => setIntegrations({ ...integrations, email_smtp_port: e.target.value })}
+                      placeholder="587"
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-normal"
+                    />
+                  </label>
+                </div>
+                <label className="block font-semibold">
+                  API Key / SMTP Password (or user:pass)
+                  <input
+                    type="password"
+                    value={integrations.email_api_key}
+                    onChange={(e) => setIntegrations({ ...integrations, email_api_key: e.target.value })}
+                    placeholder="re_... or smtp_user:smtp_pass"
                     className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-normal"
                   />
                 </label>
