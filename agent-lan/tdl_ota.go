@@ -147,12 +147,12 @@ func checkAndApplyTDLUpdate(cfg Config) error {
 		}
 	}
 
-	pubKeyB64 := cfg.TDLPublicKeyB64
-	if strings.TrimSpace(pubKeyB64) == "" {
-		pubKeyB64 = latest.PublicKeyB64
-	}
-	if strings.TrimSpace(pubKeyB64) == "" {
-		return errors.New("no ed25519 public key available to verify .tcp artifact")
+	// The verification key must come from the agent itself (built in, or set by the
+	// operator on this PC). A key sent by the server is never trusted: anyone able
+	// to tamper with that response could otherwise sign their own TDL.
+	pubKeyB64 := trustedTDLPublicKey(cfg)
+	if pubKeyB64 == "" {
+		return errors.New("no trusted TDL public key: build the agent with -ldflags \"-X main.embeddedTDLPublicKeyB64=...\" or set TDL_PUBLIC_KEY_B64")
 	}
 
 	dlURL := cfg.CloudBaseURL + latest.DownloadURL + "?company_id=" + url.QueryEscape(cfg.CompanyID)
@@ -181,4 +181,16 @@ func checkAndApplyTDLUpdate(cfg Config) error {
 	}
 	log.Printf("[AGENT_LAN] Installed verified .tcp v%s (%s) -> %s", latest.Build.Version, latest.OTAChannel, installedPath)
 	return nil
+}
+
+// embeddedTDLPublicKeyB64 is set at build time:
+//   go build -ldflags "-X main.embeddedTDLPublicKeyB64=<base64 ed25519 public key>"
+var embeddedTDLPublicKeyB64 = ""
+
+// trustedTDLPublicKey returns the operator-configured key, else the built-in one.
+func trustedTDLPublicKey(cfg Config) string {
+	if k := strings.TrimSpace(cfg.TDLPublicKeyB64); k != "" {
+		return k
+	}
+	return strings.TrimSpace(embeddedTDLPublicKeyB64)
 }
