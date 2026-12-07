@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net/http"
 	"net/smtp"
@@ -203,6 +204,14 @@ func (s *Service) deliverViaConfiguredEmail(ctx context.Context, cfg runtimeSMSC
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode >= 400 {
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+			var errResp struct {
+				Message string `json:"message"`
+			}
+			_ = json.Unmarshal(body, &errResp)
+			if errResp.Message != "" {
+				return fmt.Errorf("Resend returned HTTP %d: %s", resp.StatusCode, errResp.Message)
+			}
 			return fmt.Errorf("Resend returned HTTP %d", resp.StatusCode)
 		}
 		return nil
