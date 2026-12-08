@@ -65,9 +65,9 @@ const OPS_NAV_ITEMS: OpsNavItem[] = [
   { href: "/ops", label: "Overview", icon: LayoutDashboard, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"] },
   { href: "/ops/directory", label: "Directory & Vouchers", icon: BookOpen, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"] },
   { href: "/ops/field", label: "Field sales", icon: Target, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT"] },
-  { href: "/ops/routes", label: "Routes, Vans & Mind-Map", icon: MapPin, roles: ["ADMIN", "SALES_MGR", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"] },
+  { href: "/ops/routes", label: "Routes, vans & territories", icon: MapPin, roles: ["ADMIN", "SALES_MGR", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"] },
   { href: "/ops/sync", label: "Tally Sync & Conflicts", icon: RefreshCw, roles: ["ADMIN", "ACCOUNTANT"], requireSyncPerm: true, featureFlag: "tally_sync" },
-  { href: "/ops/ai", label: "AI Co-Pilot", icon: Sparkles, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP"], featureFlag: "ai_copilot" },
+  { href: "/ops/ai", label: "AI assistant", icon: Sparkles, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP"], featureFlag: "ai_copilot" },
   { href: "/ops/presence", label: "Presence & Live Map", icon: Users, roles: ["ADMIN", "SALES_MGR"] },
   { href: "/ops/expenses", label: "Expenses & Conveyance", icon: Receipt, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC"], featureFlag: "expenses_conveyance" },
   { href: "/ops/forms", label: "Forms & Surveys", icon: ClipboardList, roles: ["ADMIN", "SALES_MGR", "FIELD_REP", "DELIVERY_EXEC"], featureFlag: "custom_forms" },
@@ -287,7 +287,7 @@ export function AppShell({
         <div className="border-t border-white/10 p-4 pb-6 text-xs">
           <div className="mb-2 flex items-center justify-between gap-2">
             <span className="truncate font-semibold">{session.full_name}</span>
-            {session.role !== "SUPER_ADMIN" && (
+            {["FIELD_REP", "DELIVERY_EXEC", "SALES_MGR"].includes(session.role) && (
               <button
                 onClick={() => void handleToggleShift()}
                 disabled={shiftBusy}

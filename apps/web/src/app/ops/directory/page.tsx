@@ -125,7 +125,7 @@ export default function OpsDirectoryPage() {
   return (
     <AppShell
       title="Directory & Transactions"
-      subtitle="Master ledgers, FEFO batches, dated orders/invoices/receipts, line-item GST inspection & PDF printing"
+      subtitle="Customers, items, orders, invoices and payments"
     >
       {session && (
         <div className="no-print space-y-4">
@@ -264,7 +264,7 @@ export default function OpsDirectoryPage() {
                   <div className="space-y-1.5">
                     {drawerVoucher.allocations.map((a, idx) => (
                       <div key={idx} className="flex items-center justify-between rounded-lg border border-slate-200 p-2.5">
-                        <span className="font-mono">{a.payment_mode} · Agst Ref: {a.agst_ref_number}</span>
+                        <span className="font-mono">{a.payment_mode} · pays off invoice {a.agst_ref_number}</span>
                         <strong className="font-mono text-emerald-700">{fmtINR(a.allocated_amount)}</strong>
                       </div>
                     ))}

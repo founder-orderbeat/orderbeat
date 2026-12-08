@@ -39,6 +39,7 @@ export default function OpsOverviewPage() {
     dlq_count?: number;
     committed_vouchers: number;
     draft_or_pending: number;
+    tally_last_seen?: string;
     scope?: "company" | "team" | "own";
   } | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -170,7 +171,7 @@ export default function OpsOverviewPage() {
             <div>
               <div className="flex items-center gap-1.5 font-semibold text-slate-700">
                 {(summary?.open_conflicts ?? 0) > 0 && <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />}
-                Tally Sync Conflicts
+                Mismatches with Tally
               </div>
               <div className="mt-0.5 text-lg font-bold text-brand-navy">{summary?.open_conflicts ?? 0}</div>
             </div>
@@ -185,7 +186,7 @@ export default function OpsOverviewPage() {
             }`}
           >
             <div>
-              <div className="font-semibold text-slate-700">Failed Syncs (Retry Queue)</div>
+              <div className="font-semibold text-slate-700">Failed syncs</div>
               <div className="mt-0.5 text-lg font-bold text-brand-navy">{summary?.dlq_count ?? 0}</div>
             </div>
             <ArrowRight className="h-4 w-4 text-slate-400" />
@@ -210,7 +211,7 @@ export default function OpsOverviewPage() {
             </div>
             <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               {[
-                { title: "1. Connect TallyPrime", desc: "Pair LAN agent & voucher rules", href: "/admin?tab=sync" },
+                { title: "1. Connect TallyPrime", desc: "Install the LAN connector, or the Tally add-on for cloud Tally", href: "/ops/sync" },
                 { title: "2. Verify Masters", desc: "Check synced parties & stock", href: "/ops/directory" },
                 { title: "3. Add Field & Van Team", desc: "Invite reps, drivers & managers", href: "/admin?tab=users" },
                 { title: "4. Assign Route Beats", desc: "Map outlets to beats & vans", href: "/ops/routes" },
@@ -251,7 +252,7 @@ export default function OpsOverviewPage() {
             <div className="mt-2 font-mono text-2xl font-bold text-emerald-700">
               {fmtINR(summary?.receipt_total ?? 0)}
             </div>
-            <div className="mt-1 text-xs text-slate-400">Agst Ref &amp; On Account receipts</div>
+            <div className="mt-1 text-xs text-slate-400">Payments received</div>
           </div>
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
             <div className="text-xs font-medium text-slate-500">Open Receivables</div>
@@ -264,15 +265,28 @@ export default function OpsOverviewPage() {
           </div>
           {summary?.open_conflicts !== undefined && (() => {
             const issues = (summary.open_conflicts ?? 0) + (summary.dlq_count ?? 0);
+            const connected = Boolean(summary.tally_last_seen);
             return (
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-                <div className="text-xs font-medium text-slate-500">Tally sync health</div>
-                <div className={`mt-2 text-2xl font-bold ${issues > 0 ? "text-rose-700" : "text-emerald-700"}`}>
-                  {issues > 0 ? `${issues} need${issues === 1 ? "s" : ""} attention` : "All synced"}
-                </div>
-                <div className="mt-1 text-xs text-slate-500">
-                  {summary.open_conflicts ?? 0} conflicts · {summary.dlq_count ?? 0} failed syncs
-                </div>
+                <div className="text-xs font-medium text-slate-500">Tally sync</div>
+                {!connected ? (
+                  <>
+                    <div className="mt-2 text-2xl font-bold text-slate-500">Not connected</div>
+                    <Link href="/ops/sync" className="mt-1 inline-block text-xs font-semibold text-teal-700">
+                      Connect Tally →
+                    </Link>
+                  </>
+                ) : (
+                  <>
+                    <div className={`mt-2 text-2xl font-bold ${issues > 0 ? "text-rose-700" : "text-emerald-700"}`}>
+                      {issues > 0 ? `${issues} need${issues === 1 ? "s" : ""} attention` : "All synced"}
+                    </div>
+                    <div className="mt-1 text-xs text-slate-500">
+                      {summary.open_conflicts ?? 0} mismatches · {summary.dlq_count ?? 0} failed · last contact{" "}
+                      {new Date(summary.tally_last_seen!.replace(" ", "T")).toLocaleString()}
+                    </div>
+                  </>
+                )}
               </div>
             );
           })()}

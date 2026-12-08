@@ -113,7 +113,7 @@ export function DirectoryTab({
 
   const [showPartyForm, setShowPartyForm] = useState(false);
   const [newPartyName, setNewPartyName] = useState("");
-  const [newPartyCity, setNewPartyCity] = useState("Bengaluru");
+  const [newPartyCity, setNewPartyCity] = useState("");
   const [newPartyArea, setNewPartyArea] = useState("Indiranagar East");
   const [newPartyGstin, setNewPartyGstin] = useState("");
   const [newPartyCredit, setNewPartyCredit] = useState(50000);
@@ -314,7 +314,7 @@ export function DirectoryTab({
               ["items", `Stock Items & Batches (${items.length})`],
               ["orders", `Sales Orders (${orderTotal ?? ordersList.length})`],
               ["invoices", `Sales Invoices (${invoiceTotal ?? invoicesList.length})`],
-              ["receipts", `Receipts & Agst Ref (${receiptTotal ?? receiptsList.length})`],
+              ["receipts", `Payments (${receiptTotal ?? receiptsList.length})`],
             ] as [DirTab, string][]
           ).map(([k, label]) => (
             <button
@@ -432,7 +432,7 @@ export function DirectoryTab({
             <option value="CASH">CASH</option>
             <option value="NEFT">NEFT</option>
           </select>
-          <input value={rcpAgst} onChange={(e) => setRcpAgst(e.target.value)} placeholder="Agst Ref Inv #" className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs" />
+          <input value={rcpAgst} onChange={(e) => setRcpAgst(e.target.value)} placeholder="Pays off invoice no." className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs" />
           <button type="submit" className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white">Post Receipt &amp; Knock Off</button>
         </form>
       )}
@@ -674,7 +674,7 @@ export function DirectoryTab({
           <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 text-slate-500">
-                <tr><th className="px-3 py-2">FEFO Batch</th><th className="px-3 py-2">Item</th><th className="px-3 py-2">Expiry</th><th className="px-3 py-2 text-right">Avail / Res</th></tr>
+                <tr><th className="px-3 py-2">Batch (earliest expiry first)</th><th className="px-3 py-2">Item</th><th className="px-3 py-2">Expiry</th><th className="px-3 py-2 text-right">Avail / Res</th></tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {batches.map((b) => (

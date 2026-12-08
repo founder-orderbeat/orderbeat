@@ -64,7 +64,7 @@ export function SyncCenterTab({
   async function retryDlq(id: string) {
     try {
       await apiFetch(`/v1/sync/dlq/${id}/retry`, { method: "POST" }, token);
-      onToast("Re-queued DLQ item to outbox.");
+      onToast("Sent to Tally again.");
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Retry failed");
@@ -90,7 +90,7 @@ export function SyncCenterTab({
       onToast("Sync circuit-breaker reset. Bidirectional sync resumed.");
       onRefresh();
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "Resolve open conflicts & DLQ items before resuming sync.");
+      onToast(err instanceof Error ? err.message : "Resolve the mismatches and failed syncs before resuming.");
     }
   }
 
@@ -108,7 +108,7 @@ export function SyncCenterTab({
                 {haltState.halt_reason || "Sync is frozen to protect accounting integrity until conflicts/Tally errors are fixed."}
               </p>
               <div className="font-mono text-xs text-rose-700">
-                Remaining blockers: {haltState.open_conflicts_count ?? 0} open conflict(s) · {haltState.failed_dlq_count ?? 0} failed DLQ exception(s)
+                Remaining blockers: {haltState.open_conflicts_count ?? 0} mismatch(es) to check · {haltState.failed_dlq_count ?? 0} failed sync(s)
               </div>
             </div>
             <button
@@ -124,10 +124,10 @@ export function SyncCenterTab({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-bold text-brand-navy">
-            Tally Sync Center — Conflict Quarantine, DLQ &amp; $AlterID Watermarks
+            Tally sync status
           </h3>
           <p className="text-xs text-slate-500">
-            Requires ADMIN, ACCOUNTANT, or Can Manage Sync delegation
+            Admins, accountants and people allowed to manage Tally sync
           </p>
         </div>
         <button
@@ -213,13 +213,13 @@ export function SyncCenterTab({
 
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <h4 className="mb-2 text-xs font-bold text-brand-navy">
-            Last synced position per data stream ({watermarks.length})
+            Last synced from Tally ({watermarks.length})
           </h4>
           <table className="w-full text-left text-xs">
             <thead className="text-slate-500">
               <tr>
                 <th className="py-1">Stream</th>
-                <th className="py-1 text-right">Last $AlterID</th>
+                <th className="py-1 text-right">Last Tally change no.</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 font-mono">
@@ -254,8 +254,8 @@ export function AiCopilotTab({
   onRefresh: () => void;
   onToast: (m: string) => void;
 }) {
-  const [prompt, setPrompt] = useState("Sharma General Stores: 2 peti tata tea 500g aur 5 box maggi");
-  const [rcpPrompt, setRcpPrompt] = useState("Sharma General Stores se 25000 UPI mila");
+  const [prompt, setPrompt] = useState("");
+  const [rcpPrompt, setRcpPrompt] = useState("");
   const [draftResult, setDraftResult] = useState<{
     voucher_id?: string;
     party_name?: string;
@@ -278,7 +278,7 @@ export function AiCopilotTab({
     payment_mode: string;
     matched_bills?: { voucher_number: string; date: string; balance: number; days_overdue: number }[] | null;
   } | null>(null);
-  const [analyticsPrompt, setAnalyticsPrompt] = useState("Compare territory performance");
+  const [analyticsPrompt, setAnalyticsPrompt] = useState("");
   const [chartRes, setChartRes] = useState<{
     title: string;
     chart_type: string;
@@ -415,13 +415,14 @@ export function AiCopilotTab({
               Order reader: catalogue rules, AI only when needed
             </h4>
             <span className="rounded bg-teal-50 px-2 py-0.5 font-mono text-[12px] font-semibold text-teal-700">
-              AI_DRAFT
+              Draft
             </span>
           </div>
           <div className="flex gap-2">
             <input
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
+              placeholder="Paste an order, e.g. Sharma General Stores: 2 peti tata tea 500g aur 5 box maggi"
               className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
             />
             <button
@@ -482,12 +483,13 @@ export function AiCopilotTab({
 
         <div className="space-y-3 rounded-xl border border-teal-200 bg-white p-4">
           <h4 className="text-xs font-bold text-brand-navy">
-            Chart builder (rules, no credits)
+            Chart builder (free)
           </h4>
           <div className="flex gap-2">
             <input
               value={analyticsPrompt}
               onChange={(e) => setAnalyticsPrompt(e.target.value)}
+              placeholder="Ask for a chart, e.g. Compare territory performance"
               className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
             />
             <button
@@ -523,7 +525,7 @@ export function AiCopilotTab({
       <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
         <div className="mb-2 flex items-center justify-between">
           <strong className="text-xs text-emerald-900">
-            Growth tips (rules, no credits)
+            Growth tips (free)
           </strong>
           <button
             onClick={loadNudges}
@@ -545,11 +547,12 @@ export function AiCopilotTab({
 
       <div className="grid gap-4 md:grid-cols-2">
         <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-4 text-xs">
-          <h4 className="font-bold text-brand-navy">Receipt reader (rules, no credits)</h4>
+          <h4 className="font-bold text-brand-navy">Receipt reader (free)</h4>
           <div className="flex gap-2">
             <input
               value={rcpPrompt}
               onChange={(e) => setRcpPrompt(e.target.value)}
+              placeholder="Paste a payment message, e.g. Sharma General Stores se 25000 UPI mila"
               className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5"
             />
             <button onClick={draftReceipt} className="rounded-lg bg-teal-700 px-3 py-1.5 font-semibold text-white">

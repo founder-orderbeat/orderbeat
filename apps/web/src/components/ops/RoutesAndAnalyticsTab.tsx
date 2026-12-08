@@ -54,7 +54,7 @@ export function RoutesTab({
   onRefresh: () => void;
   onToast: (m: string) => void;
 }) {
-  const [city, setCity] = useState("Bengaluru");
+  const [city, setCity] = useState("");
   const [newArea, setNewArea] = useState("");
   const [objective, setObjective] = useState<"RECENCY" | "HIGH_DUE">("RECENCY");
   const [stops, setStops] = useState<RouteStop[]>([]);
@@ -68,12 +68,14 @@ export function RoutesTab({
 
   const cities = Array.from(
     new Set([
-      "Bengaluru",
-      "Mysuru",
       ...territories.map((t) => t.city_name),
       ...parties.map((p) => p.city_name).filter(Boolean),
     ])
   );
+  // Start on the first city the company has; no fixed cities.
+  useEffect(() => {
+    if (!city && cities.length > 0) setCity(cities[0]);
+  }, [city, cities]);
   const cityAreas = territories.filter((t) => t.city_name === city);
   const cityParties = parties.filter((p) => p.city_name === city);
   const areaNames = Array.from(
@@ -111,14 +113,21 @@ export function RoutesTab({
   async function addTerritoryNode(e: React.FormEvent) {
     e.preventDefault();
     if (!newArea.trim()) return;
+    // "City / Area" adds a new city; otherwise the area goes under the selected city.
+    const [c, a] = newArea.includes("/") ? newArea.split("/").map((x) => x.trim()) : [city, newArea.trim()];
+    if (!c || !a) {
+      onToast("Enter it as City / Area, e.g. Pune / Kothrud");
+      return;
+    }
     try {
       await apiFetch(
         "/v1/territories",
-        { method: "POST", body: JSON.stringify({ city_name: city, area_name: newArea.trim() }) },
+        { method: "POST", body: JSON.stringify({ city_name: c, area_name: a }) },
         token
       );
       setNewArea("");
-      onToast(`Added ${city} -> ${newArea.trim()} to Territory Mind-Map.`);
+      setCity(c);
+      onToast(`Added ${c} -> ${a} to territories.`);
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Add territory failed");
@@ -180,13 +189,13 @@ export function RoutesTab({
       <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
-            <MapPin className="h-4 w-4 text-teal-700" /> Territory Mind-Map (City &rarr; Area &rarr; Stops)
+            <MapPin className="h-4 w-4 text-teal-700" /> Territories (city &rarr; area &rarr; shops)
           </div>
           <form onSubmit={addTerritoryNode} className="flex gap-2">
             <input
               value={newArea}
               onChange={(e) => setNewArea(e.target.value)}
-              placeholder={`+ New Area in ${city}`}
+              placeholder={city ? `+ New area in ${city}` : "+ City / Area (e.g. Pune / Kothrud)"}
               className="w-48 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 sm:w-56"
             />
             <button type="submit" className="rounded-lg bg-brand-navy px-3 py-1.5 font-semibold text-white">
@@ -196,6 +205,9 @@ export function RoutesTab({
         </div>
 
         <div className="flex flex-wrap gap-2">
+          {cities.length === 0 && (
+            <p className="text-slate-500">No cities yet. They appear here from your customers' addresses, or add one above as City / Area.</p>
+          )}
           {cities.map((c) => {
             const count = parties.filter((p) => p.city_name === c).length;
             return (
@@ -482,7 +494,7 @@ export function AnalyticsTab({
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-4">
             <div className="text-xs text-slate-500">Sync Attention</div>
-            <div className="mt-1 font-mono text-xl font-bold text-rose-700">{summary.open_conflicts} Conflicts · {summary.dlq_count} DLQ</div>
+            <div className="mt-1 font-mono text-xl font-bold text-rose-700">{summary.open_conflicts} mismatches · {summary.dlq_count} failed</div>
           </div>
         </div>
       )}

@@ -438,8 +438,8 @@ async function fileToBase64(f: File): Promise<string> {
 
 function transportLabel(mode?: string) {
   if (mode === "ONPREM_AIRGAPPED") return "Air-gapped (offline license)";
-  if (mode === "ONPREM_CONNECTED") return "On-prem + AGENT_LAN";
-  return "SaaS + AGENT_LAN";
+  if (mode === "ONPREM_CONNECTED") return "On-premise + LAN connector";
+  return "Cloud + LAN connector";
 }
 
 function daysUntil(iso?: string) {
@@ -997,7 +997,7 @@ function AdminConsolePageInner() {
             <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs lg:col-span-2">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
-                  <Users className="h-4 w-4 text-teal-700" /> Multi-Company Binding ({companies.length})
+                  <Users className="h-4 w-4 text-teal-700" /> Tally companies ({companies.length})
                 </div>
                 {tallySyncLic && (
                   <span className={`rounded-full px-2.5 py-0.5 font-mono text-xs font-semibold ${
@@ -1005,7 +1005,7 @@ function AdminConsolePageInner() {
                       ? "bg-rose-50 text-rose-700"
                       : "bg-teal-50 text-teal-800"
                   }`}>
-                    Tally Sync: {!tallySyncLic.enabled ? "DISABLED" : tallySyncLic.expired ? `EXPIRED (${tallySyncLic.expires_at})` : `${tallySyncLic.used_companies} / ${tallySyncLic.max_companies} Companies Locked · Valid until ${tallySyncLic.expires_at}`}
+                    Tally sync: {!tallySyncLic.enabled ? "not included in your plan" : tallySyncLic.expired ? `expired on ${tallySyncLic.expires_at}` : `${tallySyncLic.used_companies} of ${tallySyncLic.max_companies} companies connected · valid until ${tallySyncLic.expires_at}`}
                   </span>
                 )}
               </div>
@@ -1016,7 +1016,7 @@ function AdminConsolePageInner() {
                   <thead>
                     <tr className="border-b border-slate-200 text-slate-500">
                       <th className="pb-2 pr-3">Legal Name</th>
-                      <th className="pb-2 pr-3">$CompanyGUID</th>
+                      <th className="pb-2 pr-3">Tally company ID</th>
                       <th className="pb-2 pr-3">GSTIN</th>
                       <th className="pb-2 pr-3">FY</th>
                       <th className="pb-2 pr-3">Transport</th>
@@ -1074,7 +1074,7 @@ function AdminConsolePageInner() {
                               }}
                               className="rounded-lg bg-brand-navy px-2.5 py-1 text-[12px] font-semibold text-white hover:bg-teal-700"
                             >
-                              Enable &amp; Lock
+                              Turn on Tally sync
                             </button>
                           )}
                         </td>
@@ -1086,11 +1086,11 @@ function AdminConsolePageInner() {
                                 legal_name: c.legal_name,
                                 tally_company_guid: c.tally_company_guid || "",
                               });
-                              showToast(`Switched AGENT_LAN .env preview to ${c.legal_name}`);
+                              showToast(`Connector settings now show ${c.legal_name}`);
                             }}
                             className="rounded border border-slate-300 px-2 py-0.5 text-[12px] font-semibold hover:bg-slate-50"
                           >
-                            Use in .env
+                            Show its connector settings
                           </button>
                           {!c.is_primary && (
                             <button
@@ -1148,7 +1148,7 @@ function AdminConsolePageInner() {
                 className="mt-4 space-y-2.5 border-t border-slate-100 pt-4"
               >
                 <div className="text-xs font-bold text-brand-navy">
-                  + Link Sister Company ($CompanyGUID)
+                  + Add another Tally company
                 </div>
                 <div className="grid gap-2 sm:grid-cols-5">
                   <input
@@ -1161,7 +1161,7 @@ function AdminConsolePageInner() {
                   <input
                     value={sisterGuid}
                     onChange={(e) => setSisterGuid(e.target.value)}
-                    placeholder="$CompanyGUID"
+                    placeholder="Tally company ID"
                     required
                     className="rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono"
                   />
@@ -1204,7 +1204,7 @@ function AdminConsolePageInner() {
                 className="mt-5 space-y-3 border-t border-slate-100 pt-4"
               >
                 <div className="text-xs font-bold text-brand-navy">
-                  Active Company &amp; TallyPrime Binding (updates AGENT_LAN .env &amp; Tax Invoices)
+                  Company details and Tally connection (used on invoices and by the Tally connector)
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="block font-semibold">
@@ -1217,11 +1217,11 @@ function AdminConsolePageInner() {
                     />
                   </label>
                   <label className="block font-semibold">
-                    Tally $CompanyGUID
+                    Tally company ID
                     <input
                       value={policies.tally_company_guid || ""}
                       onChange={(e) => setPolicies({ ...policies, tally_company_guid: e.target.value })}
-                      placeholder="e.g. ACME-GUID-2627"
+                      placeholder="Shown in Tally: Company > Company GUID"
                       className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono font-normal"
                     />
                   </label>
@@ -1360,7 +1360,7 @@ function AdminConsolePageInner() {
               className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3"
             >
               <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
-                <CalendarClock className="h-4 w-4 text-teal-700" /> April 1 FY Split Wizard
+                <CalendarClock className="h-4 w-4 text-teal-700" /> Start a new financial year
               </div>
               <p className="text-xs text-slate-500">
                 Close the current financial year and roll masters and open balances into the next Tally FY.
@@ -1395,7 +1395,7 @@ function AdminConsolePageInner() {
                 type="submit"
                 className="inline-flex items-center gap-1 rounded-lg bg-brand-navy px-4 py-2 font-semibold text-white"
               >
-                <CalendarClock className="h-3.5 w-3.5" /> Run April 1 FY Split
+                <CalendarClock className="h-3.5 w-3.5" /> Start new financial year
               </button>
             </form>
           </div>
@@ -1405,7 +1405,7 @@ function AdminConsolePageInner() {
           <div className="grid gap-6 lg:grid-cols-2 text-xs">
             <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
               <div className="text-sm font-bold text-brand-navy">
-                Per-Tenant AGENT_LAN API Credentials
+                Tally connector keys
               </div>
               <form
                 onSubmit={async (e) => {
@@ -1418,7 +1418,7 @@ function AdminConsolePageInner() {
                       session.access_token
                     );
                     setMintedSecret(res.token);
-                    showToast("Generated new AGENT_LAN bearer token.");
+                    showToast("New connector key created. Copy it now; it is shown only once.");
                     void loadAdmin();
                   } catch (err) {
                     showToast(err instanceof Error ? err.message : "Failed to mint agent key");
@@ -1465,7 +1465,7 @@ function AdminConsolePageInner() {
                               { method: "POST" },
                               session.access_token
                             );
-                            showToast("Revoked AGENT_LAN key.");
+                            showToast("Connector key revoked.");
                             void loadAdmin();
                           } catch (err) {
                             showToast(err instanceof Error ? err.message : "Failed to revoke key");
@@ -1484,7 +1484,7 @@ function AdminConsolePageInner() {
             <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
-                  <Terminal className="h-4 w-4 text-teal-700" /> AGENT_LAN Windows / Mac Configuration
+                  <Terminal className="h-4 w-4 text-teal-700" /> Tally connector (LAN agent) settings
                 </div>
                 <button
                   onClick={() => {
@@ -1495,7 +1495,7 @@ function AdminConsolePageInner() {
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-semibold hover:bg-slate-50"
                 >
                   {copiedEnv ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-                  {copiedEnv ? "Copied" : "Copy .env"}
+                  {copiedEnv ? "Copied" : "Copy settings"}
                 </button>
               </div>
               <p className="text-xs text-slate-600">
@@ -1829,7 +1829,7 @@ function AdminConsolePageInner() {
                           <div className="font-bold text-amber-950">{card.label}</div>
                           <div className="mt-1 text-xs text-amber-800">{card.hint}</div>
                           <span className="mt-2 inline-block rounded-full bg-amber-200/70 px-2.5 py-0.5 text-xs font-bold text-amber-900">
-                            Quarantine &rarr; Sync Center Diff
+                            Hold for review in Sync Center
                           </span>
                         </div>
                       );
@@ -3554,7 +3554,7 @@ function AdminConsolePageInner() {
                   <tr className="border-b border-slate-200 text-slate-500">
                     <th className="pb-2 pr-3">Tenant</th>
                     <th className="pb-2 pr-3">Status</th>
-                    <th className="pb-2 pr-3">Locked / Max Companies</th>
+                    <th className="pb-2 pr-3">Companies connected / allowed</th>
                     <th className="pb-2 pr-3">Valid Until</th>
                     <th className="pb-2">Actions</th>
                   </tr>
@@ -3814,7 +3814,7 @@ function AdminConsolePageInner() {
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
               <div>
                 <div className="text-sm font-bold text-brand-navy">
-                  Platform Service Providers (AI Co-Pilot, SMS OTP &amp; WhatsApp)
+                  Platform service providers (AI, SMS codes & WhatsApp)
                 </div>
                 <p className="mt-0.5 text-xs text-slate-500">
                   Switch providers or rotate API keys without redeploying. Saved secrets are masked on reload (<span className="font-mono">••••</span>).
@@ -3831,7 +3831,7 @@ function AdminConsolePageInner() {
             <div className="grid gap-6 lg:grid-cols-3">
               {/* 1. AI Co-Pilot */}
               <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-                <div className="text-sm font-bold text-brand-navy">1. AI Co-Pilot Provider</div>
+                <div className="text-sm font-bold text-brand-navy">1. AI provider</div>
                 <label className="block font-semibold">
                   Active AI Provider
                   <select
@@ -4112,7 +4112,7 @@ function AdminConsolePageInner() {
                   <input
                     value={supReason}
                     onChange={(e) => setSupReason(e.target.value)}
-                    placeholder="e.g. Investigating Tally DLQ halt on Sales Order"
+                    placeholder="e.g. Checking why a sales order failed to reach Tally"
                     required
                     className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-normal"
                   />

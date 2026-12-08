@@ -108,7 +108,7 @@ const SANDBOX_ACCOUNTS: { group: string; items: SandboxAccount[] }[] = [
         role: "SALES_MGR",
         workspace: "ACME26",
         phone: "+91-98450-22001",
-        desc: "Approve held orders, manage routes/territories, AI Co-Pilot & delegated Tally Sync.",
+        desc: "Approve held orders, manage routes/territories, AI assistant & Tally sync.",
         icon: Users,
         links: [{ label: "Tally Mapping (Delegated)", href: "/admin?tab=sync" }],
       },

@@ -39,8 +39,8 @@ export default function OpsAiPage() {
 
   return (
     <AppShell
-      title="AI Co-Pilot Workspace"
-      subtitle={`Draft orders & Agst Ref receipts, growth nudges, and conversational analytics · Credits: ${credits}`}
+      title="AI assistant"
+      subtitle={`Read orders and payments from messages, growth tips and charts · AI credits left: ${credits}`}
     >
       {session && (
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">

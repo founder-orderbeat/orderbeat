@@ -1205,6 +1205,7 @@ func (s *Server) handleOptimizeRoute(w http.ResponseWriter, r *http.Request, cla
 func (s *Server) handleAnalyticsSummary(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
 	var orderTotal, receiptTotal, openDueTotal float64
 	var openConflicts, unresolvedDLQ, committedCount, draftCount int
+	var tallyLastSeen string // when the LAN agent or Tally add-on last called in; "" = never
 	var scope dataScope
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		var err error
@@ -1239,6 +1240,15 @@ func (s *Server) handleAnalyticsSummary(w http.ResponseWriter, r *http.Request, 
 			if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM sync_dlq WHERE sync_dlq.company_id = $1 AND status <> 'RESOLVED'`, claims.CompanyID).Scan(&unresolvedDLQ); err != nil {
 				return err
 			}
+			if err := tx.QueryRow(r.Context(), `
+				SELECT COALESCE(GREATEST(
+					(SELECT max(last_seen_at) FROM agent_credentials WHERE company_id = $1),
+					(SELECT max(last_seen_at) FROM tdl_clients WHERE company_id = $1),
+					(SELECT max(updated_at) FROM sync_stream_watermarks WHERE company_id = $1)
+				)::text, '')
+			`, claims.CompanyID).Scan(&tallyLastSeen); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -1258,6 +1268,7 @@ func (s *Server) handleAnalyticsSummary(w http.ResponseWriter, r *http.Request, 
 	if canManageSync(claims) {
 		out["open_conflicts"] = openConflicts
 		out["dlq_count"] = unresolvedDLQ
+		out["tally_last_seen"] = tallyLastSeen
 	}
 	writeJSON(w, http.StatusOK, out)
 }
