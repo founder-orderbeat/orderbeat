@@ -23,7 +23,8 @@ migrate:
 		-f db/migrations/015_team_scope.sql \
 		-f db/migrations/016_platform_settings.sql \
 		-f db/migrations/017_webauthn_passkeys.sql \
-		-f db/migrations/018_voucher_series.sql
+		-f db/migrations/018_voucher_series.sql \
+		-f db/migrations/019_item_units.sql
 
 seed:
 	$(PSQL) -h 127.0.0.1 -d $(DB_NAME) -v ON_ERROR_STOP=1 -f db/seeds/001_dev_seed.sql

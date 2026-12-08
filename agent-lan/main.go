@@ -44,6 +44,11 @@ type OutboxLine struct {
 	SGSTAmount float64 `json:"sgst_amount"`
 	IGSTAmount float64 `json:"igst_amount"`
 	LineTotal  float64 `json:"line_total"`
+	// Set by servers that know item units; preferred over the box fields.
+	TallyQty      string  `json:"tally_qty"`
+	TallyBilled   string  `json:"tally_billed_qty"`
+	TallyRate     float64 `json:"tally_rate"`
+	TallyRateUnit string  `json:"tally_rate_unit"`
 }
 
 type OutboxVoucher struct {
@@ -480,7 +485,36 @@ func pullTallyDeltas(cfg Config, watermarks map[string]int64, alterID *int64, ma
 		}
 	}
 
-	// 2. STOCK_ITEM deltas
+	// 2a. UNIT masters (full list; needed before items so compound units resolve).
+	// A failure here is not fatal: items still sync with their base unit only.
+	if raw, err := queryTallyXML(cfg, BuildExportUnitXML(cfg.CompanyName)); err == nil && CheckTallyExportError(raw) == "" {
+		if tallyUnits, pErr := ParseTallyUnitExportResponse(raw); pErr == nil && len(tallyUnits) > 0 {
+			batch := make([]map[string]any, 0, len(tallyUnits))
+			for _, u := range tallyUnits {
+				if strings.TrimSpace(u.Name) == "" {
+					continue
+				}
+				batch = append(batch, map[string]any{
+					"company_id":      cfg.CompanyID,
+					"stream_name":     "UNIT",
+					"tally_remote_id": u.GUID,
+					"tally_alter_id":  u.AlterID,
+					"tally_snapshot": map[string]any{
+						"name":        strings.TrimSpace(u.Name),
+						"is_simple":   u.IsSimpleUnit == "" || TallyYes(u.IsSimpleUnit),
+						"first_unit":  strings.TrimSpace(u.BaseUnits),
+						"second_unit": strings.TrimSpace(u.AdditionalUnits),
+						"conversion":  TallyNumber(u.Conversion),
+					},
+				})
+			}
+			if postSyncPullBatch(cfg, batch) {
+				return
+			}
+		}
+	}
+
+	// 2b. STOCK_ITEM deltas
 	if raw, err := queryTallyXML(cfg, BuildExportStockItemDeltaXML(streamStartAlterID(watermarks, "STOCK_ITEM", *alterID), cfg.CompanyName)); err == nil {
 		if tErr := CheckTallyExportError(raw); tErr != "" {
 			reportSyncHalt(cfg, "TALLY_EXPORT_ERROR", tErr, "TALLY_TO_CLOUD")
@@ -506,6 +540,10 @@ func pullTallyDeltas(cfg Config, watermarks map[string]int64, alterID *int64, ma
 						"hsn_code":       it.HSNCode,
 						"gst_rate":       it.GSTRate,
 						"wholesale_rate": it.StandardPrice,
+						"base_units":     strings.TrimSpace(it.BaseUnits),
+						"alt_units":      strings.TrimSpace(it.AdditionalUnits),
+						"denominator":    TallyNumber(it.Denominator),
+						"conversion":     TallyNumber(it.Conversion),
 					},
 				})
 			}

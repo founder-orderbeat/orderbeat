@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"html"
+	"strconv"
 	"strings"
 )
 
@@ -101,7 +102,45 @@ type TallyDeltaItem struct {
 	HSNCode       string  `xml:"HSNCODE"`
 	GSTRate       float64 `xml:"GSTRATE"`
 	StandardPrice float64 `xml:"STANDARDPRICE"`
+	// Unit fields. Tally renders numbers with padding/units (" 12", "12 Pcs"),
+	// so they are kept as strings and parsed with TallyNumber.
+	BaseUnits       string `xml:"BASEUNITS"`
+	AdditionalUnits string `xml:"ADDITIONALUNITS"`
+	Denominator     string `xml:"DENOMINATOR"`
+	Conversion      string `xml:"CONVERSION"`
 }
+
+// TallyDeltaUnit is a Unit of Measure master (simple or compound).
+type TallyDeltaUnit struct {
+	GUID            string `xml:"GUID"`
+	AlterID         int64  `xml:"ALTERID"`
+	Name            string `xml:"NAME"`
+	IsSimpleUnit    string `xml:"ISSIMPLEUNIT"`
+	BaseUnits       string `xml:"BASEUNITS"`
+	AdditionalUnits string `xml:"ADDITIONALUNITS"`
+	Conversion      string `xml:"CONVERSION"`
+}
+
+// TallyNumber parses the leading number of a Tally field such as " 12",
+// "12 Pcs" or "1,000". Returns 0 when there is none.
+func TallyNumber(s string) float64 {
+	s = strings.TrimSpace(strings.ReplaceAll(s, ",", ""))
+	end := 0
+	for end < len(s) && (s[end] == '.' || s[end] == '-' || (s[end] >= '0' && s[end] <= '9')) {
+		end++
+	}
+	if end == 0 {
+		return 0
+	}
+	v, err := strconv.ParseFloat(s[:end], 64)
+	if err != nil {
+		return 0
+	}
+	return v
+}
+
+// TallyYes reports whether a Tally logical field is set ("Yes").
+func TallyYes(s string) bool { return strings.EqualFold(strings.TrimSpace(s), "yes") }
 
 func ParseTallyExportResponse(raw []byte) ([]TallyDeltaVoucher, error) {
 	var env struct {
@@ -147,10 +186,63 @@ func BuildExportStockItemDeltaXML(fromAlterID int64, companyName string) string 
   <BODY>
     <DESC>
       <STATICVARIABLES><SVCURRENTCOMPANY>%s</SVCURRENTCOMPANY><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT></STATICVARIABLES>
-      <TDL><TDLMESSAGE><COLLECTION NAME="OrderBeatDeltaItems"><TYPE>StockItem</TYPE><FETCH>GUID,ALTERID,NAME,PARENT,HSNCODE,GSTRATE,STANDARDPRICE</FETCH><FILTER>AlterFilter</FILTER></COLLECTION><SYSTEM TYPE="Formula" NAME="AlterFilter">$AlterID > %d</SYSTEM></TDLMESSAGE></TDL>
+      <TDL><TDLMESSAGE><COLLECTION NAME="OrderBeatDeltaItems"><TYPE>StockItem</TYPE><FETCH>GUID,ALTERID,NAME,PARENT,HSNCODE,GSTRATE,STANDARDPRICE,BASEUNITS,ADDITIONALUNITS,DENOMINATOR,CONVERSION</FETCH><FILTER>AlterFilter</FILTER></COLLECTION><SYSTEM TYPE="Formula" NAME="AlterFilter">$AlterID > %d</SYSTEM></TDLMESSAGE></TDL>
     </DESC>
   </BODY>
 </ENVELOPE>`, html.EscapeString(companyName), fromAlterID)
+}
+
+// BuildExportUnitXML fetches all Unit masters. Units are few, so the full
+// list is sent every time (no AlterID filter) and the server upserts.
+func BuildExportUnitXML(companyName string) string {
+	if companyName == "" {
+		companyName = "Acme Distribution Pvt Ltd"
+	}
+	return fmt.Sprintf(`<ENVELOPE>
+  <HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>OrderBeatUnits</ID></HEADER>
+  <BODY>
+    <DESC>
+      <STATICVARIABLES><SVCURRENTCOMPANY>%s</SVCURRENTCOMPANY><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT></STATICVARIABLES>
+      <TDL><TDLMESSAGE><COLLECTION NAME="OrderBeatUnits"><TYPE>Unit</TYPE><FETCH>GUID,ALTERID,NAME,ISSIMPLEUNIT,BASEUNITS,ADDITIONALUNITS,CONVERSION</FETCH></COLLECTION></TDLMESSAGE></TDL>
+    </DESC>
+  </BODY>
+</ENVELOPE>`, html.EscapeString(companyName))
+}
+
+func ParseTallyUnitExportResponse(raw []byte) ([]TallyDeltaUnit, error) {
+	var env struct {
+		Units []TallyDeltaUnit `xml:"BODY>DATA>COLLECTION>UNIT"`
+	}
+	if err := xml.Unmarshal(bytes.TrimSpace(raw), &env); err != nil {
+		return nil, err
+	}
+	return env.Units, nil
+}
+
+// lineTallyQty returns ACTUALQTY, BILLEDQTY and RATE text for a voucher line.
+// Servers with item units send ready-made Tally text; older servers send only
+// boxes, which are written as before.
+func lineTallyQty(line OutboxLine) (actual, billed, rate string) {
+	if strings.TrimSpace(line.TallyBilled) != "" && strings.TrimSpace(line.TallyRateUnit) != "" {
+		actual = line.TallyQty
+		if strings.TrimSpace(actual) == "" {
+			actual = line.TallyBilled
+		}
+		r := strconv.FormatFloat(line.TallyRate, 'f', -1, 64)
+		if !strings.Contains(r, ".") {
+			r += ".00"
+		}
+		return actual, line.TallyBilled, r + "/" + line.TallyRateUnit
+	}
+	actualBoxes := line.Boxes + line.FreeBoxes
+	if actualBoxes <= 0 {
+		actualBoxes = 1
+	}
+	billedBoxes := line.Boxes
+	if billedBoxes <= 0 {
+		billedBoxes = actualBoxes
+	}
+	return fmt.Sprintf("%d Box", actualBoxes), fmt.Sprintf("%d Box", billedBoxes), fmt.Sprintf("%.2f/Box", line.UnitRate)
 }
 
 func ParseTallyItemExportResponse(raw []byte) ([]TallyDeltaItem, error) {
@@ -200,27 +292,20 @@ func BuildImportVoucherXML(v OutboxVoucher, companyName string, mappings ...map[
 		if taxable <= 0 {
 			taxable = line.LineTotal
 		}
-		actualBoxes := line.Boxes + line.FreeBoxes
-		if actualBoxes <= 0 {
-			actualBoxes = 1
-		}
-		billedBoxes := line.Boxes
-		if billedBoxes <= 0 {
-			billedBoxes = actualBoxes
-		}
+		actualQty, billedQty, rateText := lineTallyQty(line)
 		extraXML.WriteString(fmt.Sprintf(`
             <ALLINVENTORYENTRIES.LIST>
               <STOCKITEMNAME>%s</STOCKITEMNAME>
               <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
-              <RATE>%.2f/Box</RATE>
-              <ACTUALQTY>%d Box</ACTUALQTY>
-              <BILLEDQTY>%d Box</BILLEDQTY>
+              <RATE>%s</RATE>
+              <ACTUALQTY>%s</ACTUALQTY>
+              <BILLEDQTY>%s</BILLEDQTY>
               <AMOUNT>%.2f</AMOUNT>
             </ALLINVENTORYENTRIES.LIST>`,
 			html.EscapeString(line.ItemName),
-			line.UnitRate,
-			actualBoxes,
-			billedBoxes,
+			html.EscapeString(rateText),
+			html.EscapeString(actualQty),
+			html.EscapeString(billedQty),
 			taxable,
 		))
 	}

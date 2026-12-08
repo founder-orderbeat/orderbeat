@@ -19,6 +19,7 @@ import (
 	"github.com/orderbeat/backend-api/backend/internal/db"
 	"github.com/orderbeat/backend-api/backend/internal/licensing"
 	"github.com/orderbeat/backend-api/backend/internal/money"
+	"github.com/orderbeat/backend-api/backend/internal/units"
 )
 
 func canManageSync(c *auth.Claims) bool {
@@ -278,6 +279,8 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 		SGSTAmount float64 `json:"sgst_amount"`
 		IGSTAmount float64 `json:"igst_amount"`
 		LineTotal  float64 `json:"line_total"`
+		itemID string
+		lineUnits
 	}
 	type outboxItem struct {
 		voucherID     string
@@ -346,10 +349,15 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 		}
 		rows.Close()
 
+		var tallyMasters map[string]units.TallyUnit // loaded on first use
 		for i := range out {
 			lRows, err := tx.Query(r.Context(), `
 				SELECT vl.line_no, si.sku, si.name, vl.boxes, vl.loose_pcs, vl.free_boxes,
-				       vl.unit_rate, vl.gst_rate, vl.cgst_amount, vl.sgst_amount, vl.igst_amount, vl.line_total
+				       vl.unit_rate, vl.gst_rate, vl.cgst_amount, vl.sgst_amount, vl.igst_amount, vl.line_total,
+				       si.id::text,
+				       COALESCE(vl.qty_base, vl.boxes * GREATEST(si.box_qty,1) + vl.loose_pcs)::float8,
+				       CASE WHEN vl.free_qty_base > 0 THEN vl.free_qty_base ELSE vl.free_boxes * GREATEST(si.box_qty,1) END::float8,
+				       COALESCE(vl.rate_unit, '')
 				FROM voucher_lines vl
 				JOIN stock_items si ON si.id = vl.item_id
 				WHERE vl.voucher_id = $1
@@ -363,7 +371,8 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 			for lRows.Next() {
 				var l outboxLine
 				if err := lRows.Scan(&l.LineNo, &l.SKU, &l.ItemName, &l.Boxes, &l.LoosePcs, &l.FreeBoxes,
-					&l.UnitRate, &l.GSTRate, &l.CGSTAmount, &l.SGSTAmount, &l.IGSTAmount, &l.LineTotal); err != nil {
+					&l.UnitRate, &l.GSTRate, &l.CGSTAmount, &l.SGSTAmount, &l.IGSTAmount, &l.LineTotal,
+					&l.itemID, &l.QtyBase, &l.FreeQtyBase, &l.RateUnit); err != nil {
 					lRows.Close()
 					return err
 				}
@@ -378,6 +387,13 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			lRows.Close()
+
+			for j := range out[i].Lines {
+				l := &out[i].Lines[j]
+				if err := fillLineUnits(r.Context(), tx, companyID, &tallyMasters, l.itemID, l.UnitRate, &l.lineUnits); err != nil {
+					return err
+				}
+			}
 
 			if out[i].VoucherType == "RECEIPT" {
 				_ = tx.QueryRow(r.Context(), `
@@ -683,6 +699,33 @@ func applySyncDeltaInner(ctx context.Context, tx pgx.Tx, companyID string, polic
 		res.Action = "UPSERTED_PARTY"
 		return res, nil
 
+	case "UNIT":
+		name := snapStr(snap, "name")
+		if name == "" {
+			return res, nil
+		}
+		isSimple := true
+		if v, ok := snap["is_simple"].(bool); ok {
+			isSimple = v
+		}
+		first := snapStr(snap, "first_unit")
+		second := snapStr(snap, "second_unit")
+		conv := snapFloat(snap, "conversion")
+		if !isSimple && (second == "" || conv <= 0) {
+			isSimple = true
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO tally_units (company_id, name, is_simple, first_unit, second_unit, conversion)
+			VALUES ($1,$2,$3,NULLIF($4,''),NULLIF($5,''),NULLIF($6,0))
+			ON CONFLICT (company_id, name) DO UPDATE SET
+				is_simple = EXCLUDED.is_simple, first_unit = EXCLUDED.first_unit,
+				second_unit = EXCLUDED.second_unit, conversion = EXCLUDED.conversion
+		`, companyID, name, isSimple, first, second, conv); err != nil {
+			return res, err
+		}
+		res.Action = "UPSERTED_UNIT"
+		return res, nil
+
 	case "STOCK_ITEM":
 		sku := snapStr(snap, "sku", "code")
 		name := snapStr(snap, "name", "item_name")
@@ -753,6 +796,24 @@ func applySyncDeltaInner(ctx context.Context, tx pgx.Tx, companyID string, polic
 			RETURNING id::text
 		`, uuid.NewString(), companyID, sku, name, group, hsn, gstRate, boxQty, rate).Scan(&outID); err != nil {
 			return res, err
+		}
+		// Units: only when the agent sent them (older agents do not), so existing
+		// ladders are never reset to a guess.
+		if tallyBase := snapStr(snap, "base_units"); tallyBase != "" {
+			masters, err := loadTallyUnits(ctx, tx, companyID)
+			if err != nil {
+				return res, err
+			}
+			ladder := units.FromTally(units.TallyItemUnits{
+				BaseUnits:   tallyBase,
+				AltUnits:    snapStr(snap, "alt_units"),
+				Denominator: snapFloat(snap, "denominator"),
+				Conversion:  snapFloat(snap, "conversion"),
+			}, masters)
+			rateUnit := units.TallyRateUnit(tallyBase, masters, ladder.Units[0].Name)
+			if err := saveItemLadder(ctx, tx, companyID, outID, ladder, rateUnit, tallyBase); err != nil {
+				return res, err
+			}
 		}
 		res.EntityID = outID
 		res.Action = "UPSERTED_ITEM"
@@ -967,6 +1028,7 @@ func (s *Server) handleSyncPull(w http.ResponseWriter, r *http.Request) {
 	for _, d := range deltas {
 		if !strings.EqualFold(d.StreamName, "LEDGER_PARTY") &&
 			!strings.EqualFold(d.StreamName, "STOCK_ITEM") &&
+			!strings.EqualFold(d.StreamName, "UNIT") &&
 			!strings.EqualFold(d.StreamName, "STOCK_BATCH") {
 			hasVoucherDelta = true
 			break
