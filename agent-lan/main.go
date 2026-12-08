@@ -547,6 +547,7 @@ func pullTallyDeltas(cfg Config, watermarks map[string]int64, alterID *int64, ma
 						"hsn_code":       it.HSNCode,
 						"gst_rate":       it.GSTRate,
 						"wholesale_rate": it.StandardPrice,
+						"cost_rate":      it.StandardCost,
 						"base_units":     strings.TrimSpace(it.BaseUnits),
 						"alt_units":      strings.TrimSpace(it.AdditionalUnits),
 						"denominator":    TallyNumber(it.Denominator),

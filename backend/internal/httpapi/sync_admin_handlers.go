@@ -852,6 +852,12 @@ func applySyncDeltaInner(ctx context.Context, tx pgx.Tx, companyID string, polic
 				return res, err
 			}
 		}
+		// Cost price is Tally's (item 30: margin shown to reps).
+		if c := snapFloat(snap, "cost_rate"); c > 0 {
+			if _, err := tx.Exec(ctx, `UPDATE stock_items SET cost_rate = $2 WHERE id = $1`, outID, c); err != nil {
+				return res, err
+			}
+		}
 		res.EntityID = outID
 		if res.Action != "NEEDS_REVIEW" {
 			res.Action = "UPSERTED_ITEM"

@@ -13,11 +13,24 @@ import {
   SuggestionReport,
 } from "@/components/field/V1Sections";
 import { DaySummarySection, OutletHealthSection } from "@/components/field/V2Sections";
+import {
+  CoachingSection,
+  DataQualitySection,
+  DevicesAtRiskSection,
+  LaunchSection,
+  NoOrderSection,
+  StockingSection,
+  VisitChecksSection,
+} from "@/components/field/V3Sections";
 
 const TABS = [
   { key: "plans", label: "Rep plans & KPIs", roles: ["ADMIN", "SALES_MGR"] },
   { key: "day", label: "Day summary", roles: ["ADMIN", "SALES_MGR"] },
   { key: "health", label: "Outlet health", roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT"] },
+  { key: "coaching", label: "Coaching & visit checks", roles: ["ADMIN", "SALES_MGR"] },
+  { key: "launches", label: "Launches", roles: ["ADMIN", "SALES_MGR"] },
+  { key: "stocking", label: "Stocking & festivals", roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT"] },
+  { key: "quality", label: "Data checks", roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT"] },
   { key: "pricing", label: "Price lists", roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT"] },
   { key: "team", label: "Substitutes", roles: ["ADMIN", "SALES_MGR"] },
   { key: "measure", label: "Suggestions report", roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT"] },
@@ -63,6 +76,17 @@ export default function FieldSalesPage() {
         )}
         {tab === "day" && <DaySummarySection {...props} />}
         {tab === "health" && <OutletHealthSection {...props} />}
+        {tab === "coaching" && (
+          <>
+            <CoachingSection {...props} />
+            <VisitChecksSection {...props} />
+            <NoOrderSection {...props} />
+            <DevicesAtRiskSection {...props} />
+          </>
+        )}
+        {tab === "launches" && <LaunchSection {...props} />}
+        {tab === "stocking" && <StockingSection {...props} />}
+        {tab === "quality" && <DataQualitySection {...props} />}
         {tab === "pricing" && <PriceListSection {...props} />}
         {tab === "team" && <SubstituteSection {...props} />}
         {tab === "measure" && <SuggestionReport {...props} />}

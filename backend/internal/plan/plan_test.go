@@ -91,3 +91,15 @@ func TestNearbyAndSchemes(t *testing.T) {
 		t.Fatalf("hints: %+v", hints)
 	}
 }
+
+func TestFestivalScaling(t *testing.T) {
+	items := testItems()
+	lines := []Line{{ItemID: "tea", QtyBase: 96, Source: "USUAL", Reason: "usual 8 Box"}, {ItemID: "soap", QtyBase: 12, Source: "NEARBY"}}
+	got := ScaleForFestival(lines, items, "Diwali", 1.4)
+	if got[0].QtyBase != 132 || !strings.Contains(got[0].Reason, "Diwali: last year +40%") || got[1].QtyBase != 12 {
+		t.Fatalf("scaled: %+v", got)
+	}
+	if same := ScaleForFestival(lines, items, "Diwali", 1.02); same[0].QtyBase != 96 {
+		t.Fatal("tiny uplift ignored")
+	}
+}

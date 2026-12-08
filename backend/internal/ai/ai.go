@@ -823,3 +823,67 @@ func (s *Service) QueryAnalyticsChart(ctx context.Context, companyID, userID, pr
 	})
 	return out, err
 }
+
+// Image is a picture for a vision call: a URL the provider can fetch, or the
+// bytes (base64) with their media type.
+type Image struct {
+	URL       string
+	Base64    string
+	MediaType string
+}
+
+// VisionProvider is a provider that can look at a picture.
+type VisionProvider interface {
+	Provider
+	CompleteJSONWithImage(ctx context.Context, systemPrompt, userPrompt string, img Image) (string, error)
+}
+
+// CompleteJSONWithImage sends one picture with the prompt (Anthropic Messages API).
+func (a *AnthropicProvider) CompleteJSONWithImage(ctx context.Context, systemPrompt, userPrompt string, img Image) (string, error) {
+	if strings.TrimSpace(a.APIKey) == "" {
+		return "", errors.New("anthropic api key not configured")
+	}
+	source := map[string]string{"type": "base64", "media_type": img.MediaType, "data": img.Base64}
+	if img.URL != "" {
+		source = map[string]string{"type": "url", "url": img.URL}
+	}
+	payload := map[string]any{
+		"model":      a.Model,
+		"max_tokens": 1500,
+		"system":     systemPrompt + " Respond strictly with valid JSON.",
+		"messages": []map[string]any{{
+			"role": "user",
+			"content": []map[string]any{
+				{"type": "image", "source": source},
+				{"type": "text", "text": userPrompt},
+			},
+		}},
+	}
+	raw, _ := json.Marshal(payload)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(a.BaseURL, "/")+"/messages", bytes.NewReader(raw))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("x-api-key", a.APIKey)
+	req.Header.Set("anthropic-version", "2023-06-01")
+	client := &http.Client{Timeout: 60 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 400 {
+		return "", fmt.Errorf("anthropic http %d: %s", resp.StatusCode, string(body))
+	}
+	var parsed struct {
+		Content []struct {
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil || len(parsed.Content) == 0 {
+		return "", errors.New("empty anthropic response")
+	}
+	return parsed.Content[0].Text, nil
+}

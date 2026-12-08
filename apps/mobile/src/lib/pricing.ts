@@ -12,6 +12,8 @@ export interface CartPreviewLine {
   rateFactor?: number;
   /** Price-list discount, taken off the line before GST (as on the server). */
   discountPct?: number;
+  /** Cost per rate unit, for the margin shown to the rep (item 30). */
+  costRate?: number;
 }
 
 export interface OrderPreview {
@@ -25,6 +27,8 @@ export interface OrderPreview {
   schemeHints: string[];
   /** Upsell (item 26): slabs within reach, shown beside the cart, never added to it. */
   nudges: string[];
+  /** Margin on the order before GST, or null when an item has no cost price. */
+  marginPct: number | null;
   creditWarning: boolean;
 }
 
@@ -51,6 +55,8 @@ export function computeOrderPreview(params: {
   let freeBoxesTotal = 0;
   const schemeHints: string[] = [];
   const nudges: string[] = [];
+  let costP = 0;
+  let costed = true;
 
   const isIntra =
     !params.companyStateCode ||
@@ -64,6 +70,8 @@ export function computeOrderPreview(params: {
       ? Math.round((toPaise(l.unitRate) * l.qtyBase!) / l.rateFactor!)
       : toPaise(l.unitRate) * l.boxes;
     const discountedP = l.discountPct ? lineSubP - percentOf(lineSubP, l.discountPct) : lineSubP;
+    if (l.costRate && l.costRate > 0 && byUnits) costP += Math.round((toPaise(l.costRate) * l.qtyBase!) / l.rateFactor!);
+    else costed = false;
     // Schemes count whole rate units ("boxes").
     const schemeBoxes = byUnits ? Math.floor(l.qtyBase! / l.rateFactor! + 1e-9) : l.boxes;
     const lineTaxP = percentOf(discountedP, l.gstRate);
@@ -112,6 +120,7 @@ export function computeOrderPreview(params: {
     freeBoxesTotal,
     schemeHints,
     nudges,
+    marginPct: costed && subtotalP > 0 ? Math.round(((subtotalP - costP) / subtotalP) * 1000) / 10 : null,
     creditWarning,
   };
 }

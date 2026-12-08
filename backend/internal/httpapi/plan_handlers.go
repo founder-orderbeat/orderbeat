@@ -218,6 +218,7 @@ type PartyPlan struct {
 	CollectNote string            `json:"collection_note"`        // item 23
 	OpenBills   []openBill        `json:"open_bills,omitempty"`   // item 23
 	RiskNote    string            `json:"payment_risk,omitempty"` // item 20
+	Notes       []string          `json:"notes,omitempty"`        // launches, expiry, festival, owner group, credit hold
 }
 
 // buildPartyPlan works out one shop's brief and cart. items may be shared
@@ -262,6 +263,9 @@ func buildPartyPlan(ctx context.Context, tx pgx.Tx, partyID string, today time.T
 		}
 		p.Cart = plan.SuggestNearby(near, items, 8)
 		p.CartLabel = "Popular nearby"
+	}
+	if err := addV3Lines(ctx, tx, &p, items, today); err != nil {
+		return p, err
 	}
 	slabs, err := loadSlabs(ctx, tx, p.PriceList)
 	if err != nil {
@@ -336,6 +340,7 @@ func briefLines(p PartyPlan) []string {
 	if p.CreditLimit > 0 && p.OpenDue > p.CreditLimit {
 		b = append(b, "Over credit limit "+inr(p.CreditLimit)+": orders will need approval")
 	}
+	b = append(b, p.Notes...)
 	st := p.Stats
 	switch {
 	case st.Orders == 0:
@@ -848,4 +853,126 @@ func itemAliasNames(ctx context.Context, tx pgx.Tx) (map[string][]string, error)
 		}
 	}
 	return out, rows.Err()
+}
+
+// addV3Lines adds Version 3 suggestions to a shop's plan: new launches (28),
+// near-expiry stock (29), festival uplift (33), owner group and credit hold (37).
+func addV3Lines(ctx context.Context, tx pgx.Tx, p *PartyPlan, items map[string]plan.Item, today time.Time) error {
+	inCart := map[string]int{}
+	for i, l := range p.Cart {
+		inCart[l.ItemID] = i
+	}
+	// 28: launches this shop is targeted for and has not bought yet.
+	rows, err := tx.Query(ctx, `
+		SELECT lc.item_id::text, lc.intro_qty_base::float8 FROM launch_campaigns lc
+		WHERE $1::uuid = ANY(lc.target_party_ids) AND $2::date BETWEEN lc.starts_on AND lc.ends_on
+		  AND NOT EXISTS (SELECT 1 FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id
+		                  WHERE v.party_id = $1 AND vl.item_id = lc.item_id AND v.voucher_date >= lc.starts_on AND v.workflow_state <> 'CANCELLED')
+	`, p.PartyID, today.Format("2006-01-02"))
+	if err != nil {
+		return err
+	}
+	type launch struct {
+		id  string
+		qty float64
+	}
+	var launches []launch
+	for rows.Next() {
+		var l launch
+		if rows.Scan(&l.id, &l.qty) == nil {
+			launches = append(launches, l)
+		}
+	}
+	rows.Close()
+	for _, l := range launches {
+		it, ok := items[l.id]
+		if !ok {
+			continue
+		}
+		if _, dup := inCart[l.id]; dup {
+			continue
+		}
+		q := l.qty
+		if q <= 0 {
+			q = plan.OnePack(it)
+		}
+		p.Cart = append(p.Cart, plan.Line{ItemID: l.id, ItemName: it.Name, QtyBase: q, QtyText: it.Ladder.Format(q),
+			Reason: "New launch: introduce it to this shop", Source: "LAUNCH", InStock: it.InStock})
+		p.Notes = append(p.Notes, "New launch: "+it.Name)
+	}
+	// 29: batches close to expiry for items this shop buys.
+	var days int
+	_ = tx.QueryRow(ctx, `SELECT near_expiry_days FROM company_policies LIMIT 1`).Scan(&days)
+	if days <= 0 {
+		days = 45
+	}
+	er, err := tx.Query(ctx, `
+		SELECT sb.item_id::text, MIN(sb.expiry_date)::text FROM stock_batches sb
+		WHERE sb.expiry_date IS NOT NULL AND sb.expiry_date BETWEEN CURRENT_DATE AND CURRENT_DATE + $2::int
+		  AND sb.available_boxes > sb.reserved_boxes
+		  AND EXISTS (SELECT 1 FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id
+		              WHERE v.party_id = $1 AND vl.item_id = sb.item_id AND v.voucher_date >= CURRENT_DATE - 60)
+		GROUP BY sb.item_id
+	`, p.PartyID, days)
+	if err != nil {
+		return err
+	}
+	type exp struct{ id, date string }
+	var exps []exp
+	for er.Next() {
+		var e exp
+		if er.Scan(&e.id, &e.date) == nil {
+			exps = append(exps, e)
+		}
+	}
+	er.Close()
+	for _, e := range exps {
+		it, ok := items[e.id]
+		if !ok {
+			continue
+		}
+		note := "batch expiring " + e.date + ": offer this stock first"
+		if i, ok := inCart[e.id]; ok {
+			p.Cart[i].Reason += " · " + note
+			continue
+		}
+		q := plan.OnePack(it)
+		p.Cart = append(p.Cart, plan.Line{ItemID: e.id, ItemName: it.Name, QtyBase: q, QtyText: it.Ladder.Format(q),
+			Reason: "Sells here; " + note, Source: "EXPIRY", InStock: true})
+	}
+	// 33: festival coming up.
+	if fest, uplift := upcomingFestival(ctx, tx, today, 14); fest != "" {
+		p.Cart = plan.ScaleForFestival(p.Cart, items, fest, uplift)
+		if uplift > 1.05 {
+			p.Notes = append(p.Notes, fmt.Sprintf("%s coming: last year sales were %+.0f%% around it", fest, (uplift-1)*100))
+		}
+	}
+	// 37: linked outlets and credit hold.
+	var group, holdNote string
+	var hold bool
+	_ = tx.QueryRow(ctx, `SELECT COALESCE(owner_group,''), credit_hold, COALESCE(credit_hold_note,'') FROM parties WHERE id = $1`, p.PartyID).Scan(&group, &hold, &holdNote)
+	if hold {
+		p.Notes = append(p.Notes, strings.TrimSpace("Credit hold: orders go to a manager for approval. "+holdNote))
+		p.Flags = append(p.Flags, "CREDIT_HOLD")
+	}
+	if group != "" {
+		var names []string
+		var due float64
+		gr, err := tx.Query(ctx, `SELECT name, open_due::float8 FROM parties WHERE owner_group = $1 AND id <> $2`, group, p.PartyID)
+		if err == nil {
+			for gr.Next() {
+				var n string
+				var d float64
+				if gr.Scan(&n, &d) == nil {
+					names = append(names, n)
+					due += d
+				}
+			}
+			gr.Close()
+		}
+		if len(names) > 0 {
+			p.Notes = append(p.Notes, fmt.Sprintf("Same owner as %s (their dues %s)", strings.Join(names, ", "), inr(due)))
+		}
+	}
+	return nil
 }

@@ -338,6 +338,8 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 			// Quantities in any of the item's units, e.g. [{"unit":"Case","qty":2},{"unit":"Box","qty":3}].
 			// When present they replace boxes/loose_pcs.
 			Quantities []units.Qty `json:"quantities,omitempty"`
+			// Extra discount the rep gives on this line, after the price list (item 30).
+			DiscountPct float64 `json:"discount_pct,omitempty"`
 		} `json:"lines"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
@@ -404,18 +406,22 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 
 		var policyRadius int = 150
 		var enforceGeo bool = true
+		var maxRepDiscount, minOrderValue float64
 		_ = tx.QueryRow(r.Context(), `
-			SELECT geofence_radius_m, enforce_geofence_block FROM company_policies WHERE company_id = $1
-		`, claims.CompanyID).Scan(&policyRadius, &enforceGeo)
+			SELECT geofence_radius_m, enforce_geofence_block, max_rep_discount_pct::float8, min_order_value::float8
+			FROM company_policies WHERE company_id = $1
+		`, claims.CompanyID).Scan(&policyRadius, &enforceGeo, &maxRepDiscount, &minOrderValue)
 
-		var partyStateCode, priceList string
+		var partyStateCode, priceList, ownerGroup string
 		var creditLimit, openDue float64
 		var shopLat, shopLng *float64
 		var partyRadius int
+		var creditHold bool
 		if err := tx.QueryRow(r.Context(), `
-			SELECT state_code, credit_limit, open_due, geo_lat, geo_lng, geo_radius_m, COALESCE(price_list,'')
+			SELECT state_code, credit_limit, open_due, geo_lat, geo_lng, geo_radius_m, COALESCE(price_list,''),
+			       credit_hold, COALESCE(owner_group,'')
 			FROM parties WHERE id = $1
-		`, in.PartyID).Scan(&partyStateCode, &creditLimit, &openDue, &shopLat, &shopLng, &partyRadius, &priceList); err != nil {
+		`, in.PartyID).Scan(&partyStateCode, &creditLimit, &openDue, &shopLat, &shopLng, &partyRadius, &priceList, &creditHold, &ownerGroup); err != nil {
 			httpStatus = http.StatusBadRequest
 			return fmt.Errorf("party not found")
 		}
@@ -461,8 +467,11 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 			RateUnit    string
 			PriceList   string
 			DiscountPct float64
+			RepDiscount float64
 		}
 		var prepLines []preparedLine
+		discountFlag, allCosted := false, true
+		var costPaise, costedPaise money.Paise
 		unitAliases, err := loadUnitAliases(r.Context(), tx, claims.CompanyID)
 		if err != nil {
 			return err
@@ -530,6 +539,24 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 				return fmt.Errorf("%s: quantity must be more than zero", ln.SKU)
 			}
 			taxable = applyDiscount(taxable, price.DiscountPct)
+			if ln.DiscountPct < 0 || ln.DiscountPct >= 100 {
+				httpStatus = http.StatusBadRequest
+				return fmt.Errorf("%s: discount must be between 0 and 100%%", ln.SKU)
+			}
+			if ln.DiscountPct > 0 {
+				taxable = applyDiscount(taxable, ln.DiscountPct)
+				if ln.DiscountPct > maxRepDiscount {
+					discountFlag = true // item 30: above the rep's limit, a manager approves
+				}
+			}
+			var costRate *float64
+			_ = tx.QueryRow(r.Context(), `SELECT cost_rate::float8 FROM stock_items WHERE id = $1`, itemID).Scan(&costRate)
+			if costRate != nil && *costRate > 0 {
+				costPaise += money.FromRupees(*costRate * qtyBase / boxFactor)
+				costedPaise += taxable
+			} else {
+				allCosted = false
+			}
 			// Legacy columns, kept filled for older screens and reports.
 			lineBoxes := int(math.Floor(qtyBase/boxFactor + 1e-9))
 			lineLoose := int(math.Round(qtyBase - float64(lineBoxes)*boxFactor))
@@ -606,12 +633,36 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 				RateUnit:    uinfo.RateUnit,
 				PriceList:   price.PriceList,
 				DiscountPct: price.DiscountPct,
+				RepDiscount: ln.DiscountPct,
 			})
 		}
 
 		totalGross, totalTax, totalNet := grossPaise.Rupees(), taxPaise.Rupees(), netPaise.Rupees()
+		// Item 32: minimum order value.
+		if minOrderValue > 0 && totalNet < minOrderValue {
+			httpStatus = http.StatusUnprocessableEntity
+			return fmt.Errorf("minimum order is %s; this order is %s", inr(minOrderValue), inr(totalNet))
+		}
+		// Item 37: shops with the same owner share one credit limit.
+		if ownerGroup != "" {
+			_ = tx.QueryRow(r.Context(), `
+				SELECT COALESCE(SUM(credit_limit),0)::float8, COALESCE(SUM(open_due),0)::float8 FROM parties WHERE owner_group = $1
+			`, ownerGroup).Scan(&creditLimit, &openDue)
+		}
 		needApproval, creditReason := rules.EvaluateCreditGate(creditLimit, openDue, totalNet)
 		reasonCodes = append(reasonCodes, creditReason)
+		if creditHold {
+			needApproval = true
+			reasonCodes = append(reasonCodes, "CREDIT_HOLD")
+		}
+		if discountFlag {
+			needApproval = true
+			reasonCodes = append(reasonCodes, "DISCOUNT_ABOVE_LIMIT")
+		}
+		marginPct := -1.0
+		if allCosted && costedPaise > 0 {
+			marginPct = float64(costedPaise-costPaise) / float64(costedPaise) * 100
+		}
 		workflowState := "COMMITTED"
 		syncStatus := "QUEUED_OUTBOX"
 		if needApproval {
@@ -639,11 +690,11 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 				INSERT INTO voucher_lines (
 					company_id, voucher_id, line_no, item_id, batch_id, boxes, loose_pcs, free_boxes,
 					unit_rate, gst_rate, cgst_amount, sgst_amount, igst_amount, scheme_hint, line_total,
-					qty_base, free_qty_base, qty_entered, rate_unit, price_list, discount_pct
-				) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19,NULLIF($20,''),$21)
+					qty_base, free_qty_base, qty_entered, rate_unit, price_list, discount_pct, rep_discount_pct
+				) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19,NULLIF($20,''),$21,$22)
 			`, claims.CompanyID, voucherID, i+1, pl.ItemID, pl.BatchID, pl.Boxes, pl.LoosePcs, pl.FreeBoxes,
 				pl.UnitRate, pl.GSTRate, pl.GST.CGST, pl.GST.SGST, pl.GST.IGST, pl.Hint, pl.GST.GrossTotal,
-				pl.QtyBase, pl.FreeQtyBase, string(pl.QtyEntered), pl.RateUnit, pl.PriceList, pl.DiscountPct)
+				pl.QtyBase, pl.FreeQtyBase, string(pl.QtyEntered), pl.RateUnit, pl.PriceList, pl.DiscountPct, pl.RepDiscount)
 			if err != nil {
 				return err
 			}
@@ -681,6 +732,7 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 			"tax_amount":        totalTax,
 			"net_amount":        totalNet,
 			"reason_codes":      reasonCodes,
+			"margin_pct":        marginPct, // -1 when an item has no cost price
 			"idempotent_replay": false,
 		}
 		return nil

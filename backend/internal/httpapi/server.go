@@ -219,12 +219,27 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("GET /v1/sync/history-import", s.requireAuth(requireSyncManager(s.handleHistoryImportStatus)))
 	s.Mux.HandleFunc("POST /v1/sync/history", s.handleIngestHistory)
 	s.Mux.HandleFunc("POST /v1/ai/parse-order", s.requireAuth(s.handleParseOrder))
+	s.Mux.HandleFunc("POST /v1/ai/shelf-photo", s.requireAuth(s.handleShelfPhoto))
 	s.Mux.HandleFunc("POST /v1/ai/corrections", s.requireAuth(s.handleAICorrection))
 	s.Mux.HandleFunc("POST /v1/parties/{id}/reorder-link", s.requireAuth(requireRoles(rolesCustomers, s.handleCreateReorderLink)))
 	s.Mux.HandleFunc("GET /v1/public/reorder/{token}", s.handlePublicReorder)
 	s.Mux.HandleFunc("POST /v1/public/reorder/{token}", s.handlePublicReorderSubmit)
 	s.Mux.HandleFunc("GET /v1/reports/outlet-health", s.requireAuth(requireRoles(rolesBackOffice, s.handleOutletHealth)))
 	s.Mux.HandleFunc("GET /v1/reports/day", s.requireAuth(s.handleDaySummary))
+	s.Mux.HandleFunc("POST /v1/vouchers/{id}/cancel", s.requireAuth(requireRoles(rolesCustomers, s.handleCancelOrder)))
+	s.Mux.HandleFunc("POST /v1/vouchers/{id}/replace", s.requireAuth(requireRoles(rolesCustomers, s.handleReplaceOrder)))
+	s.Mux.HandleFunc("GET /v1/launches/targets", s.requireAuth(requireRoles(rolesBackOffice, s.handleLaunchTargets)))
+	s.Mux.HandleFunc("GET /v1/launches", s.requireAuth(requireRoles(rolesBackOffice, s.handleListLaunches)))
+	s.Mux.HandleFunc("POST /v1/launches", s.requireAuth(requireRoles(rolesManagers, s.handleCreateLaunch)))
+	s.Mux.HandleFunc("GET /v1/reports/coaching", s.requireAuth(requireRoles(rolesManagers, s.handleCoaching)))
+	s.Mux.HandleFunc("GET /v1/reports/visit-checks", s.requireAuth(requireRoles(rolesManagers, s.handleVisitChecks)))
+	s.Mux.HandleFunc("GET /v1/reports/no-order", s.requireAuth(requireRoles(rolesBackOffice, s.handleNoOrderReasons)))
+	s.Mux.HandleFunc("GET /v1/reports/data-quality", s.requireAuth(requireRoles(rolesBackOffice, s.handleDataQuality)))
+	s.Mux.HandleFunc("GET /v1/reports/stocking", s.requireAuth(requireRoles(rolesBackOffice, s.handleStockingAdvice)))
+	s.Mux.HandleFunc("GET /v1/festivals", s.requireAuth(s.handleFestivals))
+	s.Mux.HandleFunc("PUT /v1/festivals", s.requireAuth(requireRoles(rolesAdminOnly, s.handleFestivals)))
+	s.Mux.HandleFunc("POST /v1/devices/heartbeat", s.requireAuth(s.handleDeviceHeartbeat))
+	s.Mux.HandleFunc("GET /v1/admin/devices/at-risk", s.requireAuth(requireRoles(rolesManagers, s.handleDevicesAtRisk)))
 	s.Mux.HandleFunc("GET /v1/plan", s.requireAuth(s.handleMyPlan))
 	s.Mux.HandleFunc("GET /v1/parties/{id}/brief", s.requireAuth(s.handlePartyBrief))
 	s.Mux.HandleFunc("POST /v1/suggestions/feedback", s.requireAuth(s.handleSuggestionFeedback))
@@ -590,6 +605,9 @@ func (s *Server) handleListParties(w http.ResponseWriter, r *http.Request, claim
 		StateCode      string   `json:"state_code"`
 		PriceList      string   `json:"price_list"`
 		ShopType       string   `json:"shop_type"`
+		OwnerGroup     string   `json:"owner_group"`
+		CreditHold     bool     `json:"credit_hold"`
+		CreditHoldNote string   `json:"credit_hold_note"`
 	}
 	items := make([]partyDTO, 0)
 	var total int
@@ -604,7 +622,7 @@ func (s *Server) handleListParties(w http.ResponseWriter, r *http.Request, claim
 		rows, err := tx.Query(r.Context(), `
 			SELECT id::text, party_code, name, city_name, area_name, credit_limit, open_due, days_since_order, geo_lat, geo_lng, geo_radius_m,
 			       tally_status, COALESCE(tally_error,''), COALESCE(phone,''), COALESCE(gstin,''), state_code,
-			       COALESCE(price_list,''), COALESCE(shop_type,'')
+			       COALESCE(price_list,''), COALESCE(shop_type,''), COALESCE(owner_group,''), credit_hold, COALESCE(credit_hold_note,'')
 			FROM parties
 			WHERE ($1 = '' OR LOWER(name) LIKE '%' || LOWER($1) || '%' OR LOWER(party_code) LIKE '%' || LOWER($1) || '%' OR LOWER(city_name) LIKE '%' || LOWER($1) || '%')
 			ORDER BY name ASC
@@ -616,7 +634,7 @@ func (s *Server) handleListParties(w http.ResponseWriter, r *http.Request, claim
 		defer rows.Close()
 		for rows.Next() {
 			var p partyDTO
-			if err := rows.Scan(&p.ID, &p.PartyCode, &p.Name, &p.CityName, &p.AreaName, &p.CreditLimit, &p.OpenDue, &p.DaysSinceOrder, &p.GeoLat, &p.GeoLng, &p.GeoRadiusM, &p.TallyStatus, &p.TallyError, &p.Phone, &p.GSTIN, &p.StateCode, &p.PriceList, &p.ShopType); err != nil {
+			if err := rows.Scan(&p.ID, &p.PartyCode, &p.Name, &p.CityName, &p.AreaName, &p.CreditLimit, &p.OpenDue, &p.DaysSinceOrder, &p.GeoLat, &p.GeoLng, &p.GeoRadiusM, &p.TallyStatus, &p.TallyError, &p.Phone, &p.GSTIN, &p.StateCode, &p.PriceList, &p.ShopType, &p.OwnerGroup, &p.CreditHold, &p.CreditHoldNote); err != nil {
 				return err
 			}
 			items = append(items, p)

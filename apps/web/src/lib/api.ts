@@ -33,6 +33,9 @@ export interface Party {
   state_code?: string;
   price_list?: string;
   shop_type?: string;
+  owner_group?: string;
+  credit_hold?: boolean;
+  credit_hold_note?: string;
   tally_status?: TallyStatus;
   tally_error?: string;
 }

@@ -115,10 +115,13 @@ func (s *Server) handleUpdateParty(w http.ResponseWriter, r *http.Request, claim
 		GeoRadiusM *int     `json:"geo_radius_m"`
 		PriceList  *string  `json:"price_list"`
 		ShopType   *string  `json:"shop_type"`
+		OwnerGroup *string  `json:"owner_group"`
+		CreditHold *bool    `json:"credit_hold"`
+		HoldNote   *string  `json:"credit_hold_note"`
 	}
 	raw, _ := json.Marshal(in)
 	_ = json.Unmarshal(raw, &local)
-	if (local.StateCode != nil || local.PriceList != nil) && !backOffice {
+	if (local.StateCode != nil || local.PriceList != nil || local.CreditHold != nil || local.OwnerGroup != nil) && !backOffice {
 		writeError(w, http.StatusForbidden, "only the office can change the GST state or price list")
 		return
 	}
@@ -134,9 +137,13 @@ func (s *Server) handleUpdateParty(w http.ResponseWriter, r *http.Request, claim
 				state_code = COALESCE($4, state_code), geo_lat = COALESCE($5, geo_lat),
 				geo_lng = COALESCE($6, geo_lng), geo_radius_m = COALESCE($7, geo_radius_m),
 				price_list = CASE WHEN $8::text IS NULL THEN price_list ELSE NULLIF($8::text,'') END,
-				shop_type = CASE WHEN $9::text IS NULL THEN shop_type ELSE NULLIF($9::text,'') END
+				shop_type = CASE WHEN $9::text IS NULL THEN shop_type ELSE NULLIF($9::text,'') END,
+				owner_group = CASE WHEN $10::text IS NULL THEN owner_group ELSE NULLIF($10::text,'') END,
+				credit_hold = COALESCE($11, credit_hold),
+				credit_hold_note = CASE WHEN $12::text IS NULL THEN credit_hold_note ELSE NULLIF($12::text,'') END
 			WHERE id = $1
-		`, id, local.CityName, local.AreaName, local.StateCode, local.GeoLat, local.GeoLng, local.GeoRadiusM, local.PriceList, local.ShopType); err != nil {
+		`, id, local.CityName, local.AreaName, local.StateCode, local.GeoLat, local.GeoLng, local.GeoRadiusM, local.PriceList, local.ShopType,
+			local.OwnerGroup, local.CreditHold, local.HoldNote); err != nil {
 			return err
 		}
 		if _, err := editMaster(r.Context(), tx, "parties", id, changes); err != nil {

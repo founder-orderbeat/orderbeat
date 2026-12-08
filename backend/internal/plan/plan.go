@@ -320,3 +320,37 @@ func trim(v float64) string {
 	}
 	return fmt.Sprintf("%.2f", v)
 }
+
+// OnePack is one sellable pack of an item (its sale unit), in base units.
+func OnePack(it Item) float64 {
+	if u, ok := it.Ladder.Find(it.SaleUnit); ok && u.Factor > 0 {
+		return u.Factor
+	}
+	return 1
+}
+
+// ScaleForFestival raises usual-order lines by a festival uplift (capped by
+// the caller), rounded down to sellable packs, and says why.
+func ScaleForFestival(lines []Line, items map[string]Item, festival string, uplift float64) []Line {
+	if uplift <= 1.05 || festival == "" {
+		return lines
+	}
+	out := make([]Line, len(lines))
+	for i, l := range lines {
+		out[i] = l
+		it, ok := items[l.ItemID]
+		if !ok || l.Source != "USUAL" {
+			continue
+		}
+		pack := it.SaleUnit
+		if pack == "" {
+			pack = it.Ladder.Base
+		}
+		q := roundDownToPack(it.Ladder, l.QtyBase*uplift, pack)
+		if q > l.QtyBase {
+			out[i].QtyBase, out[i].QtyText = q, it.Ladder.Format(q)
+			out[i].Reason += fmt.Sprintf(" · %s: last year %+.0f%%", festival, (uplift-1)*100)
+		}
+	}
+	return out
+}

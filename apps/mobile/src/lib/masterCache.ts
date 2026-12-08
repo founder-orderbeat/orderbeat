@@ -26,6 +26,7 @@ export interface CachedItem {
   gst_rate: number;
   box_qty: number;
   wholesale_rate: number;
+  cost_rate?: number;
   // Units (servers from v1-units on); unitInfoOf() falls back when missing.
   base_unit?: string;
   rate_unit?: string;

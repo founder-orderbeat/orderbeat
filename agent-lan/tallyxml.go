@@ -102,6 +102,7 @@ type TallyDeltaItem struct {
 	HSNCode       string  `xml:"HSNCODE"`
 	GSTRate       float64 `xml:"GSTRATE"`
 	StandardPrice float64 `xml:"STANDARDPRICE"`
+	StandardCost  float64 `xml:"STANDARDCOST"`
 	// Unit fields. Tally renders numbers with padding/units (" 12", "12 Pcs"),
 	// so they are kept as strings and parsed with TallyNumber.
 	BaseUnits       string `xml:"BASEUNITS"`
@@ -186,7 +187,7 @@ func BuildExportStockItemDeltaXML(fromAlterID int64, companyName string) string 
   <BODY>
     <DESC>
       <STATICVARIABLES><SVCURRENTCOMPANY>%s</SVCURRENTCOMPANY><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT></STATICVARIABLES>
-      <TDL><TDLMESSAGE><COLLECTION NAME="OrderBeatDeltaItems"><TYPE>StockItem</TYPE><FETCH>GUID,ALTERID,NAME,PARENT,HSNCODE,GSTRATE,STANDARDPRICE,BASEUNITS,ADDITIONALUNITS,DENOMINATOR,CONVERSION</FETCH><FILTER>AlterFilter</FILTER></COLLECTION><SYSTEM TYPE="Formula" NAME="AlterFilter">$AlterID > %d</SYSTEM></TDLMESSAGE></TDL>
+      <TDL><TDLMESSAGE><COLLECTION NAME="OrderBeatDeltaItems"><TYPE>StockItem</TYPE><FETCH>GUID,ALTERID,NAME,PARENT,HSNCODE,GSTRATE,STANDARDPRICE,STANDARDCOST,BASEUNITS,ADDITIONALUNITS,DENOMINATOR,CONVERSION</FETCH><FILTER>AlterFilter</FILTER></COLLECTION><SYSTEM TYPE="Formula" NAME="AlterFilter">$AlterID > %d</SYSTEM></TDLMESSAGE></TDL>
     </DESC>
   </BODY>
 </ENVELOPE>`, html.EscapeString(companyName), fromAlterID)

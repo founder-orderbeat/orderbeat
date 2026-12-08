@@ -51,6 +51,10 @@ const STRINGS = {
   needsNet: { en: "This needs internet.", hi: "इसके लिए नेट चाहिए।" },
   reorderLink: { en: "Send reorder link", hi: "रीऑर्डर लिंक भेजें" },
   myDay: { en: "Share my day", hi: "आज का सार भेजें" },
+  shelfPhoto: { en: "Shelf photo", hi: "शेल्फ फोटो" },
+  readingShelf: { en: "Reading the shelf…", hi: "शेल्फ पढ़ रहे हैं…" },
+  shelfLow: { en: "Low on the shelf, added to cart", hi: "शेल्फ पर कम, कार्ट में जोड़ा" },
+  shelfNothing: { en: "Nothing from our catalogue looks low.", hi: "हमारा कोई सामान कम नहीं दिख रहा।" },
 } as const;
 
 export type StringKey = keyof typeof STRINGS;

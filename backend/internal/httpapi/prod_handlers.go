@@ -367,12 +367,13 @@ func (s *Server) handleSyncBootstrap(w http.ResponseWriter, r *http.Request, cla
 			StockGroup    string  `json:"stock_group"`
 			GSTRate       float64 `json:"gst_rate"`
 			BoxQty        int     `json:"box_qty"`
-			WholesaleRate float64 `json:"wholesale_rate"`
+			WholesaleRate float64  `json:"wholesale_rate"`
+			CostRate      *float64 `json:"cost_rate,omitempty"`
 			itemUnitsView
 		}
 		var items []itemRow
 		iRows, err := tx.Query(r.Context(), `
-			SELECT si.id::text, si.sku, si.name, si.stock_group, si.gst_rate, si.box_qty, si.wholesale_rate, `+itemUnitColumnsSQL+`
+			SELECT si.id::text, si.sku, si.name, si.stock_group, si.gst_rate, si.box_qty, si.wholesale_rate, si.cost_rate::float8, `+itemUnitColumnsSQL+`
 			FROM stock_items si ORDER BY si.name
 		`)
 		if err != nil {
@@ -381,7 +382,7 @@ func (s *Server) handleSyncBootstrap(w http.ResponseWriter, r *http.Request, cla
 		for iRows.Next() {
 			var it itemRow
 			var su scannedItemUnits
-			if iRows.Scan(append([]any{&it.ID, &it.SKU, &it.Name, &it.StockGroup, &it.GSTRate, &it.BoxQty, &it.WholesaleRate}, su.dest()...)...) == nil {
+			if iRows.Scan(append([]any{&it.ID, &it.SKU, &it.Name, &it.StockGroup, &it.GSTRate, &it.BoxQty, &it.WholesaleRate, &it.CostRate}, su.dest()...)...) == nil {
 				it.itemUnitsView = su.view(it.BoxQty)
 				items = append(items, it)
 			}

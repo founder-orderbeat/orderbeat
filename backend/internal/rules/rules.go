@@ -112,7 +112,9 @@ func EvaluateScheme(orderedBoxes int, slabs []SchemeSlab) SchemeResult {
 	for i := range slabs {
 		s := &slabs[i]
 		if orderedBoxes >= s.MinBoxes {
-			if best == nil || s.MinBoxes > best.MinBoxes {
+			// Item 32: the slab worth most to the shop wins, counting free boxes
+			// and discounts in boxes, not just the highest threshold reached.
+			if best == nil || schemeBenefit(s, orderedBoxes) > schemeBenefit(best, orderedBoxes) {
 				best = s
 			}
 		} else if s.MinBoxes-orderedBoxes <= 2 {
@@ -189,4 +191,9 @@ func EvaluateCreditGate(creditLimit, openDue, orderNet float64) (requiresApprova
 // round2 rounds box quantities (not money) to two decimals.
 func round2(v float64) float64 {
 	return math.Round(v*100) / 100
+}
+
+// schemeBenefit is a slab's value in boxes for an order of orderedBoxes.
+func schemeBenefit(s *SchemeSlab, orderedBoxes int) float64 {
+	return float64(s.FreeBoxes) + s.DiscountPct/100*float64(orderedBoxes)
 }

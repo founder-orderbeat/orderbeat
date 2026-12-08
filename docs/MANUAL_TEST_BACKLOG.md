@@ -91,3 +91,36 @@ an item with an alternate unit, a weight-based item, and at least two customers.
 - [ ] KPIs: admin picks KPIs; Field sales page and phone plan show them; targets shown
       where set.
 - [ ] Suggestions report: pilot vs others numbers look right after a few days of use.
+
+## AI fixes and Version 2 (roadmap 19-26)
+- [ ] Replace the synthetic order messages in backend/internal/orderparse/testdata with ~100
+      real (anonymised) rep/retailer messages; check accuracy and that no line is
+      confident-but-wrong.
+- [ ] Order reader with a model configured: messy Hindi-script message gets tidied, 1 credit
+      charged only when the model ran; without a model nothing is charged.
+- [ ] Picking an unclear item/shop teaches an alias; the same words work next time.
+- [ ] Receipt reader: no shop named -> asks; "15k upi" reads ₹15,000 UPI; bills matched.
+- [ ] Phone voice typing (Gboard mic, Hindi/Hinglish) -> "Read order" fills the cart.
+- [ ] Reorder link: WhatsApp opens with the link; retailer page on a budget phone; order lands
+      credited to the shop's rep, goes to Tally; second order within 10 minutes refused.
+      Set PUBLIC_WEB_URL in production.
+- [ ] Brief: slow-payer warning and "Collect ₹X: oldest bill…" on real receivables.
+- [ ] Outlet health, day summary and team digest numbers on real data; WhatsApp share.
+
+## Version 3 (roadmap 27-38)
+- [ ] Rep discount above the admin limit sends the order for approval; margin shows when
+      Tally has a standard cost (agent now reads STANDARDCOST).
+- [ ] Minimum order value refuses small orders with a clear message.
+- [ ] Cancel / edit an order before it reaches Tally; refused once synced; reserved batch
+      stock is released.
+- [ ] Best scheme: with several slabs reached, the most valuable one applies.
+- [ ] Credit hold on a customer sends every order to approval; shops in one owner group share
+      the credit limit and show each other in the brief.
+- [ ] Launch: likely buyers make sense; targeted shops see "New launch" lines; tracking per rep.
+- [ ] Near-expiry batches appear in plans of shops that buy the item.
+- [ ] Festival calendar: enter Diwali etc.; suggestions rise before it by last year's change;
+      stocking advice shortfalls look right.
+- [ ] Shelf photo (needs Anthropic key): low/empty items recognised and added; 2 credits.
+- [ ] No-order reasons from the phone show in the report and day summary.
+- [ ] Visit checks and data checks: review flags with a manager on real data.
+- [ ] Two phones on one login: heartbeat warning appears on the second phone; at-risk list.

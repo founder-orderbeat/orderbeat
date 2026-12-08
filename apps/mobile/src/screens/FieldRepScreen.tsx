@@ -64,9 +64,15 @@ interface CartLine {
   qty: Record<string, number>; // per unit, e.g. { Case: 2, Box: 3 }
 }
 
-const ZERO_REASONS: { key: "" | "SHOP_CLOSED" | "STOCK_AVAILABLE" | "OVERDUE_BLOCK"; label: string }[] = [
+type ZeroReason = "" | "SHOP_CLOSED" | "STOCK_AVAILABLE" | "OVERDUE_BLOCK" | "STOCK_FULL" | "CASH_PROBLEM" | "COMPETITOR" | "OWNER_ABSENT";
+// No-order reasons (item 35) feed the day summary and the no-order report.
+const ZERO_REASONS: { key: ZeroReason; label: string }[] = [
   { key: "", label: "Take Order" },
   { key: "SHOP_CLOSED", label: "Shop Closed (Photo)" },
+  { key: "STOCK_FULL", label: "Stock full" },
+  { key: "CASH_PROBLEM", label: "Cash problem" },
+  { key: "COMPETITOR", label: "Buying from competitor" },
+  { key: "OWNER_ABSENT", label: "Owner not there" },
   { key: "STOCK_AVAILABLE", label: "Stock Available" },
   { key: "OVERDUE_BLOCK", label: "Overdue Block" },
 ];
@@ -115,7 +121,7 @@ export function FieldRepScreen({
   const [selectedPartyId, setSelectedPartyId] = useState("");
   const [repCoords, setRepCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [photoUri, setPhotoUri] = useState("");
-  const [zeroReason, setZeroReason] = useState<"" | "SHOP_CLOSED" | "STOCK_AVAILABLE" | "OVERDUE_BLOCK">("");
+  const [zeroReason, setZeroReason] = useState<ZeroReason>("");
 
   const [showKyc, setShowKyc] = useState(false);
   const [kycName, setKycName] = useState("");
@@ -188,6 +194,27 @@ export function FieldRepScreen({
     void refreshWal();
     void syncMasters();
   }, [session]);
+
+  // Item 38: tell the server what this phone still has to send, and warn if
+  // another phone signed in as this rep is holding unsent work.
+  useEffect(() => {
+    if (offline) return;
+    const queued = walRows.filter((w) => w.status === "WAL_QUEUED");
+    const oldest = queued.reduce((m, w) => Math.min(m, w.createdAtMs), Date.now());
+    mobileFetch<{ warning?: string }>(
+      session.serverUrl,
+      "/v1/devices/heartbeat",
+      {
+        method: "POST",
+        body: JSON.stringify({ pending_items: queued.length, oldest_pending_at: queued.length ? new Date(oldest).toISOString() : "" }),
+      },
+      session.accessToken
+    )
+      .then((res) => {
+        if (res.warning) Alert.alert("Unsent work on another phone", res.warning);
+      })
+      .catch(() => undefined);
+  }, [walRows.length, offline]);
 
   async function readDeviceGPS() {
     const perm = await Location.requestForegroundPermissionsAsync();
@@ -384,6 +411,37 @@ export function FieldRepScreen({
     }
   }
 
+  /** Item 34: photo of the shelf -> products that look low or empty (2 AI credits). */
+  async function shelfPhoto() {
+    if (offline) {
+      setStatusMsg(t(lang, "needsNet"));
+      return;
+    }
+    const perm = await ImagePicker.requestCameraPermissionsAsync();
+    if (perm.status !== "granted") return;
+    const shot = await ImagePicker.launchCameraAsync({ quality: 0.6 });
+    if (shot.canceled || !shot.assets[0]) return;
+    try {
+      setStatusMsg(t(lang, "readingShelf"));
+      const key = await uploadPhotoBinary(session.serverUrl, session.accessToken, shot.assets[0].uri);
+      const res = await mobileFetch<{ items: { item_id?: string; item_name?: string; seen_as: string; level: string; matched: boolean }[] }>(
+        session.serverUrl,
+        "/v1/ai/shelf-photo",
+        { method: "POST", body: JSON.stringify({ party_id: selectedPartyId, photo_key: key }) },
+        session.accessToken
+      );
+      const low = res.items.filter((i) => i.matched && i.level !== "ok");
+      for (const i of low) addParsedLine(i.item_id || "", 0);
+      setStatusMsg(
+        low.length
+          ? `${t(lang, "shelfLow")}: ${low.map((i) => `${i.item_name} (${i.level})`).join(", ")}`
+          : t(lang, "shelfNothing")
+      );
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : "Could not read the shelf photo");
+    }
+  }
+
   async function submitReturn(r: { sku: string; quantities: { unit: string; qty: number }[]; reason: string }) {
     if (!selectedPartyId) return;
     const payload = { party_id: selectedPartyId, ...r };
@@ -540,6 +598,7 @@ export function FieldRepScreen({
       qtyBase: toBase(c.info, c.qty),
       rateFactor: factorOf(c.info, c.info.rateUnit),
       discountPct: c.discountPct,
+      costRate: items.find((i) => i.sku === c.sku)?.cost_rate,
     })),
     slabs,
     companyStateCode,
@@ -848,15 +907,21 @@ export function FieldRepScreen({
               </Text>
               <Text style={{ fontSize: 15, fontWeight: "800", color: "#0f2744" }}>
                 {t(lang, "total")}: {fmtINR(preview.grandTotal)}
+                {preview.marginPct !== null ? ` · margin ${preview.marginPct}%` : ""}
               </Text>
               <TouchableOpacity style={styles.primaryBtn} onPress={() => void confirmOrder()}>
                 <Text style={styles.primaryTxt}>{t(lang, "confirmOrder")}</Text>
               </TouchableOpacity>
             </View>
 
-            <TouchableOpacity style={styles.outlineBtn} onPress={() => setShowReturn((v) => !v)}>
-              <Text style={styles.btnLbl}>{t(lang, "recordReturn")}</Text>
-            </TouchableOpacity>
+            <View style={{ flexDirection: "row", gap: 6 }}>
+              <TouchableOpacity style={styles.outlineBtn} onPress={() => setShowReturn((v) => !v)}>
+                <Text style={styles.btnLbl}>{t(lang, "recordReturn")}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.outlineBtn} onPress={() => void shelfPhoto()}>
+                <Text style={styles.btnLbl}>{t(lang, "shelfPhoto")}</Text>
+              </TouchableOpacity>
+            </View>
             {showReturn && <ReturnForm items={items} lang={lang} onSubmit={(r) => void submitReturn(r)} />}
           </View>
         )}

@@ -57,12 +57,14 @@ export function DirectoryTab({
   async function saveEdit() {
     const spec = detail?.edit;
     if (!spec) return;
-    const body: Record<string, string | number> = {};
+    const body: Record<string, string | number | boolean> = {};
     for (const f of spec.fields) {
       const v = editValues[f.key] ?? "";
       if (v === f.value) continue;
       body[f.key] = f.numeric ? Number(v) : v;
     }
+    // A credit hold is on while it has a note (item 37).
+    if ("credit_hold_note" in body) body.credit_hold = String(body.credit_hold_note).trim() !== "";
     if (Object.keys(body).length === 0) {
       setDetail(null);
       return;
@@ -191,6 +193,19 @@ export function DirectoryTab({
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Receipt failed");
+    }
+  }
+
+  /** Item 32: cancel an order that has not reached Tally yet. */
+  async function cancelOrder(id: string, num: string) {
+    const reason = prompt(`Cancel order ${num}? Reason:`);
+    if (reason === null) return;
+    try {
+      await apiFetch(`/v1/vouchers/${id}/cancel`, { method: "POST", body: JSON.stringify({ reason }) }, token);
+      onToast(`Cancelled ${num}.`);
+      onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Cancel failed");
     }
   }
 
@@ -491,6 +506,15 @@ export function DirectoryTab({
                     <td className="px-3 py-2 text-right font-mono font-semibold">{fmtINR(v.net_amount)}</td>
                     <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
                       <div className="flex flex-wrap items-center gap-1">
+                        {v.voucher_type === "SALES_ORDER" && v.sync_status !== "SYNCED" && v.workflow_state !== "CANCELLED" && (
+                          <button
+                            title="Cancel this order (only before it reaches Tally)"
+                            onClick={() => void cancelOrder(v.id, v.voucher_number)}
+                            className="rounded border border-rose-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
+                          >
+                            Cancel
+                          </button>
+                        )}
                         {onPrintVoucher && (
                           <button
                             onClick={() => onPrintVoucher(v.id)}
@@ -553,6 +577,7 @@ export function DirectoryTab({
                           ["Days Since Last Order", `${p.days_since_order}d`],
                           ["Geofence Radius", `${p.geo_radius_m}m`],
                           ["Tally", tallyStatusText(p.tally_status, p.tally_error)],
+                          ["Credit hold", p.credit_hold ? `Yes${p.credit_hold_note ? ` (${p.credit_hold_note})` : ""}` : "No"],
                         ],
                         edit: {
                           kind: "parties",
@@ -566,6 +591,8 @@ export function DirectoryTab({
                             { key: "area_name", label: "Area / beat (OrderBeat only)", value: p.area_name },
                             { key: "price_list", label: "Price list (OrderBeat only)", value: p.price_list || "" },
                             { key: "shop_type", label: "Shop type (OrderBeat only)", value: p.shop_type || "" },
+                            { key: "owner_group", label: "Owner group (linked shops share credit)", value: p.owner_group || "" },
+                            { key: "credit_hold_note", label: "Credit hold note", value: p.credit_hold_note || "" },
                           ],
                         },
                       })

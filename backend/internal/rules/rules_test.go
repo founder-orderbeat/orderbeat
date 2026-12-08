@@ -50,3 +50,17 @@ func TestGSTAndSchemeAndFEFOAndCredit(t *testing.T) {
 		t.Fatalf("expected credit gate trigger, got req=%v code=%s", reqAppr, code)
 	}
 }
+
+func TestBestSchemeByValue(t *testing.T) {
+	slabs := []SchemeSlab{
+		{Code: "B10G1", MinBoxes: 10, FreeBoxes: 1},
+		{Code: "B12D5", MinBoxes: 12, DiscountPct: 5}, // 0.6 box of value at 12
+		{Code: "B12G2", MinBoxes: 12, FreeBoxes: 2},
+	}
+	if got := EvaluateScheme(12, slabs).AppliedCode; got != "B12G2" {
+		t.Fatalf("best slab = %s", got)
+	}
+	if got := EvaluateScheme(12, slabs[:2]).AppliedCode; got != "B10G1" {
+		t.Fatalf("1 free box beats 5%% of 12 boxes, got %s", got)
+	}
+}
