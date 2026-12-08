@@ -132,3 +132,37 @@ func (l Ladder) ParseQtyText(text string) float64 {
 	}
 	return round4(math.Abs(total))
 }
+
+// CompoundChain describes a ladder of three or more units as Tally compound
+// units, innermost first, e.g. for Pcs < Box(12) < Case(144):
+//
+//	Box of 12 Pcs            (first Box, second Pcs, conversion 12)
+//	Case of 12 Box of 12 Pcs (first Case, second "Box of 12 Pcs", conversion 12)
+//
+// and returns the outermost name, which becomes the item's BASEUNITS. A
+// compound master that already exists with the same parts (masters, keyed by
+// lower-case name) is reused under its own name instead of being duplicated.
+// Ladders of one or two units return no chain.
+func (l Ladder) CompoundChain(masters map[string]TallyUnit) ([]TallyUnit, string) {
+	if len(l.Units) < 3 {
+		return nil, ""
+	}
+	// l.Units is largest first; build from the smallest up.
+	inner := l.Units[len(l.Units)-1].Name
+	innerFactor := l.Units[len(l.Units)-1].Factor
+	var chain []TallyUnit
+	for i := len(l.Units) - 2; i >= 0; i-- {
+		u := l.Units[i]
+		conv := round4(u.Factor / innerFactor)
+		cu := TallyUnit{Name: fmt.Sprintf("%s of %s %s", u.Name, trimNum(conv), inner), First: u.Name, Second: inner, Conversion: conv}
+		for _, m := range masters {
+			if !m.IsSimple && strings.EqualFold(m.First, cu.First) && strings.EqualFold(m.Second, cu.Second) && round4(m.Conversion) == conv {
+				cu.Name = m.Name
+				break
+			}
+		}
+		chain = append(chain, cu)
+		inner, innerFactor = cu.Name, u.Factor
+	}
+	return chain, inner
+}

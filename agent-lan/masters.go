@@ -37,6 +37,17 @@ type OutboxMaster struct {
 	Rate        float64  `json:"rate"`
 	RateUnit    string   `json:"rate_unit"`
 	Units       []string `json:"units"`
+	// CompoundUnits are created in order (innermost first) before an item with
+	// three or more units; BaseUnit is then the last of them.
+	CompoundUnits []CompoundUnit `json:"compound_units"`
+}
+
+// CompoundUnit is a Tally compound unit such as "Box of 12 Pcs".
+type CompoundUnit struct {
+	Name       string  `json:"name"`
+	First      string  `json:"first"`
+	Second     string  `json:"second"`
+	Conversion float64 `json:"conversion"`
 }
 
 // isAlter reports an edit of a master that already exists in Tally.
@@ -123,6 +134,18 @@ func BuildUnitMasterXML(name, companyName string) string {
             <NAME>%s</NAME>
             <ISSIMPLEUNIT>Yes</ISSIMPLEUNIT>
           </UNIT>`, esc(name), esc(name)))
+}
+
+// BuildCompoundUnitMasterXML creates a compound unit: 1 First = Conversion Second.
+func BuildCompoundUnitMasterXML(u CompoundUnit, companyName string) string {
+	return wrapMasterImport(companyName, fmt.Sprintf(`
+          <UNIT NAME="%s" ACTION="Create">
+            <NAME>%s</NAME>
+            <ISSIMPLEUNIT>No</ISSIMPLEUNIT>
+            <BASEUNITS>%s</BASEUNITS>
+            <ADDITIONALUNITS>%s</ADDITIONALUNITS>
+            <CONVERSION>%s</CONVERSION>
+          </UNIT>`, esc(u.Name), esc(u.Name), esc(u.First), esc(u.Second), num(u.Conversion)))
 }
 
 // BuildStockGroupMasterXML creates a stock group under Primary.
@@ -259,6 +282,14 @@ func pushMasters(cfg Config, masters []OutboxMaster) bool {
 				if err := ensureMasterPrereq(cfg, BuildUnitMasterXML(u, cfg.CompanyName), "unit:"+strings.ToLower(u), done); err != nil {
 					log.Printf("[AGENT_LAN] Tally unreachable while creating masters: %v", err)
 					return false
+				}
+			}
+			if !m.isAlter() {
+				for _, c := range m.CompoundUnits {
+					if err := ensureMasterPrereq(cfg, BuildCompoundUnitMasterXML(c, cfg.CompanyName), "unit:"+strings.ToLower(c.Name), done); err != nil {
+						log.Printf("[AGENT_LAN] Tally unreachable while creating masters: %v", err)
+						return false
+					}
 				}
 			}
 			if g := strings.TrimSpace(m.Parent); g != "" && !strings.EqualFold(g, "Primary") {

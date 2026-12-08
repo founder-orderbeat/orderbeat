@@ -67,3 +67,14 @@ func TestAlterUsesTallyName(t *testing.T) {
 		t.Fatalf("alter must not touch units or back-date tax:\n%s", it)
 	}
 }
+
+func TestCompoundUnitMasterXML(t *testing.T) {
+	x := BuildCompoundUnitMasterXML(CompoundUnit{Name: "Case of 12 Box of 12 Pcs", First: "Case", Second: "Box of 12 Pcs", Conversion: 12}, "Acme")
+	mustWellFormed(t, x)
+	for _, want := range []string{`NAME="Case of 12 Box of 12 Pcs" ACTION="Create"`, "<ISSIMPLEUNIT>No</ISSIMPLEUNIT>",
+		"<BASEUNITS>Case</BASEUNITS>", "<ADDITIONALUNITS>Box of 12 Pcs</ADDITIONALUNITS>", "<CONVERSION>12</CONVERSION>"} {
+		if !strings.Contains(x, want) {
+			t.Fatalf("missing %q in\n%s", want, x)
+		}
+	}
+}

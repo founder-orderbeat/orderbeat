@@ -37,6 +37,12 @@ an item with an alternate unit, a weight-based item, and at least two customers.
 - [ ] New item appears with base + alternate unit, HSN, GST rate (CGST/SGST/IGST)
       and the standard selling price.
 - [ ] Stock group that does not exist in Tally is created first.
+- [ ] Item with three units (e.g. Pcs, Box = 12 Pcs, Case = 12 Box) created from
+      OrderBeat: Tally gets "Box of 12 Pcs" and "Case of 12 Box of 12 Pcs" as
+      compound units and the item's base unit is the Case compound. An order for
+      1 Case 3 Box 5 Pcs shows the right quantity, and the rate per Box is right.
+- [ ] Same three-unit item when "Box of 12 Pcs" already exists in Tally under
+      another name: the existing unit is reused, not duplicated.
 - [ ] Creating a customer whose name already exists in Tally links it (no
       duplicate, status turns "In Tally").
 - [ ] Order for a new customer waits in the outbox, then posts after the customer

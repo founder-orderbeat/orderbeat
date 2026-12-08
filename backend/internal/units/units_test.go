@@ -1,6 +1,7 @@
 package units
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/orderbeat/backend-api/backend/internal/money"
@@ -101,5 +102,35 @@ func TestParseQtyText(t *testing.T) {
 		if got := l.ParseQtyText(in); got != want {
 			t.Errorf("ParseQtyText(%q) = %v, want %v", in, got, want)
 		}
+	}
+}
+
+func TestCompoundChain(t *testing.T) {
+	l := New("Pcs", Unit{Name: "Box", Factor: 12}, Unit{Name: "Case", Factor: 144})
+	chain, top := l.CompoundChain(nil)
+	if len(chain) != 2 || chain[0].Name != "Box of 12 Pcs" || chain[1].Name != "Case of 12 Box of 12 Pcs" || top != chain[1].Name ||
+		chain[1].Second != "Box of 12 Pcs" || chain[1].Conversion != 12 {
+		t.Fatalf("chain: %+v top %q", chain, top)
+	}
+	// Tally already has the inner unit under its own name: reuse it.
+	masters := map[string]TallyUnit{"box of 12 nos": {Name: "Box of 12 Nos", First: "Box", Second: "Pcs", Conversion: 12}}
+	chain, top = l.CompoundChain(masters)
+	if chain[0].Name != "Box of 12 Nos" || chain[1].Second != "Box of 12 Nos" || top != "Case of 12 Box of 12 Nos" {
+		t.Fatalf("reuse: %+v top %q", chain, top)
+	}
+	// The chain reads back into the same ladder, and Tally quantities are in Cases.
+	m := map[string]TallyUnit{}
+	for _, c := range chain {
+		m[strings.ToLower(c.Name)] = c
+	}
+	back := FromTally(TallyItemUnits{BaseUnits: top}, m)
+	if len(back.Units) != 3 || back.Units[0].Factor != 144 {
+		t.Fatalf("round trip: %+v", back)
+	}
+	if got := back.TallyQty(162, top, m); got != "1.125 Case" {
+		t.Fatalf("tally qty %q", got)
+	}
+	if c, _ := New("Pcs", Unit{Name: "Box", Factor: 12}).CompoundChain(nil); c != nil {
+		t.Fatal("two units need no compound")
 	}
 }

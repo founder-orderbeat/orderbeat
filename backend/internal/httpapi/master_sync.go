@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/orderbeat/backend-api/backend/internal/auth"
 	"github.com/orderbeat/backend-api/backend/internal/db"
+	"github.com/orderbeat/backend-api/backend/internal/units"
 )
 
 // Master sync (roadmap item 3): customers and items created in OrderBeat are
@@ -59,6 +60,9 @@ type outboxMaster struct {
 	Rate        float64  `json:"rate,omitempty"` // standard selling price per RateUnit
 	RateUnit    string   `json:"rate_unit,omitempty"`
 	Units       []string `json:"units,omitempty"` // simple units to create first if missing
+	// Compound units to create, innermost first, for items with three or more
+	// units; BaseUnit is then the outermost one ("Case of 12 Box of 12 Pcs").
+	CompoundUnits []units.TallyUnit `json:"compound_units,omitempty"`
 }
 
 // loadPendingMasters returns masters waiting for Tally: customers first, then
@@ -136,6 +140,21 @@ func loadPendingMasters(ctx context.Context, tx pgx.Tx, companyID string) ([]out
 		m.BaseUnit = info.Ladder.Base
 		m.RateUnit = info.RateUnit
 		m.Units = []string{info.Ladder.Base}
+		// Three or more units: Tally holds them as one compound base unit.
+		if m.TallyName == "" && len(info.Ladder.Units) >= 3 {
+			masters, err := loadTallyUnits(ctx, tx, companyID)
+			if err != nil {
+				return nil, err
+			}
+			chain, top := info.Ladder.CompoundChain(masters)
+			m.CompoundUnits, m.BaseUnit = chain, top
+			m.Units = nil
+			for _, u := range info.Ladder.Units {
+				m.Units = append(m.Units, u.Name)
+			}
+			out = append(out, m)
+			continue
+		}
 		// Tally items carry a base unit and at most one alternate unit. Use the
 		// rate unit (usually Box) when it differs from the base, else the largest.
 		alt := info.Ladder.Units[0]
@@ -239,6 +258,11 @@ func (s *Server) handleMasterAck(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		}
+		if table == "stock_items" && tallyName == "" {
+			if err := recordCompoundUnits(r.Context(), tx, companyID, in.ID); err != nil {
+				return err
+			}
+		}
 		if err := markMasterSyncedToTally(r.Context(), tx, table, in.ID, in.ChangedAt); err != nil {
 			return err
 		}
@@ -320,4 +344,35 @@ func newCustomerStatus(ctx context.Context, tx pgx.Tx, companyID, role string) s
 		return tallyNeedsApproval
 	}
 	return tallyPending
+}
+
+// recordCompoundUnits remembers the compound units a new item was created with
+// in Tally, so quantities are written back in that unit.
+func recordCompoundUnits(ctx context.Context, tx pgx.Tx, companyID, itemID string) error {
+	info, err := loadItemUnits(ctx, tx, itemID)
+	if err != nil || len(info.Ladder.Units) < 3 {
+		return err
+	}
+	masters, err := loadTallyUnits(ctx, tx, companyID)
+	if err != nil {
+		return err
+	}
+	chain, top := info.Ladder.CompoundChain(masters)
+	for _, u := range info.Ladder.Units {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO tally_units (company_id, name, is_simple) VALUES ($1,$2,TRUE) ON CONFLICT (company_id, name) DO NOTHING
+		`, companyID, u.Name); err != nil {
+			return err
+		}
+	}
+	for _, c := range chain {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO tally_units (company_id, name, is_simple, first_unit, second_unit, conversion)
+			VALUES ($1,$2,FALSE,$3,$4,$5) ON CONFLICT (company_id, name) DO NOTHING
+		`, companyID, c.Name, c.First, c.Second, c.Conversion); err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(ctx, `UPDATE stock_items SET tally_base_units = $2 WHERE id = $1`, itemID, top)
+	return err
 }
