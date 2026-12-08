@@ -16,7 +16,18 @@ const PAGE_SIZE = 25;
  * One list page of the sales area: Orders (orders + invoices), Payments,
  * Customers or Items. All four share loading, the voucher drawer and printing.
  */
-export function DirectoryPage({ title, subtitle, tabs }: { title: string; subtitle: string; tabs: DirTab[] }) {
+export function DirectoryPage({
+  title,
+  subtitle,
+  tabs,
+  extras,
+}: {
+  title: string;
+  subtitle: string;
+  tabs: DirTab[];
+  /** More sections for this page below the list (e.g. outlet health on Customers). */
+  extras?: (ctx: { token: string; role: string; toast: (m: string) => void }) => React.ReactNode;
+}) {
   const router = useRouter();
   const { session, loading } = useAuth();
   const [dateFrom, setDateFrom] = useState("");
@@ -207,10 +218,10 @@ export function DirectoryPage({ title, subtitle, tabs }: { title: string; subtit
             </div>
           </div>
 
-          {vouchers.length > 0 && (
+          {vouchers.length > 0 && tabs.some((t) => t === "orders" || t === "invoices" || t === "receipts") && (
             <div className="rounded-2xl border border-slate-200 bg-white p-4 text-xs shadow-xs">
               <div className="mb-2 font-bold text-brand-navy">
-                Inspect Line-Item Voucher Details (GST Splits, FEFO, IRN &amp; Print View)
+                Recent documents: open one for its lines, GST and print view
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {vouchers.slice(0, 12).map((v) => (
@@ -225,6 +236,7 @@ export function DirectoryPage({ title, subtitle, tabs }: { title: string; subtit
               </div>
             </div>
           )}
+          {extras?.({ token: session.access_token, role: session.role, toast: showToast })}
         </div>
       )}
 

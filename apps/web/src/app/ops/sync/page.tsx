@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
 import { SyncCenterTab, SyncHaltState } from "@/components/ops/SyncAndAiTabs";
 import { TallyAddonSection } from "@/components/ops/TallyAddonSection";
+import { HistoryImportSection } from "@/components/field/V1Sections";
 import { useAuth } from "@/lib/auth-context";
 import { firstLoadError, LoadErrorBanner } from "@/components/LoadErrorBanner";
 import { apiFetch, SyncConflict, SyncDLQItem, Watermark } from "@/lib/api";
@@ -84,6 +85,11 @@ export default function OpsSyncPage() {
       {session && (
         <div className="mt-4">
           <TallyAddonSection token={session.access_token} workspaceCode={session.workspace_code} onToast={showToast} />
+        </div>
+      )}
+      {session && ["ADMIN", "ACCOUNTANT"].includes(session.role) && (
+        <div className="mt-4">
+          <HistoryImportSection token={session.access_token} role={session.role} toast={showToast} />
         </div>
       )}
       {toast && (
