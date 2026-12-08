@@ -186,3 +186,12 @@ Results and history
 - [ ] Sync Center → Tally add-on lists each run (automatic / Sync Now), counts, and per-record
       results with Tally's reasons; status shows Online and the installed version.
 - [ ] A run cut short (Tally closed mid-run) shows as Abandoned on the next start.
+
+## Demo workspace (ff0be83)
+- [ ] After deploy + migration 026: super-admin → Onboard tenants → Reset demo; toast shows counts; DEMO appears in tenant list.
+- [ ] Signed out, sign-in page → "Try the demo" → each of the 6 people opens; demo banner shows; Overview, Orders, Payments, Customers have data dated to this month.
+- [ ] As Meera (admin): two orders wait for approval; approving works. Adding a user, revoking a device, Tally add-on settings → "not available in the demo workspace".
+- [ ] As Amit (field rep): today's plan has suggestions; placing an order works.
+- [ ] Requesting an OTP for +91-00000-00001 on the normal sign-in is refused with the demo message.
+- [ ] Next morning: data rebuilt, earlier test orders gone, visitors signed out.
+- [ ] Phone width: /sandbox cards and the demo banner fit.
