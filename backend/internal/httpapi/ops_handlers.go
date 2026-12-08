@@ -230,8 +230,9 @@ func (s *Server) handleListBatches(w http.ResponseWriter, r *http.Request, claim
 			       COALESCE(sb.expiry_date::text, ''), sb.available_boxes, sb.reserved_boxes
 			FROM stock_batches sb
 			JOIN stock_items si ON si.id = sb.item_id
+			WHERE sb.company_id = $1
 			ORDER BY sb.expiry_date ASC NULLS LAST
-		`)
+		`, claims.CompanyID)
 		if err != nil {
 			return err
 		}
@@ -265,8 +266,10 @@ func (s *Server) handleListAliases(w http.ResponseWriter, r *http.Request, claim
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(r.Context(), `
 			SELECT id::text, entity_type, canonical_code, alias_name, source_system, confidence_score
-			FROM master_aliases ORDER BY entity_type, alias_name
-		`)
+			FROM master_aliases
+			WHERE master_aliases.company_id = $1
+			ORDER BY entity_type, alias_name
+		`, claims.CompanyID)
 		if err != nil {
 			return err
 		}
@@ -1026,8 +1029,10 @@ func (s *Server) handleListExpenses(w http.ResponseWriter, r *http.Request, clai
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(r.Context(), `
 			SELECT id::text, user_id::text, category, amount, COALESCE(notes,''), approval_state
-			FROM field_expenses ORDER BY created_at DESC LIMIT 50
-		`)
+			FROM field_expenses
+			WHERE field_expenses.company_id = $1
+			ORDER BY created_at DESC LIMIT 50
+		`, claims.CompanyID)
 		if err != nil {
 			return err
 		}
@@ -1227,11 +1232,11 @@ func (s *Server) handleAnalyticsSummary(w http.ResponseWriter, r *http.Request, 
 			return err
 		}
 		if canManageSync(claims) {
-			if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM sync_conflicts WHERE resolution_status = 'OPEN'`).Scan(&openConflicts); err != nil {
+			if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM sync_conflicts WHERE sync_conflicts.company_id = $1 AND resolution_status = 'OPEN'`, claims.CompanyID).Scan(&openConflicts); err != nil {
 				return err
 			}
 			// Anything not yet RESOLVED still needs attention: FAILED_DLQ and RETRY_QUEUED.
-			if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM sync_dlq WHERE status <> 'RESOLVED'`).Scan(&unresolvedDLQ); err != nil {
+			if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM sync_dlq WHERE sync_dlq.company_id = $1 AND status <> 'RESOLVED'`, claims.CompanyID).Scan(&unresolvedDLQ); err != nil {
 				return err
 			}
 		}

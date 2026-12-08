@@ -589,8 +589,10 @@ func (s *Server) renewLicenseTx(r *http.Request, tx pgx.Tx, companyID string, da
 	var curExp time.Time
 	err := tx.QueryRow(r.Context(), `
 		SELECT deployment_mode, plan_tier, max_companies, max_active_users, entitlements, ai_key_mode, grace_period_days, expires_at
-		FROM tenant_licenses ORDER BY created_at DESC LIMIT 1
-	`).Scan(&p.DeploymentMode, &p.PlanTier, &p.MaxCompanies, &p.MaxActiveUsers, &entJSON, &p.AIKeyMode, &p.GracePeriodDays, &curExp)
+		FROM tenant_licenses
+			WHERE tenant_licenses.company_id = $1
+			ORDER BY created_at DESC LIMIT 1
+	`, companyID).Scan(&p.DeploymentMode, &p.PlanTier, &p.MaxCompanies, &p.MaxActiveUsers, &entJSON, &p.AIKeyMode, &p.GracePeriodDays, &curExp)
 	if err == nil {
 		_ = json.Unmarshal(entJSON, &p.Entitlements)
 		if curExp.After(base) {
@@ -646,9 +648,11 @@ func (s *Server) handleAdminBilling(w http.ResponseWriter, r *http.Request, clai
 		if err := tx.QueryRow(r.Context(), `SELECT ai_credit_balance, wa_credit_balance, COALESCE(trial_ends_at::text,'') FROM companies WHERE id = $1`, claims.CompanyID).Scan(&aiBal, &waBal, &trialEnds); err != nil {
 			return err
 		}
-		_ = tx.QueryRow(r.Context(), `SELECT COALESCE(sum(credits_used),0) FROM ai_usage_ledger WHERE created_at >= NOW() - INTERVAL '30 days'`).Scan(&aiUsed30)
-		_ = tx.QueryRow(r.Context(), `SELECT COALESCE(sum(credits_used),0) FROM wa_usage_ledger WHERE created_at >= NOW() - INTERVAL '30 days'`).Scan(&waUsed30)
-		rows, err := tx.Query(r.Context(), `SELECT credit_type, credits, amount_inr::float8, source, created_at::text FROM credit_pack_ledger ORDER BY created_at DESC LIMIT 50`)
+		_ = tx.QueryRow(r.Context(), `SELECT COALESCE(sum(credits_used),0) FROM ai_usage_ledger WHERE ai_usage_ledger.company_id = $1 AND created_at >= NOW() - INTERVAL '30 days'`, claims.CompanyID).Scan(&aiUsed30)
+		_ = tx.QueryRow(r.Context(), `SELECT COALESCE(sum(credits_used),0) FROM wa_usage_ledger WHERE wa_usage_ledger.company_id = $1 AND created_at >= NOW() - INTERVAL '30 days'`, claims.CompanyID).Scan(&waUsed30)
+		rows, err := tx.Query(r.Context(), `SELECT credit_type, credits, amount_inr::float8, source, created_at::text FROM credit_pack_ledger
+			WHERE credit_pack_ledger.company_id = $1
+			ORDER BY created_at DESC LIMIT 50`, claims.CompanyID)
 		if err != nil {
 			return err
 		}
@@ -989,7 +993,9 @@ func (s *Server) handleSuperAdminTCPBuilds(w http.ResponseWriter, r *http.Reques
 	for _, t := range tenants {
 		ch := "STABLE"
 		_ = s.Store.WithTenantTx(r.Context(), t.ID, func(tx pgx.Tx) error {
-			_ = tx.QueryRow(r.Context(), `SELECT ota_channel FROM tenant_licenses ORDER BY created_at DESC LIMIT 1`).Scan(&ch)
+			_ = tx.QueryRow(r.Context(), `SELECT ota_channel FROM tenant_licenses
+			WHERE tenant_licenses.company_id = $1
+			ORDER BY created_at DESC LIMIT 1`, t.ID).Scan(&ch)
 			return nil
 		})
 		channels[ch]++
@@ -1084,7 +1090,9 @@ func selectTCPBuildForTenant(companyID, tenantChannel string, builds []tcpBuildD
 func (s *Server) respondLatestTDL(w http.ResponseWriter, r *http.Request, companyID, downloadPrefix string) {
 	channel := "STABLE"
 	_ = s.Store.WithTenantTx(r.Context(), companyID, func(tx pgx.Tx) error {
-		_ = tx.QueryRow(r.Context(), `SELECT ota_channel FROM tenant_licenses ORDER BY created_at DESC LIMIT 1`).Scan(&channel)
+		_ = tx.QueryRow(r.Context(), `SELECT ota_channel FROM tenant_licenses
+			WHERE tenant_licenses.company_id = $1
+			ORDER BY created_at DESC LIMIT 1`, companyID).Scan(&channel)
 		return nil
 	})
 	rows, err := s.Store.Pool.Query(r.Context(), `SELECT `+tcpCols+` FROM tcp_builds WHERE channel <> 'REVOKED' ORDER BY created_at DESC LIMIT 50`)

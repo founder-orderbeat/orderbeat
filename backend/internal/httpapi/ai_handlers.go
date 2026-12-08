@@ -68,8 +68,10 @@ func (s *Server) handleAIProposals(w http.ResponseWriter, r *http.Request, claim
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(r.Context(), `
 			SELECT id::text, proposal_type, workflow_state, source_prompt, confidence_score, proposed_payload
-			FROM ai_draft_proposals ORDER BY created_at DESC LIMIT 50
-		`)
+			FROM ai_draft_proposals
+			WHERE ai_draft_proposals.company_id = $1
+			ORDER BY created_at DESC LIMIT 50
+		`, claims.CompanyID)
 		if err != nil {
 			return err
 		}
@@ -138,8 +140,10 @@ func (s *Server) handleAIUsage(w http.ResponseWriter, r *http.Request, claims *a
 		_ = tx.QueryRow(r.Context(), `SELECT ai_credit_balance FROM companies WHERE id = $1`, claims.CompanyID).Scan(&bal)
 		rows, err := tx.Query(r.Context(), `
 			SELECT operation_type, model_id, credits_used, balance_after, created_at::text
-			FROM ai_usage_ledger ORDER BY id DESC LIMIT 25
-		`)
+			FROM ai_usage_ledger
+			WHERE ai_usage_ledger.company_id = $1
+			ORDER BY id DESC LIMIT 25
+		`, claims.CompanyID)
 		if err != nil {
 			return err
 		}

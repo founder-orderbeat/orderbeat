@@ -57,8 +57,10 @@ func (s *Server) handleTerritories(w http.ResponseWriter, r *http.Request, claim
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(r.Context(), `
 			SELECT id::text, city_name, area_name, COALESCE(assigned_rep_id::text,''), COALESCE(default_van_label,'')
-			FROM territories ORDER BY city_name, area_name
-		`)
+			FROM territories
+			WHERE territories.company_id = $1
+			ORDER BY city_name, area_name
+		`, claims.CompanyID)
 		if err != nil {
 			return err
 		}
@@ -124,8 +126,10 @@ func (s *Server) handleVans(w http.ResponseWriter, r *http.Request, claims *auth
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(r.Context(), `
 			SELECT id::text, van_label, vehicle_number, tally_godown_name, COALESCE(driver_user_id::text,''), status
-			FROM vans_godowns ORDER BY van_label
-		`)
+			FROM vans_godowns
+			WHERE vans_godowns.company_id = $1
+			ORDER BY van_label
+		`, claims.CompanyID)
 		if err != nil {
 			return err
 		}
@@ -201,8 +205,9 @@ func (s *Server) handleRoutes(w http.ResponseWriter, r *http.Request, claims *au
 			FROM routes rt
 			LEFT JOIN users u ON u.id = rt.rep_user_id
 			LEFT JOIN vans_godowns vg ON vg.id = rt.van_id
+			WHERE rt.company_id = $1
 			ORDER BY rt.route_name
-		`)
+		`, claims.CompanyID)
 		if err != nil {
 			return err
 		}
@@ -326,8 +331,10 @@ func (s *Server) handleListIRNs(w http.ResponseWriter, r *http.Request, claims *
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(r.Context(), `
 			SELECT id::text, voucher_id::text, irn_hash, status, generated_at::text
-			FROM invoice_irn_records ORDER BY generated_at DESC LIMIT 50
-		`)
+			FROM invoice_irn_records
+			WHERE invoice_irn_records.company_id = $1
+			ORDER BY generated_at DESC LIMIT 50
+		`, claims.CompanyID)
 		if err != nil {
 			return err
 		}

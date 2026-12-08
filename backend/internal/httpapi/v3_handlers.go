@@ -229,8 +229,10 @@ func (s *Server) handleListLaunches(w http.ResponseWriter, r *http.Request, clai
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(r.Context(), `
 			SELECT lc.id::text, si.name, lc.starts_on::text, lc.ends_on::text
-			FROM launch_campaigns lc JOIN stock_items si ON si.id = lc.item_id ORDER BY lc.starts_on DESC LIMIT 20
-		`)
+			FROM launch_campaigns lc JOIN stock_items si ON si.id = lc.item_id
+			WHERE lc.company_id = $1
+			ORDER BY lc.starts_on DESC LIMIT 20
+		`, claims.CompanyID)
 		if err != nil {
 			return err
 		}
@@ -627,8 +629,8 @@ func (s *Server) handleDataQuality(w http.ResponseWriter, r *http.Request, claim
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(r.Context(), `
 			SELECT id::text, name, area_name, COALESCE(phone,''), COALESCE(gstin,''), geo_lat::float8, geo_lng::float8
-			FROM parties WHERE is_active
-		`)
+			FROM parties WHERE parties.company_id = $1 AND is_active
+		`, claims.CompanyID)
 		if err != nil {
 			return err
 		}
@@ -641,7 +643,9 @@ func (s *Server) handleDataQuality(w http.ResponseWriter, r *http.Request, claim
 		}
 		rows.Close()
 		issues = findShopIssues(shops)
-		ir, err := tx.Query(r.Context(), `SELECT id::text, name FROM stock_items ORDER BY name`)
+		ir, err := tx.Query(r.Context(), `SELECT id::text, name FROM stock_items
+			WHERE stock_items.company_id = $1
+			ORDER BY name`, claims.CompanyID)
 		if err != nil {
 			return err
 		}
@@ -707,8 +711,8 @@ func (s *Server) handleStockingAdvice(w http.ResponseWriter, r *http.Request, cl
 			SELECT si.id::text, si.name, COALESCE(d.per_day,0),
 			       COALESCE((SELECT SUM(available_boxes - reserved_boxes) FROM stock_batches sb WHERE sb.item_id = si.id), 0)::float8
 			FROM stock_items si LEFT JOIN daily d ON d.item_id = si.id
-			WHERE d.per_day > 0
-		`)
+			WHERE si.company_id = $1 AND d.per_day > 0
+		`, claims.CompanyID)
 		if err != nil {
 			return err
 		}
@@ -769,7 +773,7 @@ func (s *Server) handleFestivals(w http.ResponseWriter, r *http.Request, claims 
 			return
 		}
 		err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
-			if _, err := tx.Exec(r.Context(), `DELETE FROM festival_calendar`); err != nil {
+			if _, err := tx.Exec(r.Context(), `DELETE FROM festival_calendar WHERE festival_calendar.company_id = $1`, claims.CompanyID); err != nil {
 				return err
 			}
 			for _, f := range in {
@@ -793,7 +797,9 @@ func (s *Server) handleFestivals(w http.ResponseWriter, r *http.Request, claims 
 	}
 	out := []fest{}
 	_ = s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(r.Context(), `SELECT name, starts_on::text, ends_on::text FROM festival_calendar ORDER BY starts_on`)
+		rows, err := tx.Query(r.Context(), `SELECT name, starts_on::text, ends_on::text FROM festival_calendar
+			WHERE festival_calendar.company_id = $1
+			ORDER BY starts_on`, claims.CompanyID)
 		if err != nil {
 			return err
 		}
@@ -868,9 +874,9 @@ func (s *Server) handleDevicesAtRisk(w http.ResponseWriter, r *http.Request, cla
 		rows, err := tx.Query(r.Context(), `
 			SELECT u.full_name, ud.device_label, ud.pending_items, COALESCE(ud.oldest_pending_at::text,''), COALESCE(ud.last_seen_at::text,'')
 			FROM user_devices ud JOIN users u ON u.id = ud.user_id
-			WHERE ud.pending_items > 0 AND (ud.oldest_pending_at < NOW() - INTERVAL '24 hours' OR ud.last_seen_at < NOW() - INTERVAL '24 hours')
+			WHERE ud.company_id = $1 AND ud.pending_items > 0 AND (ud.oldest_pending_at < NOW() - INTERVAL '24 hours' OR ud.last_seen_at < NOW() - INTERVAL '24 hours')
 			ORDER BY ud.oldest_pending_at NULLS LAST
-		`)
+		`, claims.CompanyID)
 		if err != nil {
 			return err
 		}

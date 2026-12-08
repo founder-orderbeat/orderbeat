@@ -141,7 +141,9 @@ func (s *Server) dispatchAgent(r *http.Request, companyID, method, path string, 
 func (s *Server) latestTDLVersion(ctx context.Context, companyID string) string {
 	channel := "STABLE"
 	_ = s.Store.WithTenantTx(ctx, companyID, func(tx pgx.Tx) error {
-		_ = tx.QueryRow(ctx, `SELECT ota_channel FROM tenant_licenses ORDER BY created_at DESC LIMIT 1`).Scan(&channel)
+		_ = tx.QueryRow(ctx, `SELECT ota_channel FROM tenant_licenses
+			WHERE tenant_licenses.company_id = $1
+			ORDER BY created_at DESC LIMIT 1`, companyID).Scan(&channel)
 		return nil
 	})
 	rows, err := s.Store.Pool.Query(ctx, `SELECT `+tcpCols+` FROM tcp_builds WHERE channel <> 'REVOKED' ORDER BY created_at DESC LIMIT 50`)

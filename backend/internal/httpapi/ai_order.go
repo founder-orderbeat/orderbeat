@@ -65,8 +65,8 @@ func parseCatalogue(ctx context.Context, tx pgx.Tx, companyID string) ([]orderpa
 	cr, err := tx.Query(ctx, `
 		SELECT p.id::text, p.name, COALESCE(array_agg(a.alias_name) FILTER (WHERE a.alias_name IS NOT NULL), '{}')
 		FROM parties p LEFT JOIN master_aliases a ON a.entity_type = 'LEDGER_PARTY' AND a.canonical_code = p.party_code
-		WHERE p.is_active GROUP BY p.id, p.name
-	`)
+		WHERE p.company_id = $1 AND p.is_active GROUP BY p.id, p.name
+	`, companyID)
 	if err != nil {
 		return nil, nil, nil, err
 	}

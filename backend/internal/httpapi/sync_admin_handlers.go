@@ -47,8 +47,8 @@ func loadSyncHaltState(ctx context.Context, pool *pgxpool.Pool, store *db.Store,
 		FROM companies WHERE id = $1
 	`, companyID).Scan(&info.Halted, &info.Code, &info.Reason, &info.Source, &info.HaltedAt)
 	_ = store.WithTenantTx(ctx, companyID, func(tx pgx.Tx) error {
-		_ = tx.QueryRow(ctx, `SELECT count(*) FROM sync_conflicts WHERE resolution_status = 'OPEN'`).Scan(&info.OpenConflict)
-		_ = tx.QueryRow(ctx, `SELECT count(*) FROM sync_dlq WHERE status = 'FAILED_DLQ'`).Scan(&info.FailedDLQ)
+		_ = tx.QueryRow(ctx, `SELECT count(*) FROM sync_conflicts WHERE sync_conflicts.company_id = $1 AND resolution_status = 'OPEN'`, companyID).Scan(&info.OpenConflict)
+		_ = tx.QueryRow(ctx, `SELECT count(*) FROM sync_dlq WHERE sync_dlq.company_id = $1 AND status = 'FAILED_DLQ'`, companyID).Scan(&info.FailedDLQ)
 		return nil
 	})
 	return info
@@ -95,8 +95,10 @@ func (s *Server) handleSyncWatermarks(w http.ResponseWriter, r *http.Request, cl
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(r.Context(), `
 			SELECT stream_name, last_alter_id, COALESCE(filter_hash, ''), updated_at::text
-			FROM sync_stream_watermarks ORDER BY stream_name
-		`)
+			FROM sync_stream_watermarks
+			WHERE sync_stream_watermarks.company_id = $1
+			ORDER BY stream_name
+		`, claims.CompanyID)
 		if err != nil {
 			return err
 		}
@@ -144,8 +146,10 @@ func (s *Server) handleAgentWatermarks(w http.ResponseWriter, r *http.Request) {
 	err := s.Store.WithTenantTx(r.Context(), companyID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(r.Context(), `
 			SELECT stream_name, last_alter_id, COALESCE(filter_hash, ''), updated_at::text
-			FROM sync_stream_watermarks ORDER BY stream_name
-		`)
+			FROM sync_stream_watermarks
+			WHERE sync_stream_watermarks.company_id = $1
+			ORDER BY stream_name
+		`, companyID)
 		if err != nil {
 			return err
 		}
@@ -1191,10 +1195,10 @@ func (s *Server) handleSyncResume(w http.ResponseWriter, r *http.Request, claims
 	}
 	var openConflicts, failedDLQ int
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM sync_conflicts WHERE resolution_status = 'OPEN'`).Scan(&openConflicts); err != nil {
+		if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM sync_conflicts WHERE sync_conflicts.company_id = $1 AND resolution_status = 'OPEN'`, claims.CompanyID).Scan(&openConflicts); err != nil {
 			return err
 		}
-		if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM sync_dlq WHERE status = 'FAILED_DLQ'`).Scan(&failedDLQ); err != nil {
+		if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM sync_dlq WHERE sync_dlq.company_id = $1 AND status = 'FAILED_DLQ'`, claims.CompanyID).Scan(&failedDLQ); err != nil {
 			return err
 		}
 		if openConflicts > 0 || failedDLQ > 0 {
@@ -1243,8 +1247,10 @@ func (s *Server) handleListConflicts(w http.ResponseWriter, r *http.Request, cla
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(r.Context(), `
 			SELECT id::text, app_sync_txn_id, COALESCE(tally_remote_id,''), reason_summary, app_snapshot, tally_snapshot, resolution_status
-			FROM sync_conflicts ORDER BY (resolution_status = 'OPEN') DESC, created_at DESC LIMIT 100
-		`)
+			FROM sync_conflicts
+			WHERE sync_conflicts.company_id = $1
+			ORDER BY (resolution_status = 'OPEN') DESC, created_at DESC LIMIT 100
+		`, claims.CompanyID)
 		if err != nil {
 			return err
 		}
@@ -1332,8 +1338,10 @@ func (s *Server) handleListDLQ(w http.ResponseWriter, r *http.Request, claims *a
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(r.Context(), `
 			SELECT id::text, app_sync_txn_id, error_code, error_detail, COALESCE(suggested_alias,''), retry_count, status
-			FROM sync_dlq ORDER BY (status = 'FAILED_DLQ') DESC, created_at DESC LIMIT 100
-		`)
+			FROM sync_dlq
+			WHERE sync_dlq.company_id = $1
+			ORDER BY (status = 'FAILED_DLQ') DESC, created_at DESC LIMIT 100
+		`, claims.CompanyID)
 		if err != nil {
 			return err
 		}

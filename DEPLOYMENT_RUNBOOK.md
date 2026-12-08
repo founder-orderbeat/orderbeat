@@ -76,6 +76,8 @@ export API_DB_URL OWNER_DB_URL MASTER_DB_URL
 psql "$OWNER_DB_URL" -c 'select current_user;'    # must print orderbeat_owner
 psql "$API_DB_URL" -c "select current_user, row_security_active('users');"   # orderbeat_api | t
 ```
+The API checks this itself at start-up: if its login is not held to row-level security on any table, it stops with `database login ... is not held to row-level security` in `docker logs` instead of serving.
+
 If the first check prints another name, write `OWNER_DB_URL` by hand (same host, port, database and options; user `orderbeat_owner`, password from `~/.orderbeat-owner.env`). If the second prints `f`, the API is not held to the company rules: stop and fix that before anything else.
 
 ### Which migrations are applied

@@ -40,7 +40,9 @@ func (s *Server) handleShelfPhoto(w http.ResponseWriter, r *http.Request, claims
 		if err := tx.QueryRow(r.Context(), `SELECT content_type FROM media_objects WHERE object_key = $1`, in.PhotoKey).Scan(&contentType); err != nil {
 			return errors.New("photo not found")
 		}
-		rows, err := tx.Query(r.Context(), `SELECT id::text, name FROM stock_items ORDER BY name`)
+		rows, err := tx.Query(r.Context(), `SELECT id::text, name FROM stock_items
+			WHERE stock_items.company_id = $1
+			ORDER BY name`, claims.CompanyID)
 		if err != nil {
 			return err
 		}

@@ -71,3 +71,32 @@ func LogAudit(ctx context.Context, tx pgx.Tx, companyID, actorUserID, eventType,
 	`, companyID, actorPtr, eventType, entityType, entityID, string(raw))
 	return err
 }
+
+// TablesWithoutRowSecurity lists tables that have row-level security switched
+// on but that this connection's login is NOT held to: the login owns them
+// without FORCE, is a superuser, has BYPASSRLS, or (on Amazon RDS) is the master
+// account. Any table listed would let one company read another's rows wherever
+// a query relies on the database to keep companies apart.
+func (s *Store) TablesWithoutRowSecurity(ctx context.Context) (login string, tables []string, err error) {
+	if err = s.Pool.QueryRow(ctx, `SELECT current_user`).Scan(&login); err != nil {
+		return "", nil, err
+	}
+	rows, err := s.Pool.Query(ctx, `
+		SELECT c.relname FROM pg_class c
+		WHERE c.relkind = 'r' AND c.relnamespace = 'public'::regnamespace
+		  AND c.relrowsecurity AND NOT row_security_active(c.oid)
+		ORDER BY 1
+	`)
+	if err != nil {
+		return login, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var t string
+		if err := rows.Scan(&t); err != nil {
+			return login, nil, err
+		}
+		tables = append(tables, t)
+	}
+	return login, tables, rows.Err()
+}

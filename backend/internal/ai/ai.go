@@ -593,7 +593,9 @@ func (s *Service) DraftReceiptProposal(ctx context.Context, companyID, userID, p
 		if err := tx.QueryRow(ctx, `
 			SELECT id::text, name FROM parties WHERE LOWER(name) LIKE '%' || LOWER($1) || '%' LIMIT 1
 		`, hint).Scan(&pID, &pName); err != nil {
-			_ = tx.QueryRow(ctx, `SELECT id::text, name FROM parties ORDER BY open_due DESC LIMIT 1`).Scan(&pID, &pName)
+			_ = tx.QueryRow(ctx, `SELECT id::text, name FROM parties
+			WHERE parties.company_id = $1
+			ORDER BY open_due DESC LIMIT 1`, companyID).Scan(&pID, &pName)
 		}
 
 		var invNum string
@@ -659,8 +661,9 @@ func (s *Service) GrowthNudges(ctx context.Context, companyID string) ([]GrowthN
 		var due float64
 		if err := tx.QueryRow(ctx, `
 			SELECT id::text, name, days_since_order, open_due FROM parties
+			WHERE parties.company_id = $1
 			ORDER BY days_since_order DESC, open_due DESC LIMIT 1
-		`).Scan(&pID, &pName, &days, &due); err == nil {
+		`, companyID).Scan(&pID, &pName, &days, &due); err == nil {
 			nudges = append(nudges, GrowthNudge{
 				Type:        "CHURN_REORDER_RADAR",
 				Title:       fmt.Sprintf("Overdue Reorder Recovery (%s · %dd)", pName, days),
@@ -677,8 +680,8 @@ func (s *Service) GrowthNudges(ctx context.Context, companyID string) ([]GrowthN
 		if err := tx.QueryRow(ctx, `
 			SELECT ss.scheme_code, si.name, ss.min_boxes, ss.free_boxes
 			FROM scheme_slabs ss JOIN stock_items si ON si.id = ss.item_id
-			WHERE ss.is_active = TRUE LIMIT 1
-		`).Scan(&schemeCode, &itemName, &minBoxes, &freeBoxes); err == nil {
+			WHERE ss.company_id = $1 AND ss.is_active = TRUE LIMIT 1
+		`, companyID).Scan(&schemeCode, &itemName, &minBoxes, &freeBoxes); err == nil {
 			nudges = append(nudges, GrowthNudge{
 				Type:        "SCHEME_SLAB_UPSELL",
 				Title:       fmt.Sprintf("Scheme Upsell (%s · %s)", itemName, schemeCode),
@@ -722,8 +725,8 @@ func (s *Service) TriageSyncIssues(ctx context.Context, companyID, userID string
 		// Inspect FAILED_DLQ items
 		rows, err := tx.Query(ctx, `
 			SELECT id::text, app_sync_txn_id, error_code, error_detail, COALESCE(suggested_alias, '')
-			FROM sync_dlq WHERE status = 'FAILED_DLQ' LIMIT 10
-		`)
+			FROM sync_dlq WHERE sync_dlq.company_id = $1 AND status = 'FAILED_DLQ' LIMIT 10
+		`, companyID)
 		if err != nil {
 			return err
 		}
@@ -793,9 +796,9 @@ func (s *Service) QueryAnalyticsChart(ctx context.Context, companyID, userID, pr
 			SELECT COALESCE(p.area_name, 'Unassigned'), COALESCE(SUM(v.net_amount), 0)
 			FROM vouchers v
 			LEFT JOIN parties p ON p.id = v.party_id
-			WHERE v.workflow_state = 'COMMITTED'
+			WHERE v.company_id = $1 AND v.workflow_state = 'COMMITTED'
 			GROUP BY 1 ORDER BY 2 DESC
-		`)
+		`, companyID)
 		if err != nil {
 			return err
 		}

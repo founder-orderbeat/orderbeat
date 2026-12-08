@@ -347,8 +347,8 @@ func (s *Server) handleSyncBootstrap(w http.ResponseWriter, r *http.Request, cla
 		pRows, err := tx.Query(r.Context(), `
 			SELECT id::text, party_code, name, city_name, area_name, state_code, credit_limit, open_due, geo_lat, geo_lng, geo_radius_m, tally_status,
 			       COALESCE(price_list,''), COALESCE(shop_type,'')
-			FROM parties WHERE is_active = TRUE ORDER BY name
-		`)
+			FROM parties WHERE parties.company_id = $1 AND is_active = TRUE ORDER BY name
+		`, claims.CompanyID)
 		if err != nil {
 			return err
 		}
@@ -397,8 +397,7 @@ func (s *Server) handleSyncBootstrap(w http.ResponseWriter, r *http.Request, cla
 		priceLists := map[string]map[string]any{}
 		prRows, err := tx.Query(r.Context(), `
 			SELECT r.price_list, si.sku, r.rate::float8, r.discount_pct::float8
-			FROM price_list_rates r JOIN stock_items si ON si.id = r.item_id
-		`)
+			FROM price_list_rates r JOIN stock_items si ON si.id = r.item_id WHERE r.company_id = $1`, claims.CompanyID)
 		if err != nil {
 			return err
 		}
@@ -431,8 +430,8 @@ func (s *Server) handleSyncBootstrap(w http.ResponseWriter, r *http.Request, cla
 		sRows, err := tx.Query(r.Context(), `
 			SELECT si.sku, ss.scheme_code, ss.min_boxes, ss.free_boxes
 			FROM scheme_slabs ss JOIN stock_items si ON si.id = ss.item_id
-			WHERE ss.is_active = TRUE
-		`)
+			WHERE ss.company_id = $1 AND ss.is_active = TRUE
+		`, claims.CompanyID)
 		if err == nil {
 			for sRows.Next() {
 				var sc slabRow
@@ -511,8 +510,10 @@ func (s *Server) handleAgentKeys(w http.ResponseWriter, r *http.Request, claims 
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(r.Context(), `
 			SELECT id::text, label, token_prefix, status, COALESCE(last_seen_at::text,'')
-			FROM agent_credentials ORDER BY created_at DESC
-		`)
+			FROM agent_credentials
+			WHERE agent_credentials.company_id = $1
+			ORDER BY created_at DESC
+		`, claims.CompanyID)
 		if err != nil {
 			return err
 		}

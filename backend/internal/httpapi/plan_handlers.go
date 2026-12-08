@@ -810,7 +810,7 @@ func (s *Server) generateAllPlans(ctx context.Context) {
 	for _, co := range companies {
 		var users []string
 		_ = s.Store.WithTenantTx(ctx, co, func(tx pgx.Tx) error {
-			ur, err := tx.Query(ctx, `SELECT id::text FROM users WHERE status = 'ACTIVE' AND role IN ('FIELD_REP','SALES_MGR')`)
+			ur, err := tx.Query(ctx, `SELECT id::text FROM users WHERE users.company_id = $1 AND status = 'ACTIVE' AND role IN ('FIELD_REP','SALES_MGR')`, co)
 			if err != nil {
 				return err
 			}
@@ -840,7 +840,7 @@ func (s *Server) generateAllPlans(ctx context.Context) {
 // itemAliasNames maps SKU -> other names the item goes by (learned aliases),
 // used by search.
 func itemAliasNames(ctx context.Context, tx pgx.Tx) (map[string][]string, error) {
-	rows, err := tx.Query(ctx, `SELECT canonical_code, alias_name FROM master_aliases WHERE entity_type = 'STOCK_ITEM'`)
+	rows, err := tx.Query(ctx, `SELECT canonical_code, alias_name FROM master_aliases WHERE master_aliases.company_id = NULLIF(current_setting('app.current_company_id', true), '')::uuid AND entity_type = 'STOCK_ITEM'`)
 	if err != nil {
 		return nil, err
 	}
@@ -902,7 +902,9 @@ func addV3Lines(ctx context.Context, tx pgx.Tx, p *PartyPlan, items map[string]p
 	}
 	// 29: batches close to expiry for items this shop buys.
 	var days int
-	_ = tx.QueryRow(ctx, `SELECT near_expiry_days FROM company_policies LIMIT 1`).Scan(&days)
+	_ = tx.QueryRow(ctx, `SELECT near_expiry_days FROM company_policies
+			WHERE company_policies.company_id = NULLIF(current_setting('app.current_company_id', true), '')::uuid
+			LIMIT 1`).Scan(&days)
 	if days <= 0 {
 		days = 45
 	}

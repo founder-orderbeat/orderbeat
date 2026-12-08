@@ -76,8 +76,10 @@ func (s *Server) handlePriceLists(w http.ResponseWriter, r *http.Request, claims
 			SELECT pl.name, COALESCE(pl.description,''),
 			       (SELECT count(*) FROM price_list_rates r WHERE r.price_list = pl.name),
 			       (SELECT count(*) FROM parties p WHERE p.price_list = pl.name)
-			FROM price_lists pl ORDER BY pl.name
-		`)
+			FROM price_lists pl
+			WHERE pl.company_id = $1
+			ORDER BY pl.name
+		`, claims.CompanyID)
 		if err != nil {
 			return err
 		}
@@ -481,8 +483,8 @@ func (s *Server) handleListSubstitutions(w http.ResponseWriter, r *http.Request,
 			SELECT s.id::text, s.absent_user_id::text, a.full_name, s.substitute_user_id::text, b.full_name,
 			       s.from_date::text, s.to_date::text
 			FROM rep_substitutions s JOIN users a ON a.id = s.absent_user_id JOIN users b ON b.id = s.substitute_user_id
-			WHERE s.to_date >= CURRENT_DATE ORDER BY s.from_date
-		`)
+			WHERE s.company_id = $1 AND s.to_date >= CURRENT_DATE ORDER BY s.from_date
+		`, claims.CompanyID)
 		if err != nil {
 			return err
 		}
@@ -611,7 +613,7 @@ func (s *Server) handleHistoryImportStatus(w http.ResponseWriter, r *http.Reques
 	var from, status, note, through string
 	var rows int
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
-		_ = tx.QueryRow(r.Context(), `SELECT count(*) FROM sales_history`).Scan(&rows)
+		_ = tx.QueryRow(r.Context(), `SELECT count(*) FROM sales_history WHERE sales_history.company_id = $1`, claims.CompanyID).Scan(&rows)
 		return tx.QueryRow(r.Context(), `
 			SELECT COALESCE(history_import_from::text,''), COALESCE(history_import_status,''),
 			       COALESCE(history_import_note,''), COALESCE(history_imported_through::text,'')

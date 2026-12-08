@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"net/http"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -26,6 +28,21 @@ func main() {
 		log.Fatalf("[BACKEND_API] failed to connect postgres: %v", err)
 	}
 	defer store.Close()
+
+	// Company data is kept apart by row-level security. Refuse to serve if the
+	// database login is exempt from it (e.g. the RDS master or the tables' owner).
+	if login, open, err := store.TablesWithoutRowSecurity(ctx); err != nil {
+		log.Fatalf("[BACKEND_API] could not check row-level security: %v", err)
+	} else if len(open) > 0 {
+		msg := fmt.Sprintf("[BACKEND_API] database login %q is not held to row-level security on %d table(s) (%s ...); "+
+			"companies' data would not be kept apart. Use the limited app login (orderbeat_api) in DATABASE_URL; see DEPLOYMENT_RUNBOOK.md",
+			login, len(open), strings.Join(open[:min(3, len(open))], ", "))
+		if cfg.IsDev() {
+			log.Print(msg + " [dev: continuing]")
+		} else {
+			log.Fatal(msg)
+		}
+	}
 
 	srv := httpapi.NewServer(cfg, store)
 	srv.StartPlanScheduler(ctx) // builds reps' plans overnight for the morning sync
