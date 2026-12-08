@@ -23,6 +23,8 @@ export interface OrderPreview {
   grandTotal: number;
   freeBoxesTotal: number;
   schemeHints: string[];
+  /** Upsell (item 26): slabs within reach, shown beside the cart, never added to it. */
+  nudges: string[];
   creditWarning: boolean;
 }
 
@@ -48,6 +50,7 @@ export function computeOrderPreview(params: {
   let igstP = 0;
   let freeBoxesTotal = 0;
   const schemeHints: string[] = [];
+  const nudges: string[] = [];
 
   const isIntra =
     !params.companyStateCode ||
@@ -80,6 +83,12 @@ export function computeOrderPreview(params: {
       freeBoxesTotal += matching.free_boxes;
       schemeHints.push(`${matching.scheme_code}: +${matching.free_boxes} Box free on ${l.name}`);
     }
+    const next = params.slabs
+      .filter((s) => s.sku === l.sku && s.min_boxes > schemeBoxes && schemeBoxes >= 0.7 * s.min_boxes)
+      .sort((a, b) => a.min_boxes - b.min_boxes)[0];
+    if (next) {
+      nudges.push(`Add ${next.min_boxes - schemeBoxes} Box of ${l.name} for ${next.free_boxes} Box free (${next.scheme_code})`);
+    }
   }
 
   const totalTaxP = cgstP + sgstP + igstP;
@@ -102,6 +111,7 @@ export function computeOrderPreview(params: {
     grandTotal,
     freeBoxesTotal,
     schemeHints,
+    nudges,
     creditWarning,
   };
 }

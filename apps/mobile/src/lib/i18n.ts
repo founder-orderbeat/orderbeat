@@ -41,6 +41,13 @@ const STRINGS = {
   tabOrder: { en: "Order", hi: "ऑर्डर" },
   tabExpense: { en: "Expense", hi: "खर्च" },
   tabPending: { en: "Pending", hi: "बाकी" },
+  speakOrder: { en: "Speak or type the order (tap 🎤 on the keyboard)", hi: "ऑर्डर बोलें या लिखें (कीबोर्ड पर 🎤 दबाएं)" },
+  readOrder: { en: "Read order", hi: "ऑर्डर पढ़ें" },
+  readNeedsNet: { en: "Reading a spoken order needs internet. Your text is kept; add items by search meanwhile.", hi: "बोले गए ऑर्डर के लिए नेट चाहिए। आपका लिखा सेव है; तब तक खोज से सामान जोड़ें।" },
+  linesAdded: { en: "lines added", hi: "आइटम जोड़े गए" },
+  toPick: { en: "to pick", hi: "चुनने बाकी" },
+  pickItem: { en: "which item?", hi: "कौन सा सामान?" },
+  nextSlab: { en: "Scheme", hi: "स्कीम" },
 } as const;
 
 export type StringKey = keyof typeof STRINGS;

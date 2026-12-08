@@ -78,7 +78,7 @@ export function SyncCenterTab({
         { method: "POST" },
         token
       );
-      onToast(`AI Sync Doctor created ${res.proposals?.length || 0} alias proposal(s).`);
+      onToast(`Sync fix suggestions: ${res.proposals?.length || 0} alias proposal(s).`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Sync triage failed");
     }
@@ -134,7 +134,7 @@ export function SyncCenterTab({
           onClick={runSyncDoctor}
           className="flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700"
         >
-          <Sparkles className="h-3.5 w-3.5" /> AI Sync Doctor Triage
+          <Sparkles className="h-3.5 w-3.5" /> Sync fix suggestions (rules)
         </button>
       </div>
 
@@ -254,21 +254,29 @@ export function AiCopilotTab({
   onRefresh: () => void;
   onToast: (m: string) => void;
 }) {
-  const [prompt, setPrompt] = useState("10 boxes premium tea for Sharma");
-  const [rcpPrompt, setRcpPrompt] = useState("Received 25000 UPI from Sharma Stores against oldest bill");
+  const [prompt, setPrompt] = useState("Sharma General Stores: 2 peti tata tea 500g aur 5 box maggi");
+  const [rcpPrompt, setRcpPrompt] = useState("Sharma General Stores se 25000 UPI mila");
   const [draftResult, setDraftResult] = useState<{
     voucher_id?: string;
-    workflow_state: string;
+    party_name?: string;
+    party_unclear: boolean;
+    party_candidates?: { id: string; name: string }[] | null;
     model_used: string;
     ai_credits_after: number;
-    lines: { item_name: string; boxes: number; scheme_hint: string; est_total_incl_gst: number }[];
+    confidence: number;
+    needs_rep: boolean;
+    lines: { text: string; unclear: boolean; why?: string; confidence: number; candidates?: { id: string; name: string }[] | null }[];
+    priced_lines: { item_name: string; qty_text: string; est_total_incl_gst: number }[] | null;
+    est_total_incl_gst: number;
   } | null>(null);
   const [rcpDraft, setRcpDraft] = useState<{
-    proposal_id: string;
-    party_name: string;
+    party_id?: string;
+    party_name?: string;
+    party_unclear?: boolean;
+    party_candidates?: { id: string; name: string }[] | null;
     amount: number;
     payment_mode: string;
-    agst_ref_number: string;
+    matched_bills?: { voucher_number: string; date: string; balance: number; days_overdue: number }[] | null;
   } | null>(null);
   const [analyticsPrompt, setAnalyticsPrompt] = useState("Compare territory performance");
   const [chartRes, setChartRes] = useState<{
@@ -285,14 +293,53 @@ export function AiCopilotTab({
     try {
       const res = await apiFetch<NonNullable<typeof draftResult>>(
         "/v1/ai/drafts/sales-order",
-        { method: "POST", body: JSON.stringify({ prompt_text: prompt }) },
+        { method: "POST", body: JSON.stringify({ prompt_text: prompt, persist_draft: true }) },
         token
       );
       setDraftResult(res);
-      onToast(`Drafted (${res.workflow_state}) · Credits left: ${res.ai_credits_after}`);
+      onToast(
+        res.needs_rep
+          ? "Some words need you to pick the right item or shop."
+          : `Read with ${res.model_used === "rules" ? "catalogue rules (no credits)" : res.model_used} · credits left ${res.ai_credits_after}`
+      );
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : "AI draft failed");
+    }
+  }
+
+  /** Teach the reader: these words mean this item/shop from now on. */
+  async function learn(text: string, body: { item_id?: string; party_id?: string }) {
+    try {
+      await apiFetch("/v1/ai/corrections", { method: "POST", body: JSON.stringify({ text, ...body }) }, token);
+      onToast(`Learned "${text}". Reading again…`);
+      await draftOrder();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Could not save");
+    }
+  }
+
+  async function recordReceipt() {
+    if (!rcpDraft?.party_id) return;
+    try {
+      const res = await apiFetch<{ voucher_number: string }>(
+        "/v1/receipts",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            party_id: rcpDraft.party_id,
+            amount: rcpDraft.amount,
+            payment_mode: rcpDraft.payment_mode,
+            agst_ref_number: rcpDraft.matched_bills?.[0]?.voucher_number || "ON_ACCOUNT",
+          }),
+        },
+        token
+      );
+      onToast(`Posted receipt ${res.voucher_number}.`);
+      setRcpDraft(null);
+      onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Receipt failed");
     }
   }
 
@@ -304,7 +351,7 @@ export function AiCopilotTab({
         token
       );
       setRcpDraft(res);
-      onToast(`Drafted Agst Ref receipt for ${res.party_name}.`);
+      onToast(res.party_unclear || !res.party_id ? "Which shop? Pick one below." : `Read receipt for ${res.party_name}.`);
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : "AI receipt draft failed");
@@ -365,7 +412,7 @@ export function AiCopilotTab({
         <div className="space-y-3 rounded-xl border border-teal-200 bg-white p-4">
           <div className="flex items-center justify-between">
             <h4 className="text-xs font-bold text-[#0f2744]">
-              Conversational Order Drafter (DRAFT Only Until Approved)
+              Order reader: catalogue rules, AI only when needed
             </h4>
             <span className="rounded bg-teal-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-teal-700">
               AI_DRAFT
@@ -387,16 +434,40 @@ export function AiCopilotTab({
           {draftResult && (
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
               <div className="flex justify-between font-mono text-[11px]">
-                <span>State: {draftResult.workflow_state}</span>
-                <span>Model: {draftResult.model_used}</span>
+                <span>{draftResult.party_name || (draftResult.party_unclear ? "Shop: pick one" : "Shop: not named")}</span>
+                <span>
+                  {draftResult.model_used === "rules" ? "Catalogue rules · no credits" : `Model: ${draftResult.model_used}`} · confidence{" "}
+                  {Math.round(draftResult.confidence * 100)}%
+                </span>
               </div>
-              {draftResult.lines.map((l, i) => (
+              {draftResult.party_unclear &&
+                draftResult.party_candidates?.map((c) => (
+                  <button key={c.id} className="mr-2 mt-1 rounded border border-amber-300 bg-amber-50 px-2 py-0.5" onClick={() => void learn(prompt, { party_id: c.id })}>
+                    {c.name}?
+                  </button>
+                ))}
+              {(draftResult.priced_lines || []).map((l, i) => (
                 <div key={i} className="mt-1.5">
-                  <strong>{l.item_name}</strong> · {l.boxes} Bx ·{" "}
-                  <span className="font-mono">{fmtINR(l.est_total_incl_gst)}</span>
-                  <div className="text-[11px] text-teal-700">{l.scheme_hint}</div>
+                  <strong>{l.item_name}</strong> · {l.qty_text} · <span className="font-mono">{fmtINR(l.est_total_incl_gst)}</span>
                 </div>
               ))}
+              {draftResult.lines
+                .filter((l) => l.unclear)
+                .map((l, i) => (
+                  <div key={`u${i}`} className="mt-1.5 rounded border border-amber-200 bg-amber-50 p-1.5">
+                    <span className="font-semibold">“{l.text}”</span> — {l.why}
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {(l.candidates || []).map((c) => (
+                        <button key={c.id} className="rounded border border-slate-300 bg-white px-2 py-0.5" onClick={() => void learn(l.text, { item_id: c.id })}>
+                          {c.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              {!!draftResult.priced_lines?.length && (
+                <div className="mt-1.5 font-semibold">Estimated total {fmtINR(draftResult.est_total_incl_gst)}</div>
+              )}
               {draftResult.voucher_id && (
                 <button
                   onClick={approveDraft}
@@ -411,7 +482,7 @@ export function AiCopilotTab({
 
         <div className="space-y-3 rounded-xl border border-indigo-200 bg-white p-4">
           <h4 className="text-xs font-bold text-[#0f2744]">
-            Conversational Analytics &amp; Chart Builder
+            Chart builder (rules, no credits)
           </h4>
           <div className="flex gap-2">
             <input
@@ -452,7 +523,7 @@ export function AiCopilotTab({
       <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
         <div className="mb-2 flex items-center justify-between">
           <strong className="text-xs text-emerald-900">
-            Growth, Reorder-Gap &amp; Scheme Upsell Radar
+            Growth tips (rules, no credits)
           </strong>
           <button
             onClick={loadNudges}
@@ -474,7 +545,7 @@ export function AiCopilotTab({
 
       <div className="grid gap-4 md:grid-cols-2">
         <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-4 text-xs">
-          <h4 className="font-bold text-[#0f2744]">AI Receipt &amp; Agst Ref Knock-Off Drafter</h4>
+          <h4 className="font-bold text-[#0f2744]">Receipt reader (rules, no credits)</h4>
           <div className="flex gap-2">
             <input
               value={rcpPrompt}
@@ -486,8 +557,34 @@ export function AiCopilotTab({
             </button>
           </div>
           {rcpDraft && (
-            <div className="rounded-lg bg-slate-50 p-2.5 font-mono text-[11px]">
-              {rcpDraft.party_name} · {fmtINR(rcpDraft.amount)} ({rcpDraft.payment_mode}) · Agst Ref: {rcpDraft.agst_ref_number}
+            <div className="space-y-1 rounded-lg bg-slate-50 p-2.5 text-[11px]">
+              {rcpDraft.party_id ? (
+                <>
+                  <div className="font-mono">
+                    {rcpDraft.party_name} · {fmtINR(rcpDraft.amount)} ({rcpDraft.payment_mode})
+                  </div>
+                  {(rcpDraft.matched_bills || []).map((b) => (
+                    <div key={b.voucher_number}>
+                      Against {b.voucher_number} ({b.date}) · due {fmtINR(b.balance)}
+                      {b.days_overdue > 0 ? ` · ${b.days_overdue} days overdue` : ""}
+                    </div>
+                  ))}
+                  {!rcpDraft.matched_bills?.length && <div>No open bills found: will be recorded on account.</div>}
+                  <button onClick={() => void recordReceipt()} className="rounded bg-emerald-600 px-2.5 py-1 font-semibold text-white">
+                    Record receipt
+                  </button>
+                </>
+              ) : (
+                <div>
+                  Which shop?{" "}
+                  {(rcpDraft.party_candidates || []).map((c) => (
+                    <span key={c.id} className="mr-2 font-semibold">
+                      {c.name}
+                    </span>
+                  ))}
+                  {!rcpDraft.party_candidates?.length && "Write the shop's name in the message."}
+                </div>
+              )}
             </div>
           )}
         </div>

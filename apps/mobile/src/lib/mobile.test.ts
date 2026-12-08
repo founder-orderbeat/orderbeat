@@ -190,6 +190,16 @@ describe("Mobile item units", () => {
     });
     expect(res.subtotal).toBe(1800); // 1.5 Box
     expect(res.freeBoxesTotal).toBe(0); // only 1 whole Box
+    expect(res.nudges).toEqual([]); // 1 of 2 Box is not yet within reach (70%)
+    const near = computeOrderPreview({
+      lines: [{ sku: "T", name: "Tea", boxes: 0, unitRate: 1200, gstRate: 18, qtyBase: 96, rateFactor: 12 }],
+      slabs: [{ sku: "T", scheme_code: "B10G1", min_boxes: 10, free_boxes: 1 }],
+      companyStateCode: "29",
+      partyStateCode: "29",
+      creditLimit: 0,
+      openDue: 0,
+    });
+    expect(near.nudges).toEqual(["Add 2 Box of Tea for 1 Box free (B10G1)"]);
   });
 });
 

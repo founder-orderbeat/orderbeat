@@ -43,6 +43,16 @@ function friendlyError(raw: string): string {
   }
 }
 
+/** A line read by POST /v1/ai/parse-order. */
+interface ParsedLine {
+  text: string;
+  item_id?: string;
+  qty_base: number;
+  unclear: boolean;
+  why?: string;
+  candidates?: { id: string; name: string }[] | null;
+}
+
 interface CartLine {
   sku: string;
   name: string;
@@ -116,6 +126,7 @@ export function FieldRepScreen({
 
   const [itemSearch, setItemSearch] = useState("");
   const [aiPrompt, setAiPrompt] = useState("");
+  const [unclearLines, setUnclearLines] = useState<ParsedLine[]>([]);
   const [cart, setCart] = useState<CartLine[]>([]);
 
   const [expAmt, setExpAmt] = useState("");
@@ -270,6 +281,71 @@ export function FieldRepScreen({
           }
         : p
     );
+  }
+
+  /**
+   * Voice ordering (item 22): reps tap the microphone on their keyboard and
+   * speak (Hindi/Hinglish works with Google voice typing), or type. The server
+   * reads it against the catalogue; clear lines go into the cart, unclear ones
+   * wait for the rep to pick — never guessed.
+   */
+  async function readSpokenOrder() {
+    if (!aiPrompt.trim()) return;
+    if (offline) {
+      setStatusMsg(t(lang, "readNeedsNet"));
+      return;
+    }
+    try {
+      const res = await mobileFetch<{
+        lines: ParsedLine[];
+      }>(
+        session.serverUrl,
+        "/v1/ai/parse-order",
+        { method: "POST", body: JSON.stringify({ text: aiPrompt, party_id: selectedPartyId, use_model: true }) },
+        session.accessToken
+      );
+      let added = 0;
+      const unclear: ParsedLine[] = [];
+      for (const l of res.lines || []) {
+        if (l.unclear) {
+          unclear.push(l);
+          continue;
+        }
+        if (addParsedLine(l.item_id || "", l.qty_base)) added++;
+      }
+      setUnclearLines(unclear);
+      setAiPrompt(unclear.length ? aiPrompt : "");
+      setStatusMsg(`${added} ${t(lang, "linesAdded")}${unclear.length ? ` · ${unclear.length} ${t(lang, "toPick")}` : ""}`);
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : "Could not read the order");
+    }
+  }
+
+  /** Adds a parsed line to the cart (quantity split into whole units). */
+  function addParsedLine(itemId: string, qtyBase: number): boolean {
+    const it = items.find((i) => i.id === itemId);
+    if (!it) return false;
+    const base = cartItemFor(it);
+    const add = breakdown(base.info, qtyBase > 0 ? qtyBase : factorOf(base.info, base.info.rateUnit));
+    setCart((prev) => {
+      const existing = prev.find((c) => c.sku === it.sku);
+      if (!existing) return [...prev, { ...base, qty: add }];
+      const qty = { ...existing.qty };
+      for (const [u, n] of Object.entries(add)) qty[u] = (qty[u] || 0) + n;
+      return prev.map((c) => (c.sku === it.sku ? { ...c, qty } : c));
+    });
+    return true;
+  }
+
+  /** The rep picked the right item: add it and teach the reader these words. */
+  async function pickCandidate(line: ParsedLine, itemId: string) {
+    addParsedLine(itemId, line.qty_base);
+    setUnclearLines((u) => u.filter((x) => x !== line));
+    try {
+      await mobileFetch(session.serverUrl, "/v1/ai/corrections", { method: "POST", body: JSON.stringify({ text: line.text, item_id: itemId }) }, session.accessToken);
+    } catch {
+      // learning is best-effort
+    }
   }
 
   async function submitReturn(r: { sku: string; quantities: { unit: string; qty: number }[]; reason: string }) {
@@ -634,37 +710,37 @@ export function FieldRepScreen({
 
         {tab === "order" && (
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>Catalog &amp; AI Draft ({activeParty?.name || "Select Shop"})</Text>
+            <Text style={styles.cardTitle}>{t(lang, "tabOrder")} · {activeParty?.name || "Select Shop"}</Text>
             <View style={{ flexDirection: "row", gap: 6 }}>
               <TextInput
                 style={[styles.input, { flex: 1 }]}
                 value={aiPrompt}
                 onChangeText={setAiPrompt}
-                placeholder="Voice/text draft e.g. 10 box premium tea"
+                placeholder={t(lang, "speakOrder")}
+                multiline
               />
-              <TouchableOpacity
-                style={styles.outlineBtn}
-                onPress={async () => {
-                  if (!aiPrompt.trim()) return;
-                  try {
-                    const res = await mobileFetch<{
-                      lines: { sku: string; item_name: string; boxes: number; unit_rate: number; gst_rate: number }[];
-                    }>(session.serverUrl, "/v1/ai/drafts/sales-order", { method: "POST", body: JSON.stringify({ prompt_text: aiPrompt, persist_draft: false }) }, session.accessToken);
-                    if (res.lines?.[0]) {
-                      const l = res.lines[0];
-                      const known = items.find((i) => i.sku === l.sku);
-                      const info = known ? unitInfoOf(known) : unitInfoOf({ box_qty: 1 });
-                      addCartQty({ sku: l.sku, name: l.item_name, rate: l.unit_rate, gstRate: l.gst_rate, info }, l.boxes);
-                      setAiPrompt("");
-                    }
-                  } catch (err) {
-                    setStatusMsg(err instanceof Error ? err.message : "AI draft failed");
-                  }
-                }}
-              >
-                <Text style={styles.btnLbl}>AI Draft</Text>
+              <TouchableOpacity style={styles.outlineBtn} onPress={() => void readSpokenOrder()}>
+                <Text style={styles.btnLbl}>{t(lang, "readOrder")}</Text>
               </TouchableOpacity>
             </View>
+
+            {unclearLines.map((l, i) => (
+              <View key={`${l.text}-${i}`} style={styles.subBox}>
+                <Text style={{ fontSize: 12, fontWeight: "700", color: "#b45309" }}>
+                  “{l.text}” — {t(lang, "pickItem")}
+                </Text>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                  {(l.candidates || []).map((c) => (
+                    <TouchableOpacity key={c.id} style={styles.outlineBtn} onPress={() => void pickCandidate(l, c.id)}>
+                      <Text style={styles.btnLbl}>{c.name}</Text>
+                    </TouchableOpacity>
+                  ))}
+                  <TouchableOpacity style={styles.outlineBtn} onPress={() => setUnclearLines((u) => u.filter((x) => x !== l))}>
+                    <Text style={styles.btnLbl}>✕</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ))}
 
             <TextInput style={styles.input} value={itemSearch} onChangeText={setItemSearch} placeholder={t(lang, "searchItems")} />
             {filteredItems.map((it) => (
@@ -716,6 +792,9 @@ export function FieldRepScreen({
               ))}
               {preview.schemeHints.map((h) => (
                 <Text key={h} style={{ fontSize: 11, color: "#0d6e6e", fontWeight: "700" }}>{h}</Text>
+              ))}
+              {preview.nudges.map((h) => (
+                <Text key={h} style={{ fontSize: 11, color: "#7c3aed" }}>💡 {h}</Text>
               ))}
               {preview.creditWarning && (
                 <Text style={{ fontSize: 11, color: "#b45309", fontWeight: "700" }}>
