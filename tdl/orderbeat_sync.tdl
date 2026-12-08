@@ -1,8 +1,33 @@
 ;; ============================================================================
-;; OrderBeat (Project Quicksilver) — TallyPrime TDL Integration Source
-;; Compile in TallyPrime Developer -> Build TCP -> upload to Super-Admin OTA
+;; OrderBeat (Project Quicksilver) — TallyPrime add-on (TDL source)
+;;
+;; Full two-way sync from inside Tally, for Tally hosted in the cloud where the
+;; LAN agent cannot be installed. Tally calls OrderBeat over HTTPS; nothing
+;; has to connect into the Tally server.
+;;
+;; Every minute the add-on checks OrderBeat for a new add-on version and for
+;; changed settings, and applies them. Every <interval> minutes (set in
+;; OrderBeat) it runs a sync:
+;;   1. units, stock groups, customers and items created or edited in OrderBeat
+;;   2. orders and receipts, with their item lines and ledger entries
+;;   3. customers, items and sales orders changed in Tally, back to OrderBeat
+;; Each record's result (synced / failed with Tally's reason) is sent back to
+;; OrderBeat, and a run summary at the end. If OrderBeat has assigned a newer
+;; add-on version, nothing syncs until an admin installs it.
+;;
+;; BEFORE BUILDING A RELEASE: set OBTDLVersion below to the version you will
+;; enter when uploading the .tcp in Super-Admin. OrderBeat compares the two.
+;;
+;; Compile in TallyPrime Developer -> Build TCP -> upload to Super-Admin OTA.
+;; Server side: backend/internal/httpapi/tdl_sync.go
 ;; ============================================================================
 
+[System: Formula]
+    OBTDLVersion : "13.28.0"
+
+;; ----------------------------------------------------------------------------
+;; Company-level settings stored in Tally (entered once per company)
+;; ----------------------------------------------------------------------------
 [System: UDF]
     OrderBeatSyncTxnID   : String   : 4001
     OrderBeatOrigin      : String   : 4002
@@ -10,7 +35,11 @@
     OrderBeatWSCode      : String   : 4004
     OrderBeatCloudURL    : String   : 4005
     OrderBeatAgentToken  : String   : 4006
+    OrderBeatCompanyID   : String   : 4007
 
+;; ----------------------------------------------------------------------------
+;; Variables. Settings pulled from OrderBeat persist across Tally restarts.
+;; ----------------------------------------------------------------------------
 [Variable: OrderBeatMinAlterID]
     Type       : Number
     Persistent : No
@@ -27,124 +56,1354 @@
     Type       : String
     Persistent : Yes
 
+;; Settings from OrderBeat (persistent)
+[Variable: OBCfgVersion]
+    Type       : String
+    Persistent : Yes
+
+[Variable: OBAutoSync]
+    Type       : String
+    Persistent : Yes
+
+[Variable: OBIntervalMin]
+    Type       : Number
+    Persistent : Yes
+
+[Variable: OBPushToTally]
+    Type       : String
+    Persistent : Yes
+
+[Variable: OBPullFromTally]
+    Type       : String
+    Persistent : Yes
+
+[Variable: OBOrderVchType]
+    Type       : String
+    Persistent : Yes
+
+[Variable: OBReceiptVchType]
+    Type       : String
+    Persistent : Yes
+
+;; Status shown on the OrderBeat screen (persistent)
+[Variable: OBLastStatus]
+    Type       : String
+    Persistent : Yes
+
+[Variable: OBLastRunAt]
+    Type       : String
+    Persistent : Yes
+
+[Variable: OBBlocked]
+    Type       : String
+    Persistent : Yes
+
+[Variable: OBBlockReason]
+    Type       : String
+    Persistent : Yes
+
+[Variable: OBRequiredVersion]
+    Type       : String
+    Persistent : Yes
+
+;; Run state
+[Variable: OBRunning]
+    Type       : Logical
+    Persistent : No
+
+[Variable: OBMinutesSinceRun]
+    Type       : Number
+    Persistent : No
+
+[Variable: OBTrigger]
+    Type       : String
+    Persistent : No
+
+[Variable: OBCheckOnly]
+    Type       : String
+    Persistent : No
+
+[Variable: OBReached]
+    Type       : String
+    Persistent : No
+
+[Variable: OBRunID]
+    Type       : String
+    Persistent : No
+
+[Variable: OBStop]
+    Type       : Logical
+    Persistent : No
+
+[Variable: OBHalted]
+    Type       : String
+    Persistent : No
+
+[Variable: OBHaltReason]
+    Type       : String
+    Persistent : No
+
+[Variable: OBOk]
+    Type       : Number
+    Persistent : No
+
+[Variable: OBFail]
+    Type       : Number
+    Persistent : No
+
+[Variable: OBIn]
+    Type       : Number
+    Persistent : No
+
+[Variable: OBStreamCount]
+    Type       : Number
+    Persistent : No
+
+[Variable: OBLedgerFrom]
+    Type       : Number
+    Persistent : No
+
+[Variable: OBItemFrom]
+    Type       : Number
+    Persistent : No
+
+[Variable: OBVoucherFrom]
+    Type       : Number
+    Persistent : No
+
+;; One record's result, posted to OrderBeat
+[Variable: OBResKind]
+    Type : String
+[Variable: OBResRef]
+    Type : String
+[Variable: OBResName]
+    Type : String
+[Variable: OBResStatus]
+    Type : String
+[Variable: OBResError]
+    Type : String
+[Variable: OBResErrorCode]
+    Type : String
+[Variable: OBResRemoteID]
+    Type : String
+[Variable: OBResChangedAt]
+    Type : String
+
+;; The master being written
+[Variable: OBMKind]
+    Type : String
+[Variable: OBMIsAlter]
+    Type : String
+[Variable: OBMTallyName]
+    Type : String
+[Variable: OBMName]
+    Type : String
+[Variable: OBMParent]
+    Type : String
+[Variable: OBMPhone]
+    Type : String
+[Variable: OBMGSTIN]
+    Type : String
+[Variable: OBMGSTRegType]
+    Type : String
+[Variable: OBMState]
+    Type : String
+[Variable: OBMAddr1]
+    Type : String
+[Variable: OBMAddr2]
+    Type : String
+[Variable: OBMAddr3]
+    Type : String
+[Variable: OBMCreditLimit]
+    Type : Number
+[Variable: OBMHSN]
+    Type : String
+[Variable: OBMGSTRate]
+    Type : Number
+[Variable: OBMHalfRate]
+    Type : Number
+[Variable: OBMGSTFrom]
+    Type : String
+[Variable: OBMBaseUnit]
+    Type : String
+[Variable: OBMAltUnit]
+    Type : String
+[Variable: OBMDenominator]
+    Type : Number
+[Variable: OBMConversion]
+    Type : Number
+[Variable: OBMRateText]
+    Type : String
+
+;; The voucher being written
+[Variable: OBCurTxn]
+    Type : String
+[Variable: OBVType]
+    Type : String
+[Variable: OBVNum]
+    Type : String
+[Variable: OBVDate]
+    Type : String
+[Variable: OBVParty]
+    Type : String
+[Variable: OBVMissing]
+    Type : String
+
+;; A unit or group being written
+[Variable: OBName]
+    Type : String
+
+;; One record changed in Tally, posted to OrderBeat
+[Variable: OBInKind]
+    Type : String
+[Variable: OBInGUID]
+    Type : String
+[Variable: OBInAlterID]
+    Type : String
+[Variable: OBInName]
+    Type : String
+[Variable: OBInParent]
+    Type : String
+[Variable: OBInPhone]
+    Type : String
+[Variable: OBInGSTIN]
+    Type : String
+[Variable: OBInState]
+    Type : String
+[Variable: OBInCreditLimit]
+    Type : String
+[Variable: OBInClosing]
+    Type : String
+[Variable: OBInHSN]
+    Type : String
+[Variable: OBInBaseUnits]
+    Type : String
+[Variable: OBInAltUnits]
+    Type : String
+[Variable: OBInDenominator]
+    Type : String
+[Variable: OBInConversion]
+    Type : String
+[Variable: OBInVchType]
+    Type : String
+[Variable: OBInVchNumber]
+    Type : String
+[Variable: OBInAmount]
+    Type : String
+[Variable: OBInDate]
+    Type : String
+[Variable: OBInParty]
+    Type : String
+[Variable: OBInTxn]
+    Type : String
+
 [System: Variable]
     OrderBeatMinAlterID          : 0
     OrderBeatIncludedVouchers    : ""
     OrderBeatIncludedLedgers     : ""
     OrderBeatIncludedStockGroups : ""
+    OBCfgVersion      : ""
+    OBAutoSync        : "Yes"
+    OBIntervalMin     : 5
+    OBPushToTally     : "Yes"
+    OBPullFromTally   : "Yes"
+    OBOrderVchType    : "Sales Order"
+    OBReceiptVchType  : "Receipt"
+    OBLastStatus      : "Not synced yet"
+    OBLastRunAt       : ""
+    OBBlocked         : "No"
+    OBBlockReason     : ""
+    OBRequiredVersion : ""
+    OBRunning         : No
+    OBMinutesSinceRun : 0
+    OBTrigger         : "TIMER"
+    OBCheckOnly       : "0"
+    OBReached         : "No"
+    OBRunID           : ""
+    OBStop            : No
+    OBHalted          : "No"
+    OBHaltReason      : ""
+    OBOk              : 0
+    OBFail            : 0
+    OBIn              : 0
+    OBStreamCount     : 0
+    OBLedgerFrom      : 0
+    OBItemFrom        : 0
+    OBVoucherFrom     : 0
+    OBResKind         : ""
+    OBResRef          : ""
+    OBResName         : ""
+    OBResStatus       : ""
+    OBResError        : ""
+    OBResErrorCode    : ""
+    OBResRemoteID     : ""
+    OBResChangedAt    : ""
+    OBMKind           : ""
+    OBMIsAlter        : "No"
+    OBMTallyName      : ""
+    OBMName           : ""
+    OBMParent         : ""
+    OBMPhone          : ""
+    OBMGSTIN          : ""
+    OBMGSTRegType     : ""
+    OBMState          : ""
+    OBMAddr1          : ""
+    OBMAddr2          : ""
+    OBMAddr3          : ""
+    OBMCreditLimit    : 0
+    OBMHSN            : ""
+    OBMGSTRate        : 0
+    OBMHalfRate       : 0
+    OBMGSTFrom        : ""
+    OBMBaseUnit       : ""
+    OBMAltUnit        : ""
+    OBMDenominator    : 0
+    OBMConversion     : 0
+    OBMRateText       : ""
+    OBCurTxn          : ""
+    OBVType           : ""
+    OBVNum            : ""
+    OBVDate           : ""
+    OBVParty          : ""
+    OBVMissing        : ""
+    OBName            : ""
+    OBInKind          : ""
+    OBInGUID          : ""
+    OBInAlterID       : ""
+    OBInName          : ""
+    OBInParent        : ""
+    OBInPhone         : ""
+    OBInGSTIN         : ""
+    OBInState         : ""
+    OBInCreditLimit   : ""
+    OBInClosing       : ""
+    OBInHSN           : ""
+    OBInBaseUnits     : ""
+    OBInAltUnits      : ""
+    OBInDenominator   : ""
+    OBInConversion    : ""
+    OBInVchType       : ""
+    OBInVchNumber     : ""
+    OBInAmount        : ""
+    OBInDate          : ""
+    OBInParty         : ""
+    OBInTxn           : ""
 
 ;; ----------------------------------------------------------------------------
-;; Gateway of Tally Menu Entry & Status Report
+;; Connection formulas
+;; ----------------------------------------------------------------------------
+[System: Formula]
+    OBBaseURL        : If $$IsEmpty:$OrderBeatCloudURL:Company:##SVCurrentCompany Then "http://127.0.0.1:8080" Else $OrderBeatCloudURL:Company:##SVCurrentCompany
+    OBToken          : $OrderBeatAgentToken:Company:##SVCurrentCompany
+    OBCompanyIDValue : $OrderBeatCompanyID:Company:##SVCurrentCompany
+    OBAuthHeader     : "Authorization: Bearer " + @@OBToken
+    OBCompanyHeader  : "X-Company-ID: " + @@OBCompanyIDValue
+    OBVersionHeader  : "X-OrderBeat-TDL-Version: " + @@OBTDLVersion
+    OBTallyCoHeader  : "X-Tally-Company: " + ##SVCurrentCompany
+    OBTallyIDHeader  : "X-Tally-Company-GUID: " + $GUID:Company:##SVCurrentCompany
+    OBJSONHeader     : "Content-Type: application/json"
+    OBRunURL         : @@OBBaseURL + "/v1/tdl/sync/runs/" + ##OBRunID
+    OBIsConfigured   : NOT $$IsEmpty:@@OBToken AND NOT $$IsEmpty:@@OBCompanyIDValue
+    OBNowText        : $$String:$$MachineDate + " " + $$String:$$MachineTime
+
+    ;; Kept for the LAN agent's XML queries
+    OB AlterID Filter      : $AlterID > ##OrderBeatMinAlterID
+    OB Ledger Group Filter : $$IsEmpty:##OrderBeatIncludedLedgers Or ($$StringFindAndReplace:##OrderBeatIncludedLedgers:$Parent:"" != ##OrderBeatIncludedLedgers)
+    OB Stock Group Filter  : $$IsEmpty:##OrderBeatIncludedStockGroups Or ($$StringFindAndReplace:##OrderBeatIncludedStockGroups:$Parent:"" != ##OrderBeatIncludedStockGroups)
+    OB Voucher Type Filter : $$IsEmpty:##OrderBeatIncludedVouchers Or ($$StringFindAndReplace:##OrderBeatIncludedVouchers:$VoucherTypeName:"" != ##OrderBeatIncludedVouchers)
+
+    ;; Tally -> OrderBeat filters
+    OBLedgerAfter  : $AlterID > ##OBLedgerFrom
+    OBItemAfter    : $AlterID > ##OBItemFrom
+    OBVoucherAfter : $AlterID > ##OBVoucherFrom
+    OBIsOrderVch   : $VoucherTypeName = "Sales Order" Or $Parent:VoucherType:$VoucherTypeName = "Sales Order"
+    OBNotOurs      : $$IsEmpty:$OrderBeatOrigin
+
+;; ----------------------------------------------------------------------------
+;; Start-up and timer: check every minute, sync every <interval> minutes
+;; ----------------------------------------------------------------------------
+[System: Events]
+    OrderBeatOnLoad : Load Company : True : Call : OrderBeatOnLoad
+    OrderBeatTick   : Timer        : True : Call : OrderBeatOnTick
+
+[Function: OrderBeatOnLoad]
+    01 : Set         : OBRunning         : No
+    02 : Set         : OBMinutesSinceRun : 0
+    03 : Start Timer : OrderBeatTick     : 60
+
+[Function: OrderBeatOnTick]
+    01 : If : ##OBRunning Or $$IsEmpty:##SVCurrentCompany Or NOT @@OBIsConfigured
+    02 :    Return
+    03 : End If
+    04 : Increment : OBMinutesSinceRun
+    05 : If : ##OBAutoSync = "Yes" And ##OBMinutesSinceRun >= ##OBIntervalMin
+    06 :    Call : OrderBeatRunSync : "TIMER"
+    07 : Else
+    08 :    Call : OrderBeatCheckOnly
+    09 : End If
+
+;; ----------------------------------------------------------------------------
+;; Start: version gate, settings, and a new run with its plan
+;; ----------------------------------------------------------------------------
+[Collection: OBStartColl]
+    Data Source  : HTTP JSON : @@OBBaseURL + "/v1/tdl/sync/start?trigger=" + ##OBTrigger + "&check_only=" + ##OBCheckOnly + "&config_version=" + ##OBCfgVersion + "&alter_id=" + $$String:$$AlterID
+    ClientHeader : @@OBAuthHeader
+    ClientHeader : @@OBCompanyHeader
+    ClientHeader : @@OBVersionHeader
+    ClientHeader : @@OBTallyCoHeader
+    ClientHeader : @@OBTallyIDHeader
+
+;; Reads the start/check answer: gate, settings (applied when changed), run.
+[Function: OrderBeatStart]
+    01 : Set : OBReached : "No"
+    02 : Set : OBRunID   : ""
+    03 : Walk Collection : OBStartColl
+    04 :    Set : OBReached         : "Yes"
+    05 :    Set : OBRunID           : $run_id
+    06 :    Set : OBBlocked         : $blocked
+    07 :    Set : OBBlockReason     : $block_reason
+    08 :    Set : OBRequiredVersion : $required_version
+    09 :    Set : OBHalted          : $sync_halted
+    10 :    Set : OBHaltReason      : $halt_reason
+    11 :    Set : OBLedgerFrom      : $$Number:$ledger_from
+    12 :    Set : OBItemFrom        : $$Number:$item_from
+    13 :    Set : OBVoucherFrom     : $$Number:$voucher_from
+    14 :    If  : $config_changed = "Yes"
+    15 :       Set : OBAutoSync                   : $cfg_auto_sync
+    16 :       Set : OBIntervalMin                : $$Number:$cfg_interval_minutes
+    17 :       Set : OBPushToTally                : $cfg_push_to_tally
+    18 :       Set : OBPullFromTally              : $cfg_pull_from_tally
+    19 :       Set : OBOrderVchType               : $cfg_order_voucher_type
+    20 :       Set : OBReceiptVchType             : $cfg_receipt_voucher_type
+    21 :       Set : OrderBeatIncludedVouchers    : $cfg_included_voucher_types
+    22 :       Set : OrderBeatIncludedLedgers     : $cfg_included_ledger_groups
+    23 :       Set : OrderBeatIncludedStockGroups : $cfg_included_stock_groups
+    24 :       Set : OBCfgVersion                 : $config_version
+    25 :    End If
+    26 : End Walk
+    27 : If : ##OBIntervalMin < 1
+    28 :    Set : OBIntervalMin : 5
+    29 : End If
+
+[Function: OrderBeatCheckOnly]
+    01 : Set  : OBTrigger   : "TIMER"
+    02 : Set  : OBCheckOnly : "1"
+    03 : Call : OrderBeatStart
+    04 : Set  : OBCheckOnly : "0"
+    05 : If   : ##OBBlocked = "Yes"
+    06 :    Set : OBLastStatus : "Paused: " + ##OBBlockReason
+    07 : End If
+
+;; ----------------------------------------------------------------------------
+;; One sync run
+;; ----------------------------------------------------------------------------
+[Function: OrderBeatRunSync]
+    Parameter : pTrigger : String
+    01 : If : ##OBRunning
+    02 :    If : ##pTrigger = "MANUAL"
+    03 :       Msg Box : "OrderBeat" : "A sync is already running. Try again in a minute."
+    04 :    End If
+    05 :    Return
+    06 : End If
+    07 : If : NOT @@OBIsConfigured
+    08 :    Set : OBLastStatus : "Not set up: enter the OrderBeat URL, company ID and token in OrderBeat Settings"
+    09 :    If : ##pTrigger = "MANUAL"
+    10 :       Msg Box : "OrderBeat" : ##OBLastStatus
+    11 :    End If
+    12 :    Return
+    13 : End If
+    14 : Set : OBRunning         : Yes
+    15 : Set : OBMinutesSinceRun : 0
+    16 : Set : OBTrigger         : ##pTrigger
+    17 : Set : OBCheckOnly       : "0"
+    18 : Set : OBStop            : No
+    19 : Set : OBOk              : 0
+    20 : Set : OBFail            : 0
+    21 : Set : OBIn              : 0
+    22 : Set : OBLastRunAt       : @@OBNowText
+    23 : Call : OrderBeatStart
+    24 : If : ##OBReached <> "Yes"
+    25 :    Set : OBLastStatus : "Could not reach OrderBeat at " + @@OBBaseURL + ". Will retry."
+    26 :    Call : OrderBeatEndRun
+    27 :    Return
+    28 : End If
+    29 : If : ##OBBlocked = "Yes"
+    30 :    Set : OBLastStatus : "Paused: " + ##OBBlockReason
+    31 :    Call : OrderBeatEndRun
+    32 :    Return
+    33 : End If
+    34 : If : $$IsEmpty:##OBRunID
+    35 :    Set : OBLastStatus : "OrderBeat did not open a sync run (check the token and company ID)."
+    36 :    Call : OrderBeatEndRun
+    37 :    Return
+    38 : End If
+    39 : If : ##OBPushToTally = "Yes"
+    40 :    Call : OrderBeatPushUnits
+    41 :    Call : OrderBeatPushGroups
+    42 :    Call : OrderBeatPushMasters
+    43 :    Call : OrderBeatPushVouchers
+    44 : End If
+    45 : If : ##OBPullFromTally = "Yes" And NOT ##OBStop
+    46 :    Call : OrderBeatPullLedgers
+    47 :    Call : OrderBeatPullItems
+    48 :    Call : OrderBeatPullOrders
+    49 : End If
+    50 : Call : OrderBeatFinish
+    51 : Set : OBLastStatus : "Last sync " + @@OBNowText + ": " + $$String:##OBOk + " sent to Tally, " + $$String:##OBIn + " sent to OrderBeat, " + $$String:##OBFail + " failed"
+    52 : If : ##OBHalted = "Yes"
+    53 :    Set : OBLastStatus : ##OBLastStatus + ". Orders paused in OrderBeat: " + ##OBHaltReason
+    54 : End If
+    55 : Call : OrderBeatEndRun
+
+[Function: OrderBeatEndRun]
+    01 : Set : OBRunning : No
+    02 : If : ##OBTrigger = "MANUAL"
+    03 :    Msg Box : "OrderBeat Sync" : ##OBLastStatus
+    04 : End If
+
+;; ----------------------------------------------------------------------------
+;; Results back to OrderBeat
+;; ----------------------------------------------------------------------------
+[Collection: OBResultColl]
+    Data Source   : HTTP JSON : @@OBRunURL + "/result"
+    RemoteRequest : OBResultPayload : UTF8
+    ClientHeader  : @@OBAuthHeader
+    ClientHeader  : @@OBCompanyHeader
+    ClientHeader  : @@OBVersionHeader
+    ClientHeader  : @@OBJSONHeader
+
+[Report: OBResultPayload]
+    Form : OBResultPayloadForm
+
+[Form: OBResultPayloadForm]
+    Part : OBResultPayloadPart
+
+[Part: OBResultPayloadPart]
+    Line : OBResultPayloadLine
+
+[Line: OBResultPayloadLine]
+    Fields : OBRP Kind, OBRP Ref, OBRP Name, OBRP Status, OBRP Error, OBRP Code, OBRP Remote, OBRP Alter, OBRP Changed
+
+[Field: OBRP Kind]
+    Set as  : ##OBResKind
+    JSONTag : "kind"
+[Field: OBRP Ref]
+    Set as  : ##OBResRef
+    JSONTag : "ref"
+[Field: OBRP Name]
+    Set as  : ##OBResName
+    JSONTag : "name"
+[Field: OBRP Status]
+    Set as  : ##OBResStatus
+    JSONTag : "status"
+[Field: OBRP Error]
+    Set as  : ##OBResError
+    JSONTag : "error"
+[Field: OBRP Code]
+    Set as  : ##OBResErrorCode
+    JSONTag : "error_code"
+[Field: OBRP Remote]
+    Set as  : ##OBResRemoteID
+    JSONTag : "remote_id"
+[Field: OBRP Alter]
+    Set as  : $$String:$$AlterID
+    JSONTag : "alter_id"
+[Field: OBRP Changed]
+    Set as  : ##OBResChangedAt
+    JSONTag : "changed_at"
+
+;; Sends the current OBRes* values; OrderBeat may answer stop=Yes (orders halted).
+[Function: OBPostResult]
+    01 : Walk Collection : OBResultColl
+    02 :    If : $stop = "Yes"
+    03 :       Set : OBStop : Yes
+    04 :    End If
+    05 : End Walk
+    06 : If : ##OBResStatus = "SYNCED"
+    07 :    Increment : OBOk
+    08 : Else
+    09 :    If : ##OBResStatus = "FAILED"
+    10 :       Increment : OBFail
+    11 :    End If
+    12 : End If
+
+[Function: OBResetResult]
+    Parameter : pKind : String
+    01 : Set : OBResKind      : ##pKind
+    02 : Set : OBResRef       : ""
+    03 : Set : OBResName      : ""
+    04 : Set : OBResStatus    : "SYNCED"
+    05 : Set : OBResError     : ""
+    06 : Set : OBResErrorCode : ""
+    07 : Set : OBResRemoteID  : ""
+    08 : Set : OBResChangedAt : ""
+
+;; ----------------------------------------------------------------------------
+;; 1. Units (simple first, then compound, innermost first)
+;; ----------------------------------------------------------------------------
+[Collection: OBUnitsColl]
+    Data Source    : HTTP JSON : @@OBRunURL + "/units"
+    ClientHeader   : @@OBAuthHeader
+    ClientHeader   : @@OBCompanyHeader
+    ClientHeader   : @@OBVersionHeader
+    JSONObjectPath : "items:1"
+
+[Function: OrderBeatPushUnits]
+    01 : Walk Collection : OBUnitsColl
+    02 :    Set : OBName : $name
+    03 :    If  : $$IsEmpty:$Name:Unit:##OBName
+    04 :       Call : OBResetResult : "UNIT"
+    05 :       Set  : OBResRef  : ##OBName
+    06 :       Set  : OBResName : ##OBName
+    07 :       New Object : Unit
+    08 :       Set Value  : Name         : ##OBName
+    09 :       Set Value  : IsSimpleUnit : $is_simple = "Yes"
+    10 :       If : $is_simple <> "Yes"
+    11 :          Set Value : BaseUnits       : $first
+    12 :          Set Value : AdditionalUnits : $second
+    13 :          Set Value : Conversion      : $$Number:$conversion
+    14 :       End If
+    15 :       Save Target
+    16 :       If : $$IsEmpty:$Name:Unit:##OBName
+    17 :          Set : OBResStatus : "FAILED"
+    18 :          Set : OBResError  : "Tally did not create unit '" + ##OBName + "'"
+    19 :       End If
+    20 :       Call : OBPostResult
+    21 :    End If
+    22 : End Walk
+
+;; ----------------------------------------------------------------------------
+;; 2. Stock groups (under Primary)
+;; ----------------------------------------------------------------------------
+[Collection: OBGroupsColl]
+    Data Source    : HTTP JSON : @@OBRunURL + "/groups"
+    ClientHeader   : @@OBAuthHeader
+    ClientHeader   : @@OBCompanyHeader
+    ClientHeader   : @@OBVersionHeader
+    JSONObjectPath : "items:1"
+
+[Function: OrderBeatPushGroups]
+    01 : Walk Collection : OBGroupsColl
+    02 :    Set : OBName : $name
+    03 :    If  : $$IsEmpty:$Name:StockGroup:##OBName
+    04 :       Call : OBResetResult : "STOCK_GROUP"
+    05 :       Set  : OBResRef  : ##OBName
+    06 :       Set  : OBResName : ##OBName
+    07 :       New Object : Stock Group
+    08 :       Set Value  : Name : ##OBName
+    09 :       Save Target
+    10 :       If : $$IsEmpty:$Name:StockGroup:##OBName
+    11 :          Set : OBResStatus : "FAILED"
+    12 :          Set : OBResError  : "Tally did not create stock group '" + ##OBName + "'"
+    13 :       End If
+    14 :       Call : OBPostResult
+    15 :    End If
+    16 : End Walk
+
+;; ----------------------------------------------------------------------------
+;; 3. Customers (ledgers) and items: create, or alter by their current name
+;; ----------------------------------------------------------------------------
+[Collection: OBMastersColl]
+    Data Source    : HTTP JSON : @@OBRunURL + "/masters"
+    ClientHeader   : @@OBAuthHeader
+    ClientHeader   : @@OBCompanyHeader
+    ClientHeader   : @@OBVersionHeader
+    JSONObjectPath : "items:1"
+
+[Function: OrderBeatPushMasters]
+    01 : Walk Collection : OBMastersColl
+    02 :    Call : OBResetResult : $kind
+    03 :    Set  : OBResRef       : $id
+    04 :    Set  : OBResName      : $name
+    05 :    Set  : OBResChangedAt : $changed_at
+    06 :    Set  : OBMKind        : $kind
+    07 :    Set  : OBMIsAlter     : $is_alter
+    08 :    Set  : OBMTallyName   : $tally_name
+    09 :    Set  : OBMName        : $name
+    10 :    Set  : OBMParent      : $parent
+    11 :    Set  : OBMPhone       : $phone
+    12 :    Set  : OBMGSTIN       : $gstin
+    13 :    Set  : OBMGSTRegType  : $gst_reg_type
+    14 :    Set  : OBMState       : $state_name
+    15 :    Set  : OBMAddr1       : $address1
+    16 :    Set  : OBMAddr2       : $address2
+    17 :    Set  : OBMAddr3       : $address3
+    18 :    Set  : OBMCreditLimit : $$Number:$credit_limit
+    19 :    Set  : OBMHSN         : $hsn_code
+    20 :    Set  : OBMGSTRate     : $$Number:$gst_rate
+    21 :    Set  : OBMHalfRate    : $$Number:$half_rate
+    22 :    Set  : OBMGSTFrom     : $gst_from
+    23 :    Set  : OBMBaseUnit    : $base_unit
+    24 :    Set  : OBMAltUnit     : $alt_unit
+    25 :    Set  : OBMDenominator : $$Number:$denominator
+    26 :    Set  : OBMConversion  : $$Number:$conversion
+    27 :    Set  : OBMRateText    : $rate_text
+    28 :    If   : ##OBMKind = "LEDGER"
+    29 :       Call : OBSaveLedger
+    30 :    Else
+    31 :       Call : OBSaveItem
+    32 :    End If
+    33 :    Call : OBPostResult
+    34 : End Walk
+
+[Function: OBSaveLedger]
+    01 : If : ##OBMIsAlter = "Yes"
+    02 :    If : $$IsEmpty:$Name:Ledger:##OBMTallyName
+    03 :       Set : OBResStatus : "FAILED"
+    04 :       Set : OBResError  : "Customer '" + ##OBMTallyName + "' to update does not exist in Tally"
+    05 :       Return
+    06 :    End If
+    07 :    If : ##OBMName <> ##OBMTallyName And NOT $$IsEmpty:$Name:Ledger:##OBMName
+    08 :       Set : OBResStatus : "FAILED"
+    09 :       Set : OBResError  : "Cannot rename to '" + ##OBMName + "': that name already exists in Tally"
+    10 :       Return
+    11 :    End If
+    12 :    New Object : Ledger : ##OBMTallyName
+    13 : Else
+    14 :    If : NOT $$IsEmpty:$Name:Ledger:##OBMName
+    15 :       ;; Already in Tally (same as the agent's "already exists"): link it.
+    16 :       Set : OBResRemoteID : $GUID:Ledger:##OBMName
+    17 :       Return
+    18 :    End If
+    19 :    If : $$IsEmpty:$Name:Group:##OBMParent
+    20 :       Set : OBResStatus : "FAILED"
+    21 :       Set : OBResError  : "Group '" + ##OBMParent + "' does not exist in Tally"
+    22 :       Return
+    23 :    End If
+    24 :    New Object : Ledger
+    25 :    Set Value  : Parent       : ##OBMParent
+    26 :    Set Value  : IsBillWiseOn : Yes
+    27 :    If : NOT $$IsEmpty:##OBMAddr1
+    28 :       Insert Collection Object : Address
+    29 :       Set Value : Address : ##OBMAddr1
+    30 :       Set Target : ..
+    31 :    End If
+    32 :    If : NOT $$IsEmpty:##OBMAddr2
+    33 :       Insert Collection Object : Address
+    34 :       Set Value : Address : ##OBMAddr2
+    35 :       Set Target : ..
+    36 :    End If
+    37 :    If : NOT $$IsEmpty:##OBMAddr3
+    38 :       Insert Collection Object : Address
+    39 :       Set Value : Address : ##OBMAddr3
+    40 :       Set Target : ..
+    41 :    End If
+    42 : End If
+    43 : Set Value : Name : ##OBMName
+    44 : If : NOT $$IsEmpty:##OBMState
+    45 :    Set Value : LedStateName : ##OBMState
+    46 :    Set Value : CountryName  : "India"
+    47 : End If
+    48 : If : NOT $$IsEmpty:##OBMPhone
+    49 :    Set Value : LedgerMobile : ##OBMPhone
+    50 : End If
+    51 : Set Value : GSTRegistrationType : ##OBMGSTRegType
+    52 : If : NOT $$IsEmpty:##OBMGSTIN
+    53 :    Set Value : PartyGSTIN : ##OBMGSTIN
+    54 : End If
+    55 : If : ##OBMCreditLimit <> 0
+    56 :    Set Value : CreditLimit : ##OBMCreditLimit
+    57 : End If
+    58 : Save Target
+    59 : If : $$IsEmpty:$Name:Ledger:##OBMName
+    60 :    Set : OBResStatus : "FAILED"
+    61 :    Set : OBResError  : "Tally did not save customer '" + ##OBMName + "'"
+    62 : Else
+    63 :    Set : OBResRemoteID : $GUID:Ledger:##OBMName
+    64 : End If
+
+[Function: OBSaveItem]
+    01 : If : ##OBMIsAlter = "Yes"
+    02 :    If : $$IsEmpty:$Name:StockItem:##OBMTallyName
+    03 :       Set : OBResStatus : "FAILED"
+    04 :       Set : OBResError  : "Item '" + ##OBMTallyName + "' to update does not exist in Tally"
+    05 :       Return
+    06 :    End If
+    07 :    If : ##OBMName <> ##OBMTallyName And NOT $$IsEmpty:$Name:StockItem:##OBMName
+    08 :       Set : OBResStatus : "FAILED"
+    09 :       Set : OBResError  : "Cannot rename to '" + ##OBMName + "': that name already exists in Tally"
+    10 :       Return
+    11 :    End If
+    12 :    ;; Units are left alone on an edit: Tally refuses unit changes on items with entries.
+    13 :    New Object : Stock Item : ##OBMTallyName
+    14 : Else
+    15 :    If : NOT $$IsEmpty:$Name:StockItem:##OBMName
+    16 :       Set : OBResRemoteID : $GUID:StockItem:##OBMName
+    17 :       Return
+    18 :    End If
+    19 :    If : $$IsEmpty:$Name:Unit:##OBMBaseUnit
+    20 :       Set : OBResStatus : "FAILED"
+    21 :       Set : OBResError  : "Unit '" + ##OBMBaseUnit + "' does not exist in Tally"
+    22 :       Return
+    23 :    End If
+    24 :    If : NOT $$IsEmpty:##OBMAltUnit And $$IsEmpty:$Name:Unit:##OBMAltUnit
+    25 :       Set : OBResStatus : "FAILED"
+    26 :       Set : OBResError  : "Unit '" + ##OBMAltUnit + "' does not exist in Tally"
+    27 :       Return
+    28 :    End If
+    29 :    New Object : Stock Item
+    30 :    Set Value  : BaseUnits : ##OBMBaseUnit
+    31 :    If : NOT $$IsEmpty:##OBMAltUnit And ##OBMConversion > 0
+    32 :       Set Value : AdditionalUnits : ##OBMAltUnit
+    33 :       Set Value : Denominator     : ##OBMDenominator
+    34 :       Set Value : Conversion      : ##OBMConversion
+    35 :    End If
+    36 : End If
+    37 : Set Value : Name : ##OBMName
+    38 : If : NOT $$IsEmpty:##OBMParent
+    39 :    If : $$IsEmpty:$Name:StockGroup:##OBMParent
+    40 :       Set : OBResStatus : "FAILED"
+    41 :       Set : OBResError  : "Stock group '" + ##OBMParent + "' does not exist in Tally"
+    42 :       Return
+    43 :    End If
+    44 :    Set Value : Parent : ##OBMParent
+    45 : End If
+    46 : If : ##OBMGSTRate > 0 Or NOT $$IsEmpty:##OBMHSN
+    47 :    Set Value : GSTApplicable : $$SysName:Applicable
+    48 :    Set Value : GSTTypeOfSupply : "Goods"
+    49 :    Insert Collection Object : GSTDetails
+    50 :    Set Value : ApplicableFrom : $$Date:##OBMGSTFrom
+    51 :    Set Value : CalculationType : "On Value"
+    52 :    Set Value : HSNCode : ##OBMHSN
+    53 :    Set Value : Taxability : "Taxable"
+    54 :    Insert Collection Object : StateWiseDetails
+    55 :    Set Value : StateName : $$SysName:Any
+    56 :    Insert Collection Object : RateDetails
+    57 :    Set Value : GSTRateDutyHead : "CGST"
+    58 :    Set Value : GSTRateValuationType : "Based on Value"
+    59 :    Set Value : GSTRate : ##OBMHalfRate
+    60 :    Set Target : ..
+    61 :    Insert Collection Object : RateDetails
+    62 :    Set Value : GSTRateDutyHead : "SGST/UTGST"
+    63 :    Set Value : GSTRateValuationType : "Based on Value"
+    64 :    Set Value : GSTRate : ##OBMHalfRate
+    65 :    Set Target : ..
+    66 :    Insert Collection Object : RateDetails
+    67 :    Set Value : GSTRateDutyHead : "IGST"
+    68 :    Set Value : GSTRateValuationType : "Based on Value"
+    69 :    Set Value : GSTRate : ##OBMGSTRate
+    70 :    Set Target : ..
+    71 :    Set Target : ..
+    72 :    Set Target : ..
+    73 : End If
+    74 : If : NOT $$IsEmpty:##OBMRateText
+    75 :    Insert Collection Object : StandardPriceList
+    76 :    Set Value : Date : $$Date:##OBMGSTFrom
+    77 :    Set Value : Rate : ##OBMRateText
+    78 :    Set Target : ..
+    79 : End If
+    80 : Save Target
+    81 : If : $$IsEmpty:$Name:StockItem:##OBMName
+    82 :    Set : OBResStatus : "FAILED"
+    83 :    Set : OBResError  : "Tally did not save item '" + ##OBMName + "'"
+    84 : Else
+    85 :    Set : OBResRemoteID : $GUID:StockItem:##OBMName
+    86 : End If
+
+;; ----------------------------------------------------------------------------
+;; 4. Orders and receipts, with item lines and ledger entries
+;; ----------------------------------------------------------------------------
+[Collection: OBVouchersColl]
+    Data Source    : HTTP JSON : @@OBRunURL + "/vouchers"
+    ClientHeader   : @@OBAuthHeader
+    ClientHeader   : @@OBCompanyHeader
+    ClientHeader   : @@OBVersionHeader
+    JSONObjectPath : "items:1"
+
+[Collection: OBLinesColl]
+    Data Source    : HTTP JSON : @@OBRunURL + "/vouchers/" + ##OBCurTxn + "/lines"
+    ClientHeader   : @@OBAuthHeader
+    ClientHeader   : @@OBCompanyHeader
+    ClientHeader   : @@OBVersionHeader
+    JSONObjectPath : "items:1"
+
+[Collection: OBLedgersColl]
+    Data Source    : HTTP JSON : @@OBRunURL + "/vouchers/" + ##OBCurTxn + "/ledgers"
+    ClientHeader   : @@OBAuthHeader
+    ClientHeader   : @@OBCompanyHeader
+    ClientHeader   : @@OBVersionHeader
+    JSONObjectPath : "items:1"
+
+;; Vouchers of this type on this date already carrying this OrderBeat reference
+;; (a result that never reached OrderBeat must not create a second copy).
+[Collection: OBExistingVch]
+    Type     : Vouchers : VoucherType
+    Child Of : ##OBVType
+    Fetch    : Date, OrderBeatSyncTxnID
+    Filter   : OBSameTxn
+
+[System: Formula]
+    OBSameTxn : $OrderBeatSyncTxnID = ##OBCurTxn
+
+[Function: OrderBeatPushVouchers]
+    01 : Walk Collection : OBVouchersColl
+    02 :    If : NOT ##OBStop
+    03 :       Call : OBResetResult : "VOUCHER"
+    04 :       Set  : OBCurTxn      : $txn_id
+    05 :       Set  : OBVType       : $voucher_type
+    06 :       Set  : OBVNum        : $number
+    07 :       Set  : OBVDate       : $date
+    08 :       Set  : OBVParty      : $party
+    09 :       Set  : OBResRef      : ##OBCurTxn
+    10 :       Set  : OBResRemoteID : ##OBCurTxn
+    11 :       Set  : OBResName     : ##OBVType + " " + ##OBVNum + " - " + ##OBVParty
+    12 :       Call : OBSaveVoucher
+    13 :       Call : OBPostResult
+    14 :    End If
+    15 : End Walk
+
+;; Names every missing master in OBVMissing before anything is written.
+[Function: OBCheckVoucherParts]
+    01 : Set : OBVMissing : ""
+    02 : If : $$IsEmpty:$Name:VoucherType:##OBVType
+    03 :    Set : OBVMissing : "Voucher type '" + ##OBVType + "' does not exist in Tally"
+    04 :    Return
+    05 : End If
+    06 : If : $$IsEmpty:$Name:Ledger:##OBVParty
+    07 :    Set : OBVMissing : "Customer '" + ##OBVParty + "' does not exist in Tally"
+    08 :    Return
+    09 : End If
+    10 : Walk Collection : OBLinesColl
+    11 :    Set : OBName : $item
+    12 :    If  : $$IsEmpty:##OBVMissing And $$IsEmpty:$Name:StockItem:##OBName
+    13 :       Set : OBVMissing : "Item '" + ##OBName + "' does not exist in Tally"
+    14 :    End If
+    15 : End Walk
+    16 : Walk Collection : OBLedgersColl
+    17 :    Set : OBName : $ledger
+    18 :    If  : $$IsEmpty:##OBVMissing And $$IsEmpty:$Name:Ledger:##OBName
+    19 :       Set : OBVMissing : "Ledger '" + ##OBName + "' does not exist in Tally"
+    20 :    End If
+    21 : End Walk
+
+[Function: OBSaveVoucher]
+    01 : If : $$NumItems:OBExistingVch > 0
+    02 :    ;; Already posted earlier: report it again so OrderBeat marks it synced.
+    03 :    Return
+    04 : End If
+    05 : Call : OBCheckVoucherParts
+    06 : If : NOT $$IsEmpty:##OBVMissing
+    07 :    Set : OBResStatus    : "FAILED"
+    08 :    Set : OBResErrorCode : "MISSING_MASTER"
+    09 :    Set : OBResError     : ##OBVMissing
+    10 :    Return
+    11 : End If
+    12 : New Object : Voucher
+    13 : Set Value  : VoucherTypeName    : ##OBVType
+    14 : Set Value  : Date               : $$Date:##OBVDate
+    15 : Set Value  : VoucherNumber      : ##OBVNum
+    16 : Set Value  : PartyLedgerName    : ##OBVParty
+    17 : Set Value  : OrderBeatSyncTxnID : ##OBCurTxn
+    18 : Set Value  : OrderBeatOrigin    : "TDL_HTTPS"
+    19 : Walk Collection : OBLinesColl
+    20 :    Insert Collection Object : AllInventoryEntries
+    21 :    Set Value : StockItemName    : $item
+    22 :    Set Value : IsDeemedPositive : No
+    23 :    Set Value : Rate             : $rate_text
+    24 :    Set Value : ActualQty        : $actual_qty
+    25 :    Set Value : BilledQty        : $billed_qty
+    26 :    Set Value : Amount           : $$Number:$amount
+    27 :    Set Target : ..
+    28 : End Walk
+    29 : Walk Collection : OBLedgersColl
+    30 :    Insert Collection Object : AllLedgerEntries
+    31 :    Set Value : LedgerName       : $ledger
+    32 :    Set Value : IsDeemedPositive : $deemed_positive = "Yes"
+    33 :    Set Value : IsPartyLedger    : $is_party = "Yes"
+    34 :    Set Value : Amount           : $$Number:$amount
+    35 :    If : NOT $$IsEmpty:$bill_ref
+    36 :       Insert Collection Object : BillAllocations
+    37 :       Set Value : Name     : $bill_ref
+    38 :       Set Value : BillType : "Agst Ref"
+    39 :       Set Value : Amount   : $$Number:$bill_amount
+    40 :       Set Target : ..
+    41 :    End If
+    42 :    Set Target : ..
+    43 : End Walk
+    44 : Create Target
+    45 : If : $$NumItems:OBExistingVch = 0
+    46 :    Set : OBResStatus    : "FAILED"
+    47 :    Set : OBResErrorCode : "TALLY_LINEERROR"
+    48 :    Set : OBResError     : "Tally did not accept " + ##OBVType + " " + ##OBVNum + " (check the date is inside the books period, quantities and rates)"
+    49 : End If
+
+;; ----------------------------------------------------------------------------
+;; 5. Changes made in Tally, back to OrderBeat (oldest first, 500 per stream per run)
+;; ----------------------------------------------------------------------------
+[Collection: OBInboundColl]
+    Data Source   : HTTP JSON : @@OBRunURL + "/inbound"
+    RemoteRequest : OBInboundPayload : UTF8
+    ClientHeader  : @@OBAuthHeader
+    ClientHeader  : @@OBCompanyHeader
+    ClientHeader  : @@OBVersionHeader
+    ClientHeader  : @@OBJSONHeader
+
+[Report: OBInboundPayload]
+    Form : OBInboundPayloadForm
+
+[Form: OBInboundPayloadForm]
+    Part : OBInboundPayloadPart
+
+[Part: OBInboundPayloadPart]
+    Line : OBInboundPayloadLine
+
+[Line: OBInboundPayloadLine]
+    Fields : OBIP Kind, OBIP GUID, OBIP Alter, OBIP Name, OBIP Parent, OBIP Phone, OBIP GSTIN, OBIP State, OBIP Credit, OBIP Closing, OBIP HSN, OBIP Base, OBIP Alt, OBIP Den, OBIP Conv, OBIP VType, OBIP VNum, OBIP Amount, OBIP Date, OBIP Party, OBIP Txn
+
+[Field: OBIP Kind]
+    Set as  : ##OBInKind
+    JSONTag : "kind"
+[Field: OBIP GUID]
+    Set as  : ##OBInGUID
+    JSONTag : "guid"
+[Field: OBIP Alter]
+    Set as  : ##OBInAlterID
+    JSONTag : "alter_id"
+[Field: OBIP Name]
+    Set as  : ##OBInName
+    JSONTag : "name"
+[Field: OBIP Parent]
+    Set as  : ##OBInParent
+    JSONTag : "parent"
+[Field: OBIP Phone]
+    Set as  : ##OBInPhone
+    JSONTag : "phone"
+[Field: OBIP GSTIN]
+    Set as  : ##OBInGSTIN
+    JSONTag : "gstin"
+[Field: OBIP State]
+    Set as  : ##OBInState
+    JSONTag : "state_name"
+[Field: OBIP Credit]
+    Set as  : ##OBInCreditLimit
+    JSONTag : "credit_limit"
+[Field: OBIP Closing]
+    Set as  : ##OBInClosing
+    JSONTag : "closing_balance"
+[Field: OBIP HSN]
+    Set as  : ##OBInHSN
+    JSONTag : "hsn_code"
+[Field: OBIP Base]
+    Set as  : ##OBInBaseUnits
+    JSONTag : "base_units"
+[Field: OBIP Alt]
+    Set as  : ##OBInAltUnits
+    JSONTag : "alt_units"
+[Field: OBIP Den]
+    Set as  : ##OBInDenominator
+    JSONTag : "denominator"
+[Field: OBIP Conv]
+    Set as  : ##OBInConversion
+    JSONTag : "conversion"
+[Field: OBIP VType]
+    Set as  : ##OBInVchType
+    JSONTag : "voucher_type"
+[Field: OBIP VNum]
+    Set as  : ##OBInVchNumber
+    JSONTag : "voucher_number"
+[Field: OBIP Amount]
+    Set as  : ##OBInAmount
+    JSONTag : "net_amount"
+[Field: OBIP Date]
+    Set as  : ##OBInDate
+    JSONTag : "date"
+[Field: OBIP Party]
+    Set as  : ##OBInParty
+    JSONTag : "party_name"
+[Field: OBIP Txn]
+    Set as  : ##OBInTxn
+    JSONTag : "txn_id"
+
+[Function: OBClearInbound]
+    Parameter : pKind : String
+    01 : Set : OBInKind        : ##pKind
+    02 : Set : OBInGUID        : ""
+    03 : Set : OBInAlterID     : ""
+    04 : Set : OBInName        : ""
+    05 : Set : OBInParent      : ""
+    06 : Set : OBInPhone       : ""
+    07 : Set : OBInGSTIN       : ""
+    08 : Set : OBInState       : ""
+    09 : Set : OBInCreditLimit : ""
+    10 : Set : OBInClosing     : ""
+    11 : Set : OBInHSN         : ""
+    12 : Set : OBInBaseUnits   : ""
+    13 : Set : OBInAltUnits    : ""
+    14 : Set : OBInDenominator : ""
+    15 : Set : OBInConversion  : ""
+    16 : Set : OBInVchType     : ""
+    17 : Set : OBInVchNumber   : ""
+    18 : Set : OBInAmount      : ""
+    19 : Set : OBInDate        : ""
+    20 : Set : OBInParty       : ""
+    21 : Set : OBInTxn         : ""
+
+;; Sends the current OBIn* record; stops the pull if OrderBeat halts.
+[Function: OBPostInbound]
+    01 : Walk Collection : OBInboundColl
+    02 :    If : $stop = "Yes"
+    03 :       Set : OBStop : Yes
+    04 :       Increment : OBFail
+    05 :    Else
+    06 :       If : $ok = "Yes" And $skipped <> "Yes"
+    07 :          Increment : OBIn
+    08 :       End If
+    09 :    End If
+    10 : End Walk
+
+[Collection: OBTallyLedgers]
+    Type   : Ledger
+    Fetch  : Name, Parent, GUID, AlterID, LedgerMobile, PartyGSTIN, LedStateName, CreditLimit, ClosingBalance
+    Filter : OBLedgerAfter, OB Ledger Group Filter
+    Sort   : Default : $AlterID
+
+[Function: OrderBeatPullLedgers]
+    01 : Set : OBStreamCount : 0
+    02 : Walk Collection : OBTallyLedgers
+    03 :    If : NOT ##OBStop And ##OBStreamCount < 500
+    04 :       Increment : OBStreamCount
+    05 :       Call : OBClearInbound : "LEDGER"
+    06 :       Set  : OBInGUID        : $GUID
+    07 :       Set  : OBInAlterID     : $$String:$AlterID
+    08 :       Set  : OBInName        : $Name
+    09 :       Set  : OBInParent      : $Parent
+    10 :       Set  : OBInPhone       : $LedgerMobile
+    11 :       Set  : OBInGSTIN       : $PartyGSTIN
+    12 :       Set  : OBInState       : $LedStateName
+    13 :       Set  : OBInCreditLimit : $$String:$CreditLimit
+    14 :       Set  : OBInClosing     : $$String:$ClosingBalance
+    15 :       Call : OBPostInbound
+    16 :    End If
+    17 : End Walk
+
+[Collection: OBTallyItems]
+    Type   : Stock Item
+    Fetch  : Name, Parent, GUID, AlterID, BaseUnits, AdditionalUnits, Denominator, Conversion, HSNCode, ClosingBalance
+    Filter : OBItemAfter, OB Stock Group Filter
+    Sort   : Default : $AlterID
+
+[Function: OrderBeatPullItems]
+    01 : Set : OBStreamCount : 0
+    02 : Walk Collection : OBTallyItems
+    03 :    If : NOT ##OBStop And ##OBStreamCount < 500
+    04 :       Increment : OBStreamCount
+    05 :       Call : OBClearInbound : "STOCK_ITEM"
+    06 :       Set  : OBInGUID        : $GUID
+    07 :       Set  : OBInAlterID     : $$String:$AlterID
+    08 :       Set  : OBInName        : $Name
+    09 :       Set  : OBInParent      : $Parent
+    10 :       Set  : OBInBaseUnits   : $BaseUnits
+    11 :       Set  : OBInAltUnits    : $AdditionalUnits
+    12 :       Set  : OBInDenominator : $$String:$Denominator
+    13 :       Set  : OBInConversion  : $$String:$Conversion
+    14 :       Set  : OBInHSN         : $HSNCode
+    15 :       Call : OBPostInbound
+    16 :    End If
+    17 : End Walk
+
+;; Sales orders entered or edited in Tally (ours come back too, so OrderBeat
+;; sees edits made to them in Tally; their reference links them).
+[Collection: OBTallyOrders]
+    Type   : Voucher
+    Fetch  : GUID, AlterID, VoucherNumber, VoucherTypeName, Date, PartyLedgerName, Amount, OrderBeatSyncTxnID
+    Filter : OBVoucherAfter, OBIsOrderVch
+    Sort   : Default : $AlterID
+
+[Function: OrderBeatPullOrders]
+    01 : Set : OBStreamCount : 0
+    02 : Walk Collection : OBTallyOrders
+    03 :    If : NOT ##OBStop And ##OBStreamCount < 500
+    04 :       Increment : OBStreamCount
+    05 :       Call : OBClearInbound : "VOUCHER"
+    06 :       Set  : OBInGUID      : $GUID
+    07 :       Set  : OBInAlterID   : $$String:$AlterID
+    08 :       Set  : OBInVchType   : $VoucherTypeName
+    09 :       Set  : OBInVchNumber : $VoucherNumber
+    10 :       Set  : OBInAmount    : $$String:$$Abs:$Amount
+    11 :       Set  : OBInDate      : $$String:$Date
+    12 :       Set  : OBInParty     : $PartyLedgerName
+    13 :       Set  : OBInTxn       : $OrderBeatSyncTxnID
+    14 :       Call : OBPostInbound
+    15 :    End If
+    16 : End Walk
+
+;; ----------------------------------------------------------------------------
+;; 6. Run summary
+;; ----------------------------------------------------------------------------
+[Collection: OBFinishColl]
+    Data Source   : HTTP JSON : @@OBRunURL + "/finish"
+    RemoteRequest : OBFinishPayload : UTF8
+    ClientHeader  : @@OBAuthHeader
+    ClientHeader  : @@OBCompanyHeader
+    ClientHeader  : @@OBVersionHeader
+    ClientHeader  : @@OBJSONHeader
+
+[Report: OBFinishPayload]
+    Form : OBFinishPayloadForm
+
+[Form: OBFinishPayloadForm]
+    Part : OBFinishPayloadPart
+
+[Part: OBFinishPayloadPart]
+    Line : OBFinishPayloadLine
+
+[Line: OBFinishPayloadLine]
+    Fields : OBFP Message, OBFP Alter
+
+[Field: OBFP Message]
+    Set as  : $$String:##OBOk + " sent to Tally, " + $$String:##OBIn + " received, " + $$String:##OBFail + " failed"
+    JSONTag : "message"
+
+[Field: OBFP Alter]
+    Set as  : $$String:$$AlterID
+    JSONTag : "alter_id"
+
+[Function: OrderBeatFinish]
+    01 : Walk Collection : OBFinishColl
+    02 : End Walk
+
+;; ----------------------------------------------------------------------------
+;; Gateway of Tally -> OrderBeat: status, Sync Now, settings
 ;; ----------------------------------------------------------------------------
 [#Menu: Gateway of Tally]
-    Add : Item : Before : @@locQuit : "OrderBeat Sync Status" : Display : OrderBeat Sync Report
+    Add : Item : Before : @@locQuit : "OrderBeat" : Display : OrderBeat Sync Report
 
 [Report: OrderBeat Sync Report]
-    Title   : "OrderBeat · TallyPrime Sync Binding"
+    Title   : "OrderBeat Sync"
     Form    : OrderBeat Sync Form
 
 [Form: OrderBeat Sync Form]
     Parts       : OrderBeat Sync Header, OrderBeat Sync Details
-    Buttons     : OrderBeat Sync Now Btn, OrderBeat Pull Outbox Btn, OrderBeat Fetch Config Btn, OrderBeat Check Update Btn, OrderBeat Edit Config Btn
-    Width       : 75% Screen
-    Height      : 55% Screen
+    Buttons     : OrderBeat Sync Now Btn, OrderBeat Check Btn, OrderBeat Edit Config Btn
+    Width       : 80% Screen
+    Height      : 60% Screen
     Space Top   : 1
     Space Bottom: 1
     Space Left  : 2
     Space Right : 2
 
 [Button: OrderBeat Sync Now Btn]
-    Title  : "Send Heartbeat (TDL_HTTPS)"
+    Title  : "Sync Now"
     Key    : Alt + O
-    Action : Call : OrderBeatSendHeartbeat
+    Action : Call : OrderBeatRunSync : "MANUAL"
 
-[Button: OrderBeat Pull Outbox Btn]
-    Title  : "Pull Cloud Outbox"
-    Key    : Alt + P
-    Action : Call : OrderBeatPullOutbox
-
-[Button: OrderBeat Fetch Config Btn]
-    Title  : "Fetch Cloud Config"
-    Key    : Alt + C
-    Action : Call : OrderBeatFetchConfig
-
-[Button: OrderBeat Check Update Btn]
-    Title  : "Check .tcp Update"
+[Button: OrderBeat Check Btn]
+    Title  : "Check for Updates"
     Key    : Alt + U
-    Action : Call : OrderBeatCheckTDLUpdate
+    Action : Call : OrderBeatManualCheck
 
 [Button: OrderBeat Edit Config Btn]
-    Title  : "Edit Cloud URL & Workspace"
+    Title  : "OrderBeat Settings"
     Key    : Alt + S
     Action : Alter : OrderBeat Config Report
 
+[Function: OrderBeatManualCheck]
+    01 : If : NOT @@OBIsConfigured
+    02 :    Msg Box : "OrderBeat" : "Enter the OrderBeat URL, company ID and token in OrderBeat Settings first."
+    03 :    Return
+    04 : End If
+    05 : Call : OrderBeatCheckOnly
+    06 : If : ##OBReached <> "Yes"
+    07 :    Msg Box : "OrderBeat" : "Could not reach OrderBeat at " + @@OBBaseURL
+    08 : Else
+    09 :    If : ##OBBlocked = "Yes"
+    10 :       Msg Box : "OrderBeat add-on update needed" : ##OBBlockReason
+    11 :    Else
+    12 :       Msg Box : "OrderBeat" : "This add-on (v" + @@OBTDLVersion + ") is up to date. Settings are current."
+    13 :    End If
+    14 : End If
+
 [Part: OrderBeat Sync Header]
-    Line : OrderBeat Header Line
+    Line : OrderBeat Header Line, OrderBeat Block Line
 
 [Line: OrderBeat Header Line]
     Field : OrderBeat Header Title
 
 [Field: OrderBeat Header Title]
-    Set as : "OrderBeat TallyPrime Connector — Active Company Binding"
+    Set as : "OrderBeat add-on v" + @@OBTDLVersion + " — " + ##SVCurrentCompany
     Style  : Large Bold
     Color  : Deep Cobalt
 
-[Part: OrderBeat Sync Details]
-    Lines : OB Company Name, OB Company GUID, OB Books From, OB Last AlterID, OB Gateway Port, OB Cloud URL, OB Workspace Code
+[Line: OrderBeat Block Line]
+    Field     : OrderBeat Block Text
+    Invisible : ##OBBlocked <> "Yes"
 
-[Line: OB Company Name]
-    Fields : Medium Prompt, OB Val Name
-    Local  : Field : Medium Prompt : Set as : "Tally Company Name :"
-
-[Field: OB Val Name]
-    Set as : ##SVCurrentCompany
+[Field: OrderBeat Block Text]
+    Set as : "SYNC PAUSED — " + ##OBBlockReason
     Style  : Normal Bold
+    Color  : Red
+    Full Width : Yes
+
+[Part: OrderBeat Sync Details]
+    Lines : OB Status Line, OB LastRun Line, OB Auto Line, OB Direction Line, OB VchTypes Line, OB Company GUID, OB Last AlterID, OB Cloud URL, OB CompanyID Line
+
+[Line: OB Status Line]
+    Fields : Medium Prompt, OB Val Status
+    Local  : Field : Medium Prompt : Set as : "Status :"
+
+[Field: OB Val Status]
+    Set as : ##OBLastStatus
+    Style  : Normal Bold
+    Full Width : Yes
+
+[Line: OB LastRun Line]
+    Fields : Medium Prompt, OB Val LastRun
+    Local  : Field : Medium Prompt : Set as : "Last run :"
+
+[Field: OB Val LastRun]
+    Set as : If $$IsEmpty:##OBLastRunAt Then "Never" Else ##OBLastRunAt
+
+[Line: OB Auto Line]
+    Fields : Medium Prompt, OB Val Auto
+    Local  : Field : Medium Prompt : Set as : "Automatic sync :"
+
+[Field: OB Val Auto]
+    Set as : If ##OBAutoSync = "Yes" Then "Every " + $$String:##OBIntervalMin + " minute(s)" Else "Off (use Sync Now)"
+
+[Line: OB Direction Line]
+    Fields : Medium Prompt, OB Val Direction
+    Local  : Field : Medium Prompt : Set as : "Sends :"
+
+[Field: OB Val Direction]
+    Set as : (If ##OBPushToTally = "Yes" Then "OrderBeat to Tally" Else "") + (If ##OBPushToTally = "Yes" And ##OBPullFromTally = "Yes" Then " and " Else "") + (If ##OBPullFromTally = "Yes" Then "Tally to OrderBeat" Else "")
+
+[Line: OB VchTypes Line]
+    Fields : Medium Prompt, OB Val VchTypes
+    Local  : Field : Medium Prompt : Set as : "Voucher types :"
+
+[Field: OB Val VchTypes]
+    Set as : "Orders as '" + ##OBOrderVchType + "', receipts as '" + ##OBReceiptVchType + "'"
 
 [Line: OB Company GUID]
     Fields : Medium Prompt, OB Val GUID
-    Local  : Field : Medium Prompt : Set as : "$CompanyGUID :"
+    Local  : Field : Medium Prompt : Set as : "Tally company GUID :"
 
 [Field: OB Val GUID]
     Set as : $GUID:Company:##SVCurrentCompany
-    Style  : Normal Bold
-
-[Line: OB Books From]
-    Fields : Medium Prompt, OB Val Books
-    Local  : Field : Medium Prompt : Set as : "Books Beginning From :"
-
-[Field: OB Val Books]
-    Set as : $$String:$BooksFrom:Company:##SVCurrentCompany
 
 [Line: OB Last AlterID]
     Fields : Medium Prompt, OB Val AlterID
-    Local  : Field : Medium Prompt : Set as : "Current $AlterID :"
+    Local  : Field : Medium Prompt : Set as : "Current AlterID :"
 
 [Field: OB Val AlterID]
     Set as : $$String:$$AlterID
 
-[Line: OB Gateway Port]
-    Fields : Medium Prompt, OB Val Port
-    Local  : Field : Medium Prompt : Set as : "Tally XML HTTP Server :"
-
-[Field: OB Val Port]
-    Set as : "Enabled (Default Port 9000 for AGENT_LAN)"
-
 [Line: OB Cloud URL]
     Fields : Medium Prompt, OB Val CloudURL
-    Local  : Field : Medium Prompt : Set as : "TDL_HTTPS Cloud URL :"
+    Local  : Field : Medium Prompt : Set as : "OrderBeat URL :"
 
 [Field: OB Val CloudURL]
-    Set as : If $$IsEmpty:$OrderBeatCloudURL:Company:##SVCurrentCompany Then "http://127.0.0.1:8080" Else $OrderBeatCloudURL:Company:##SVCurrentCompany
+    Set as : @@OBBaseURL
 
-[Line: OB Workspace Code]
-    Fields : Medium Prompt, OB Val WSCode
-    Local  : Field : Medium Prompt : Set as : "Workspace Code :"
+[Line: OB CompanyID Line]
+    Fields : Medium Prompt, OB Val CompanyID
+    Local  : Field : Medium Prompt : Set as : "OrderBeat company ID :"
 
-[Field: OB Val WSCode]
-    Set as : If $$IsEmpty:$OrderBeatWSCode:Company:##SVCurrentCompany Then "ACME26" Else $OrderBeatWSCode:Company:##SVCurrentCompany
+[Field: OB Val CompanyID]
+    Set as : If $$IsEmpty:@@OBCompanyIDValue Then "Not set" Else @@OBCompanyIDValue
 
 ;; ----------------------------------------------------------------------------
-;; Voucher Entry Screen: Display OrderBeat Sync Reference (Read-Only)
+;; Voucher screen: show the OrderBeat reference (read-only)
 ;; ----------------------------------------------------------------------------
 [#Part: VCH Narration]
     Add : Line : Before : VCH Narration : OB Vch Sync Line
@@ -162,7 +1421,7 @@
     Color     : Deep Cobalt
 
 ;; ----------------------------------------------------------------------------
-;; XML CompanyInfo Export Report (for AGENT_LAN Company GUID Verification)
+;; XML CompanyInfo export (LAN agent company GUID check)
 ;; ----------------------------------------------------------------------------
 [Report: OrderBeatCompanyInfo]
     Form   : OrderBeatCompanyInfoForm
@@ -190,9 +1449,7 @@
     Set as : $$String:$$AlterID
     XMLTag : "ALTERID"
 
-;; ----------------------------------------------------------------------------
-;; Incremental $AlterID Delta Collections (Aligned with AGENT_LAN XML Queries)
-;; ----------------------------------------------------------------------------
+;; Incremental AlterID collections used by the LAN agent's XML queries
 [Collection: OrderBeatDeltaLedgers]
     Type    : Ledger
     Fetch   : Name, Parent, GUID, AlterID, CreditLimit, LedgerPhone, PartyGSTIN, StateName, ClosingBalance
@@ -208,169 +1465,65 @@
     Fetch   : RemoteID, VoucherNumber, VoucherTypeName, Date, PartyLedgerName, Amount, GUID, AlterID, OrderBeatSyncTxnID
     Filter  : OB AlterID Filter, OB Voucher Type Filter
 
-[System: Formula]
-    OB AlterID Filter      : $AlterID > ##OrderBeatMinAlterID
-    OB Ledger Group Filter : $$IsEmpty:##OrderBeatIncludedLedgers Or ($$StringFindAndReplace:##OrderBeatIncludedLedgers:$Parent:"" != ##OrderBeatIncludedLedgers)
-    OB Stock Group Filter  : $$IsEmpty:##OrderBeatIncludedStockGroups Or ($$StringFindAndReplace:##OrderBeatIncludedStockGroups:$Parent:"" != ##OrderBeatIncludedStockGroups)
-    OB Voucher Type Filter : $$IsEmpty:##OrderBeatIncludedVouchers Or ($$StringFindAndReplace:##OrderBeatIncludedVouchers:$VoucherTypeName:"" != ##OrderBeatIncludedVouchers)
-    OB Cloud Base URL : If $$IsEmpty:$OrderBeatCloudURL:Company:##SVCurrentCompany Then "http://127.0.0.1:8080" Else $OrderBeatCloudURL:Company:##SVCurrentCompany
-    OB Bearer Header  : "Authorization: Bearer " + (If $$IsEmpty:$OrderBeatAgentToken:Company:##SVCurrentCompany Then "dev-lan-token" Else $OrderBeatAgentToken:Company:##SVCurrentCompany)
-
 ;; ----------------------------------------------------------------------------
-;; TDL_HTTPS Direct Sync & Update Check (Agentless Mode for Tally on Cloud)
-;; ----------------------------------------------------------------------------
-[Collection: OrderBeat Heartbeat Request]
-    Data Source   : HTTP JSON : @@OBCloudBaseURL + "/v1/sync/heartbeat"
-    RemoteRequest : OrderBeat Heartbeat Payload : UTF8
-    ClientHeader  : @@OBBearerHeader
-    ClientHeader  : "Content-Type: application/json"
-
-[Report: OrderBeat Heartbeat Payload]
-    Form : OrderBeat Heartbeat Payload Form
-
-[Form: OrderBeat Heartbeat Payload Form]
-    Part : OrderBeat Heartbeat Payload Part
-
-[Part: OrderBeat Heartbeat Payload Part]
-    Line : OrderBeat Heartbeat Payload Line
-
-[Line: OrderBeat Heartbeat Payload Line]
-    Fields : OB HB Guid, OB HB Alter
-
-[Field: OB HB Guid]
-    Set as  : $GUID:Company:##SVCurrentCompany
-    JSONTag : "company_guid"
-
-[Field: OB HB Alter]
-    Set as  : $$AlterID
-    JSONTag : "last_alter_id"
-
-[Function: OrderBeatSendHeartbeat]
-    01 : Walk Collection : OrderBeat Heartbeat Request
-    02 : End Walk
-    03 : Msg Box : "OrderBeat Sync" : "Heartbeat sent to " + @@OBCloudBaseURL + " for " + ##SVCurrentCompany
-
-[Collection: OrderBeat Outbox Pending]
-    Data Source  : HTTP JSON : @@OBCloudBaseURL + "/v1/sync/outbox/pending"
-    ClientHeader : @@OBBearerHeader
-    JSONObjectPath : "items:1"
-
-[Collection: OrderBeat Cloud Config]
-    Data Source  : HTTP JSON : @@OBCloudBaseURL + "/v1/sync/agent/config"
-    ClientHeader : @@OBBearerHeader
-
-[Function: OrderBeatFetchConfig]
-    01 : Walk Collection : OrderBeat Cloud Config
-    02 :    Set : OrderBeatIncludedVouchers    : $included_voucher_types_csv
-    03 :    Set : OrderBeatIncludedLedgers     : $included_ledger_groups_csv
-    04 :    Set : OrderBeatIncludedStockGroups : $included_stock_groups_csv
-    05 : End Walk
-    06 : Msg Box : "OrderBeat Config" : "Synced scope config from cloud: Vouchers=[" + ##OrderBeatIncludedVouchers + "]"
-
-[Collection: OrderBeat Outbox Ack]
-    Data Source   : HTTP JSON : @@OBCloudBaseURL + "/v1/sync/outbox/" + ##OBCurrentTxnID + "/ack"
-    RemoteRequest : OrderBeat Ack Payload : UTF8
-    ClientHeader  : @@OBBearerHeader
-    ClientHeader  : "Content-Type: application/json"
-
-[Report: OrderBeat Ack Payload]
-    Form : OrderBeat Ack Payload Form
-
-[Form: OrderBeat Ack Payload Form]
-    Part : OrderBeat Ack Payload Part
-
-[Part: OrderBeat Ack Payload Part]
-    Line : OrderBeat Ack Payload Line
-
-[Line: OrderBeat Ack Payload Line]
-    Fields : OB Ack Status, OB Ack AlterID
-
-[Field: OB Ack Status]
-    Set as  : "SYNCED"
-    JSONTag : "status"
-
-[Field: OB Ack AlterID]
-    Set as  : $$AlterID
-    JSONTag : "alter_id"
-
-[Function: OrderBeatPullOutbox]
-    Variable : OBOutboxCount  : Number : 0
-    Variable : OBCurrentTxnID : String : ""
-    00 : Call : OrderBeatFetchConfig
-    01 : Walk Collection : OrderBeat Outbox Pending
-    02 :    Increment : OBOutboxCount
-    03 :    Set : OBCurrentTxnID : $app_sync_txn_id
-    04 :    New Object : Voucher
-    05 :    Set Value  : Date               : $$Date:$voucher_date
-    06 :    Set Value  : VoucherTypeName    : If $voucher_type = "RECEIPT" Then "Receipt" Else "Sales Order"
-    07 :    Set Value  : VoucherNumber      : $voucher_number
-    08 :    Set Value  : PartyLedgerName    : $party_name
-    09 :    Set Value  : OrderBeatSyncTxnID : $app_sync_txn_id
-    10 :    Set Value  : OrderBeatOrigin    : "TDL_HTTPS"
-    11 :    Create Target
-    12 :    Walk Collection : OrderBeat Outbox Ack
-    13 :    End Walk
-    14 : End Walk
-    15 : Msg Box : "OrderBeat Outbox" : "Processed & acked " + $$String:##OBOutboxCount + " cloud voucher(s) via TDL_HTTPS."
-
-[Collection: OrderBeat TDL Latest]
-    Data Source  : HTTP JSON : @@OBCloudBaseURL + "/v1/agent/tdl/latest"
-    ClientHeader : @@OBBearerHeader
-    JSONObjectPath : "build:1"
-
-[Function: OrderBeatCheckTDLUpdate]
-    Variable : OBLatestVer : String : ""
-    01 : Walk Collection : OrderBeat TDL Latest
-    02 :    Set : OBLatestVer : $version
-    03 : End Walk
-    04 : If : $$IsEmpty:##OBLatestVer
-    05 :    Msg Box : "OrderBeat .tcp OTA" : "No newer .tcp build assigned to this tenant's OTA channel."
-    06 : Else
-    07 :    Msg Box : "OrderBeat .tcp OTA" : "Latest .tcp build available: v" + ##OBLatestVer + ". Download from Super-Admin and replace orderbeat-current.tcp."
-    08 : End If
-
-;; ----------------------------------------------------------------------------
-;; Editable Company-Level OrderBeat Settings (Cloud URL, Workspace, Token)
+;; Company-level OrderBeat settings (URL, company ID, token)
 ;; ----------------------------------------------------------------------------
 [Report: OrderBeat Config Report]
-    Title  : "OrderBeat Connection Settings"
+    Title  : "OrderBeat Settings"
     Form   : OrderBeat Config Form
     Object : Company : ##SVCurrentCompany
 
 [Form: OrderBeat Config Form]
     Parts       : OrderBeat Config Part
-    Width       : 55% Screen
+    Width       : 60% Screen
     Space Top   : 1
     Space Bottom: 1
     Space Left  : 2
     Space Right : 2
 
 [Part: OrderBeat Config Part]
-    Lines : OB Cfg CloudURL, OB Cfg WSCode, OB Cfg Token
+    Lines : OB Cfg CloudURL, OB Cfg CompanyID, OB Cfg Token, OB Cfg WSCode, OB Cfg Hint
 
 [Line: OB Cfg CloudURL]
     Fields : Medium Prompt, OB Cfg Val URL
-    Local  : Field : Medium Prompt : Set as : "OrderBeat Cloud URL :"
+    Local  : Field : Medium Prompt : Set as : "OrderBeat URL :"
 
 [Field: OB Cfg Val URL]
     Use     : Name Field
     Storage : OrderBeatCloudURL
+    Width   : 45
+
+[Line: OB Cfg CompanyID]
+    Fields : Medium Prompt, OB Cfg Val CompanyID
+    Local  : Field : Medium Prompt : Set as : "OrderBeat company ID :"
+
+[Field: OB Cfg Val CompanyID]
+    Use     : Name Field
+    Storage : OrderBeatCompanyID
     Width   : 40
+
+[Line: OB Cfg Token]
+    Fields : Medium Prompt, OB Cfg Val Token
+    Local  : Field : Medium Prompt : Set as : "Agent token :"
+
+[Field: OB Cfg Val Token]
+    Use     : Name Field
+    Storage : OrderBeatAgentToken
+    Width   : 45
 
 [Line: OB Cfg WSCode]
     Fields : Medium Prompt, OB Cfg Val WS
-    Local  : Field : Medium Prompt : Set as : "Workspace Code :"
+    Local  : Field : Medium Prompt : Set as : "Workspace code :"
 
 [Field: OB Cfg Val WS]
     Use     : Name Field
     Storage : OrderBeatWSCode
     Width   : 20
 
-[Line: OB Cfg Token]
-    Fields : Medium Prompt, OB Cfg Val Token
-    Local  : Field : Medium Prompt : Set as : "Agent Bearer Token :"
+[Line: OB Cfg Hint]
+    Field : OB Cfg Hint Text
 
-[Field: OB Cfg Val Token]
-    Use     : Name Field
-    Storage : OrderBeatAgentToken
-    Width   : 40
+[Field: OB Cfg Hint Text]
+    Set as : "Copy these from OrderBeat: Sync Center > Tally add-on. Everything else (how often to sync, voucher types, what to send) is set in OrderBeat."
+    Full Width : Yes
+    Style : Small

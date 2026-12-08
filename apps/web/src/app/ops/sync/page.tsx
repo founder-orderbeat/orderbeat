@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
 import { SyncCenterTab, SyncHaltState } from "@/components/ops/SyncAndAiTabs";
+import { TallyAddonSection } from "@/components/ops/TallyAddonSection";
 import { useAuth } from "@/lib/auth-context";
 import { firstLoadError, LoadErrorBanner } from "@/components/LoadErrorBanner";
 import { apiFetch, SyncConflict, SyncDLQItem, Watermark } from "@/lib/api";
@@ -78,6 +79,11 @@ export default function OpsSyncPage() {
             onRefresh={() => void load()}
             onToast={showToast}
           />
+        </div>
+      )}
+      {session && (
+        <div className="mt-4">
+          <TallyAddonSection token={session.access_token} companyId={session.company_id} onToast={showToast} />
         </div>
       )}
       {toast && (

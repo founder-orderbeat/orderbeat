@@ -130,3 +130,54 @@ an item with an alternate unit, a weight-based item, and at least two customers.
 - [ ] No-order reasons from the phone show in the report and day summary.
 - [ ] Visit checks and data checks: review flags with a manager on real data.
 - [ ] Two phones on one login: heartbeat warning appears on the second phone; at-risk list.
+
+## Tally add-on (.tcp) full sync
+
+Needs TallyPrime Developer and a test company. Nothing in `tdl/orderbeat_sync.tdl`
+has been compiled or run yet; first make it build, then go down this list.
+
+Setup and gate
+- [ ] `.tdl` compiles to `.tcp` in TallyPrime Developer without errors (fix syntax first).
+- [ ] Gateway of Tally shows **OrderBeat**; Settings (Alt+S) saves URL, company ID, token per company.
+- [ ] Sync Now with no token/company ID says what to fill in, and does not call OrderBeat.
+- [ ] Timer: with auto sync on, runs start by themselves every N minutes after opening the company;
+      no message boxes pop up during automatic runs.
+- [ ] Upload a newer build in Super-Admin and promote it: within a minute the add-on shows
+      **SYNC PAUSED** with the reason, Sync Now refuses, and Sync Center shows the pause.
+      Install the new `.tcp` (with matching `OBTDLVersion`): sync resumes.
+- [ ] An add-on built without bumping `OBTDLVersion` stays paused (expected; README warns).
+- [ ] Change interval / auto sync / voucher types in Sync Center: Tally's OrderBeat screen
+      shows the new values within a minute, without a restart. Restart Tally: values persist.
+
+OrderBeat → Tally
+- [ ] New simple unit and compound units (three-unit item) are created before the item.
+- [ ] New stock group is created before the item.
+- [ ] New customer: group, address lines, state, mobile, GSTIN/registration type,
+      credit limit (shows as Dr limit), bill-wise on.
+- [ ] Customer that already exists in Tally is linked, not duplicated.
+- [ ] Customer edited in OrderBeat (incl. rename) is altered in Tally; rename to a taken
+      name fails with a clear reason. (Address edits are not sent on alter yet.)
+- [ ] New item: base/alternate units, GST rate split CGST/SGST/IGST, HSN, selling price.
+- [ ] Item edit renames and updates GST/price from today, units untouched.
+- [ ] Order: voucher type from settings, date, number, party, every line's quantity text
+      ("1 Case 2 Box"), rate per unit, amount; sales and GST ledgers; totals match OrderBeat.
+- [ ] Receipt: party credit with Agst Ref bill allocation, cash vs bank ledger by payment mode.
+- [ ] Order for a customer/item/ledger missing in Tally fails with "X does not exist in Tally",
+      lands in the DLQ, and orders pause (same as with the LAN agent); later orders in the
+      run are not attempted.
+- [ ] Order dated outside the books period fails with the "did not accept" reason.
+- [ ] Run Sync Now twice quickly, or kill Tally after posting before the result is sent:
+      no second copy of the voucher (the OrderBeat Ref check), and OrderBeat ends up Synced.
+
+Tally → OrderBeat
+- [ ] Customer created/edited in Tally under an included group appears/updates in OrderBeat.
+- [ ] Item created/edited in Tally appears/updates (units, group, HSN).
+- [ ] Sales order entered in Tally reaches OrderBeat's sales-order stream; an OrderBeat order
+      edited in Tally is matched by its reference.
+- [ ] First sync on a large company: 500 per stream per run, the rest on following runs,
+      Tally stays usable while it runs.
+
+Results and history
+- [ ] Sync Center → Tally add-on lists each run (automatic / Sync Now), counts, and per-record
+      results with Tally's reasons; status shows Online and the installed version.
+- [ ] A run cut short (Tally closed mid-run) shows as Abandoned on the next start.

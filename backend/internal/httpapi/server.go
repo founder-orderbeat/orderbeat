@@ -326,6 +326,19 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("GET /v1/admin/feature-flags", s.requireAuth(s.handleAdminFeatureFlags))
 	s.Mux.HandleFunc("PUT /v1/admin/feature-flags", s.requireAuth(s.handleAdminFeatureFlags))
 	s.Mux.HandleFunc("GET /v1/agent/tdl/latest", s.handleAgentTDLLatest)
+	// Full sync through the TallyPrime add-on (see tdl_sync.go).
+	s.Mux.HandleFunc("GET /v1/tdl/sync/start", s.handleTDLSyncStart)
+	for _, l := range []string{"units", "groups", "masters", "vouchers"} {
+		s.Mux.HandleFunc("GET /v1/tdl/sync/runs/{run}/"+l, s.handleTDLRunList(l))
+	}
+	s.Mux.HandleFunc("GET /v1/tdl/sync/runs/{run}/vouchers/{txn}/lines", s.handleTDLRunList("lines"))
+	s.Mux.HandleFunc("GET /v1/tdl/sync/runs/{run}/vouchers/{txn}/ledgers", s.handleTDLRunList("ledgers"))
+	s.Mux.HandleFunc("POST /v1/tdl/sync/runs/{run}/result", s.handleTDLResult)
+	s.Mux.HandleFunc("POST /v1/tdl/sync/runs/{run}/inbound", s.handleTDLInbound)
+	s.Mux.HandleFunc("POST /v1/tdl/sync/runs/{run}/finish", s.handleTDLFinish)
+	s.Mux.HandleFunc("GET /v1/tdl/overview", s.requireAuth(requireSyncManager(s.handleTDLOverview)))
+	s.Mux.HandleFunc("GET /v1/tdl/runs/{run}/events", s.requireAuth(requireSyncManager(s.handleTDLRunEvents)))
+	s.Mux.HandleFunc("PUT /v1/tdl/settings", s.requireAuth(requireSyncManager(s.handleTDLSettingsPut)))
 	s.Mux.HandleFunc("GET /v1/agent/tdl/builds/{id}/artifact", s.handleAgentTDLArtifact)
 	s.Mux.HandleFunc("GET /v1/admin/tdl/latest", s.requireAuth(s.handleAdminTDLLatest))
 	s.Mux.HandleFunc("GET /v1/admin/tdl/builds/{id}/artifact", s.requireAuth(s.handleAdminTDLArtifact))
