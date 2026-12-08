@@ -563,8 +563,9 @@ func (s *Server) handleAdminDevices(w http.ResponseWriter, r *http.Request, clai
 		rows, err := tx.Query(r.Context(), `
 			SELECT ud.id::text, ud.user_id::text, u.full_name, ud.device_label, ud.status, COALESCE(ud.last_seen_at::text,'')
 			FROM user_devices ud JOIN users u ON u.id = ud.user_id
+			WHERE ud.company_id = $1 AND u.company_id = $1
 			ORDER BY ud.last_seen_at DESC NULLS LAST
-		`)
+		`, claims.CompanyID)
 		if err != nil {
 			return err
 		}
@@ -584,6 +585,8 @@ func (s *Server) handleAdminDevices(w http.ResponseWriter, r *http.Request, clai
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
 }
 
+var errDeviceNotFound = errors.New("device not found")
+
 func (s *Server) handleRevokeDevice(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
 	if claims.Role != "ADMIN" {
 		writeError(w, http.StatusForbidden, "admin role required")
@@ -591,11 +594,14 @@ func (s *Server) handleRevokeDevice(w http.ResponseWriter, r *http.Request, clai
 	}
 	devID := r.PathValue("id")
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
-		_, err := tx.Exec(r.Context(), `UPDATE user_devices SET status = 'REVOKED' WHERE id = $1`, devID)
+		tag, err := tx.Exec(r.Context(), `UPDATE user_devices SET status = 'REVOKED' WHERE id = $1 AND company_id = $2`, devID, claims.CompanyID)
 		if err != nil {
 			return err
 		}
-		_, _ = tx.Exec(r.Context(), `UPDATE user_sessions SET state = 'REVOKED', logged_out_at = NOW() WHERE device_id = $1 AND state = 'LOGGED_IN'`, devID)
+		if tag.RowsAffected() == 0 {
+			return errDeviceNotFound
+		}
+		_, _ = tx.Exec(r.Context(), `UPDATE user_sessions SET state = 'REVOKED', logged_out_at = NOW() WHERE device_id = $1 AND company_id = $2 AND state = 'LOGGED_IN'`, devID, claims.CompanyID)
 		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "DEVICE_REVOKED", "USER_DEVICE", devID, map[string]any{})
 	})
 	if err != nil {
