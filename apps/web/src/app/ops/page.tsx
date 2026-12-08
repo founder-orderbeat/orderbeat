@@ -149,7 +149,7 @@ export default function OpsOverviewPage() {
         {/* Needs Attention Today Strip */}
         <div className="grid gap-3 sm:grid-cols-3">
           <Link
-            href="/ops/directory"
+            href="/ops/orders"
             className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs shadow-xs transition hover:border-teal-300"
           >
             <div>
@@ -212,7 +212,7 @@ export default function OpsOverviewPage() {
             <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               {[
                 { title: "1. Connect TallyPrime", desc: "Install the LAN connector, or the Tally add-on for cloud Tally", href: "/ops/sync" },
-                { title: "2. Verify Masters", desc: "Check synced parties & stock", href: "/ops/directory" },
+                { title: "2. Check customers and items", desc: "From Tally, or add your own", href: "/ops/customers" },
                 { title: "3. Add Field & Van Team", desc: "Invite reps, drivers & managers", href: "/admin?tab=users" },
                 { title: "4. Assign Route Beats", desc: "Map outlets to beats & vans", href: "/ops/routes" },
               ].map((step) => (

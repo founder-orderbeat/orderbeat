@@ -1,0 +1,524 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { Printer, X } from "lucide-react";
+import { AppShell } from "@/components/AppShell";
+import { DirectoryTab, DirTab } from "@/components/ops/DirectoryTab";
+import { firstLoadError, LoadErrorBanner } from "@/components/LoadErrorBanner";
+import { brandFill } from "@/lib/brand";
+import { useAuth } from "@/lib/auth-context";
+import { apiFetch, fmtINR, Party, StockBatch, StockItem, Voucher, VoucherDetail } from "@/lib/api";
+
+const PAGE_SIZE = 25;
+
+/**
+ * One list page of the sales area: Orders (orders + invoices), Payments,
+ * Customers or Items. All four share loading, the voucher drawer and printing.
+ */
+export function DirectoryPage({ title, subtitle, tabs }: { title: string; subtitle: string; tabs: DirTab[] }) {
+  const router = useRouter();
+  const { session, loading } = useAuth();
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [parties, setParties] = useState<Party[]>([]);
+  const [items, setItems] = useState<StockItem[]>([]);
+  const [batches, setBatches] = useState<StockBatch[]>([]);
+  const [vouchers, setVouchers] = useState<Voucher[]>([]);
+  const [partyOffset, setPartyOffset] = useState(0);
+  const [partyTotal, setPartyTotal] = useState(0);
+  const [itemOffset, setItemOffset] = useState(0);
+  const [itemTotal, setItemTotal] = useState(0);
+  const [orderOffset, setOrderOffset] = useState(0);
+  const [activeTab, setActiveTab] = useState<DirTab>(tabs[0]);
+  const [loadError, setLoadError] = useState("");
+  const [orderTotal, setOrderTotal] = useState(0);
+  const [invoiceTotal, setInvoiceTotal] = useState(0);
+  const [receiptTotal, setReceiptTotal] = useState(0);
+  const [drawerVoucher, setDrawerVoucher] = useState<VoucherDetail | null>(null);
+  const [printVoucher, setPrintVoucher] = useState<VoucherDetail | null>(null);
+  const [toast, setToast] = useState("");
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast((cur) => (cur === msg ? "" : cur)), 3600);
+  }, []);
+
+  const load = useCallback(async () => {
+    if (!session) return;
+    const tk = session.access_token;
+    const baseQs = new URLSearchParams();
+    if (dateFrom) baseQs.set("from", dateFrom);
+    if (dateTo) baseQs.set("to", dateTo);
+
+    const buildVPath = (type: string, offset: number) => {
+      const qs = new URLSearchParams(baseQs.toString());
+      qs.set("type", type);
+      qs.set("limit", String(PAGE_SIZE));
+      qs.set("offset", String(offset));
+      return `/v1/vouchers?${qs.toString()}`;
+    };
+
+    const [p, it, bt, so, inv, rcp] = await Promise.allSettled([
+      apiFetch<{ items: Party[]; total?: number }>(`/v1/parties?limit=${PAGE_SIZE}&offset=${partyOffset}`, {}, tk),
+      apiFetch<{ items: StockItem[]; total?: number }>(`/v1/items?limit=${PAGE_SIZE}&offset=${itemOffset}`, {}, tk),
+      apiFetch<{ items: StockBatch[] }>("/v1/batches", {}, tk),
+      apiFetch<{ items: Voucher[]; total?: number }>(buildVPath("SALES_ORDER", orderOffset), {}, tk),
+      apiFetch<{ items: Voucher[]; total?: number }>(buildVPath("SALES_INVOICE", 0), {}, tk),
+      apiFetch<{ items: Voucher[]; total?: number }>(buildVPath("RECEIPT", 0), {}, tk),
+    ]);
+    if (p.status === "fulfilled") {
+      setParties(p.value.items || []);
+      setPartyTotal(p.value.total ?? p.value.items?.length ?? 0);
+    }
+    if (it.status === "fulfilled") {
+      setItems(it.value.items || []);
+      setItemTotal(it.value.total ?? it.value.items?.length ?? 0);
+    }
+    if (bt.status === "fulfilled") setBatches(bt.value.items || []);
+    setLoadError(firstLoadError([p, it, bt, so, inv, rcp]));
+
+    const combined: Voucher[] = [];
+    if (so.status === "fulfilled") {
+      combined.push(...(so.value.items || []));
+      setOrderTotal(so.value.total ?? so.value.items?.length ?? 0);
+    }
+    if (inv.status === "fulfilled") {
+      combined.push(...(inv.value.items || []));
+      setInvoiceTotal(inv.value.total ?? inv.value.items?.length ?? 0);
+    }
+    if (rcp.status === "fulfilled") {
+      combined.push(...(rcp.value.items || []));
+      setReceiptTotal(rcp.value.total ?? rcp.value.items?.length ?? 0);
+    }
+    setVouchers(combined);
+  }, [session, dateFrom, dateTo, partyOffset, itemOffset, orderOffset]);
+
+  useEffect(() => {
+    if (!loading && !session) router.replace("/");
+    else void load();
+  }, [loading, session, router, load]);
+
+  async function openVoucherDrawer(id: string) {
+    if (!session) return;
+    try {
+      const det = await apiFetch<VoucherDetail>(`/v1/vouchers/${id}`, {}, session.access_token);
+      setDrawerVoucher(det);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not load voucher detail");
+    }
+  }
+
+  async function openPrintSheet(id: string) {
+    if (!session) return;
+    try {
+      const det = await apiFetch<VoucherDetail>(`/v1/vouchers/${id}`, {}, session.access_token);
+      setPrintVoucher(det);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not load printable document");
+    }
+  }
+
+  const docTitle =
+    printVoucher?.voucher_type === "SALES_INVOICE"
+      ? "TAX INVOICE"
+      : printVoucher?.voucher_type === "RECEIPT"
+      ? "OFFICIAL PAYMENT RECEIPT"
+      : "SALES ORDER";
+
+  return (
+    <AppShell
+      title={title}
+      subtitle={subtitle}
+    >
+      {session && (
+        <div className="no-print space-y-4">
+          <LoadErrorBanner message={loadError} onRetry={() => void load()} />
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+            <DirectoryTab
+              token={session.access_token}
+              parties={parties}
+              items={items}
+              batches={batches}
+              vouchers={vouchers}
+              orderTotal={orderTotal}
+              invoiceTotal={invoiceTotal}
+              receiptTotal={receiptTotal}
+              dateFrom={dateFrom}
+              dateTo={dateTo}
+              setDateFrom={setDateFrom}
+              setDateTo={setDateTo}
+              onPrintVoucher={(id) => void openPrintSheet(id)}
+              onRefresh={() => void load()}
+              onToast={showToast}
+              onTabChange={setActiveTab}
+              tabs={tabs}
+              initialTab={tabs[0]}
+            />
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 text-xs text-slate-600">
+              {activeTab === "orders" && (
+              <div className="flex items-center gap-2">
+                <span className="font-semibold">Sales orders:</span>
+                <span>{orderTotal === 0 ? "0" : `${orderOffset + 1}-${Math.min(orderOffset + PAGE_SIZE, orderTotal)} of ${orderTotal}`}</span>
+                <button
+                  disabled={orderOffset === 0}
+                  onClick={() => setOrderOffset((o) => Math.max(0, o - PAGE_SIZE))}
+                  className="rounded border border-slate-200 px-2 py-0.5 disabled:opacity-40"
+                >Prev</button>
+                <button
+                  disabled={orderOffset + PAGE_SIZE >= orderTotal}
+                  onClick={() => setOrderOffset((o) => o + PAGE_SIZE)}
+                  className="rounded border border-slate-200 px-2 py-0.5 disabled:opacity-40"
+                >Next</button>
+              </div>
+              )}
+              {activeTab === "parties" && (
+              <div className="flex items-center gap-2">
+                <span className="font-semibold">Customers:</span>
+                <span>{partyTotal === 0 ? "0" : `${partyOffset + 1}-${Math.min(partyOffset + PAGE_SIZE, partyTotal)} of ${partyTotal}`}</span>
+                <button
+                  disabled={partyOffset === 0}
+                  onClick={() => setPartyOffset((o) => Math.max(0, o - PAGE_SIZE))}
+                  className="rounded border border-slate-200 px-2 py-0.5 disabled:opacity-40"
+                >Prev</button>
+                <button
+                  disabled={partyOffset + PAGE_SIZE >= partyTotal}
+                  onClick={() => setPartyOffset((o) => o + PAGE_SIZE)}
+                  className="rounded border border-slate-200 px-2 py-0.5 disabled:opacity-40"
+                >Next</button>
+              </div>
+              )}
+              {activeTab === "items" && (
+              <div className="flex items-center gap-2">
+                <span className="font-semibold">Items:</span>
+                <span>{itemTotal === 0 ? "0" : `${itemOffset + 1}-${Math.min(itemOffset + PAGE_SIZE, itemTotal)} of ${itemTotal}`}</span>
+                <button
+                  disabled={itemOffset === 0}
+                  onClick={() => setItemOffset((o) => Math.max(0, o - PAGE_SIZE))}
+                  className="rounded border border-slate-200 px-2 py-0.5 disabled:opacity-40"
+                >Prev</button>
+                <button
+                  disabled={itemOffset + PAGE_SIZE >= itemTotal}
+                  onClick={() => setItemOffset((o) => o + PAGE_SIZE)}
+                  className="rounded border border-slate-200 px-2 py-0.5 disabled:opacity-40"
+                >Next</button>
+              </div>
+              )}
+            </div>
+          </div>
+
+          {vouchers.length > 0 && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 text-xs shadow-xs">
+              <div className="mb-2 font-bold text-brand-navy">
+                Inspect Line-Item Voucher Details (GST Splits, FEFO, IRN &amp; Print View)
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {vouchers.slice(0, 12).map((v) => (
+                  <button
+                    key={v.id}
+                    onClick={() => void openVoucherDrawer(v.id)}
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono hover:border-teal-600"
+                  >
+                    {v.voucher_number} ({fmtINR(v.net_amount)})
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {drawerVoucher && (
+        <div className="no-print fixed inset-0 z-50 flex justify-end bg-slate-900/40">
+          <div className="flex h-full w-full max-w-lg flex-col bg-white p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-brand-navy">{drawerVoucher.voucher_number}</h3>
+                <p className="font-mono text-xs text-slate-500">
+                  {drawerVoucher.voucher_type} · {drawerVoucher.app_sync_txn_id}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => {
+                    setPrintVoucher(drawerVoucher);
+                    setDrawerVoucher(null);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-brand-navy px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700"
+                >
+                  <Printer className="h-3.5 w-3.5" /> Print / PDF
+                </button>
+                <button onClick={() => setDrawerVoucher(null)} className="rounded-lg p-1.5 hover:bg-slate-100">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-4 flex-1 space-y-4 overflow-y-auto text-xs">
+              <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-50 p-3">
+                <div>Party: <strong>{drawerVoucher.party_name || "—"}</strong></div>
+                <div>State: <strong className="font-mono">{drawerVoucher.workflow_state}</strong></div>
+                <div>Gross: <strong className="font-mono">{fmtINR(drawerVoucher.gross_amount)}</strong></div>
+                <div>Tax: <strong className="font-mono">{fmtINR(drawerVoucher.tax_amount)}</strong></div>
+                <div>Net: <strong className="font-mono text-teal-700">{fmtINR(drawerVoucher.net_amount)}</strong></div>
+                <div>IRN: <strong className="font-mono">{drawerVoucher.irn_status || "N/A"}</strong></div>
+              </div>
+
+              {drawerVoucher.allocations?.length > 0 && (
+                <div>
+                  <h4 className="mb-1.5 font-bold text-brand-navy">Receipt Allocations ({drawerVoucher.allocations.length})</h4>
+                  <div className="space-y-1.5">
+                    {drawerVoucher.allocations.map((a, idx) => (
+                      <div key={idx} className="flex items-center justify-between rounded-lg border border-slate-200 p-2.5">
+                        <span className="font-mono">{a.payment_mode} · pays off invoice {a.agst_ref_number}</span>
+                        <strong className="font-mono text-emerald-700">{fmtINR(a.allocated_amount)}</strong>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <h4 className="mb-1.5 font-bold text-brand-navy">Line Items ({drawerVoucher.lines?.length || 0})</h4>
+                <div className="space-y-2">
+                  {(drawerVoucher.lines || []).map((l) => (
+                    <div key={l.line_no} className="rounded-lg border border-slate-200 p-2.5">
+                      <div className="flex justify-between font-semibold">
+                        <span>{l.item_name} ({l.sku})</span>
+                        <span className="font-mono">{fmtINR(l.line_total)}</span>
+                      </div>
+                      <div className="mt-1 font-mono text-xs text-slate-500">
+                        {l.boxes} Bx (+{l.free_boxes} free) · CGST {fmtINR(l.cgst_amount)} · SGST {fmtINR(l.sgst_amount)} · IGST {fmtINR(l.igst_amount)}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {drawerVoucher.rule_reason_codes?.length > 0 && (
+                <div>
+                  <h4 className="mb-1.5 font-bold text-brand-navy">Deterministic Rule Reason Codes</h4>
+                  <div className="flex flex-wrap gap-1.5">
+                    {drawerVoucher.rule_reason_codes.map((rc) => (
+                      <span key={rc} className="rounded bg-teal-50 px-2 py-0.5 font-mono text-[12px] text-teal-700">
+                        {rc}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {printVoucher && session && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/60 p-4 sm:p-8 print:static print:bg-white print:p-0">
+          <div className="w-full max-w-3xl rounded-2xl bg-white p-8 shadow-2xl print:max-w-none print:rounded-none print:p-6 print:shadow-none">
+            <div className="no-print mb-6 flex items-center justify-between border-b border-slate-200 pb-4">
+              <div className="text-xs font-semibold text-slate-500">
+                Print Preview · {docTitle} ({printVoucher.voucher_number})
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-brand-navy px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700"
+                >
+                  <Printer className="h-3.5 w-3.5" /> Print / Save PDF
+                </button>
+                <button
+                  onClick={() => setPrintVoucher(null)}
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+
+            {/* A4 Printable Sheet */}
+            <div className="space-y-6 text-xs text-slate-900">
+              <div
+                style={printVoucher.company_brand_color ? { borderColor: printVoucher.company_brand_color } : undefined}
+                className="flex flex-wrap items-start justify-between gap-4 border-b-2 border-brand-navy pb-4"
+              >
+                <div className="flex items-start gap-3">
+                  {printVoucher.company_logo_url && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={printVoucher.company_logo_url}
+                      alt={printVoucher.company_legal_name || session.legal_name}
+                      className="h-12 w-12 shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-1"
+                    />
+                  )}
+                  <div>
+                    <div className="text-xl font-black tracking-tight text-brand-navy">
+                      {printVoucher.company_legal_name || session.legal_name}
+                    </div>
+                    {printVoucher.company_brand_tagline && (
+                      <div className="text-xs font-medium text-teal-700">
+                        {printVoucher.company_brand_tagline}
+                      </div>
+                    )}
+                    {printVoucher.company_address && (
+                      <div className="mt-0.5 text-xs text-slate-600">
+                        {printVoucher.company_address}
+                      </div>
+                    )}
+                    <div className="mt-0.5 font-mono text-xs text-slate-500">
+                      {printVoucher.company_gstin ? `GSTIN: ${printVoucher.company_gstin} · ` : ""}
+                      State Code: {printVoucher.company_state_code || "29"} · Workspace: {session.workspace_code}
+                    </div>
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div
+                    style={brandFill(printVoucher.company_brand_color)}
+                    className="inline-block rounded bg-brand-navy px-3 py-1 font-mono text-xs font-bold text-white"
+                  >
+                    {docTitle}
+                  </div>
+                  <div className="mt-2 font-mono text-sm font-bold text-brand-navy">
+                    {printVoucher.voucher_number}
+                  </div>
+                  <div className="font-mono text-xs text-slate-600">
+                    Date: {printVoucher.voucher_date}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-2">
+                <div>
+                  <div className="text-[12px] font-bold uppercase tracking-wider text-slate-400">
+                    Billed To / Party Ledger
+                  </div>
+                  <div className="mt-1 text-sm font-bold text-brand-navy">
+                    {printVoucher.party_name || "Cash Customer"}
+                  </div>
+                  {(printVoucher.party_city || printVoucher.party_area) && (
+                    <div className="mt-0.5 text-xs text-slate-600">
+                      {[printVoucher.party_area, printVoucher.party_city].filter(Boolean).join(", ")}
+                    </div>
+                  )}
+                  <div className="mt-0.5 font-mono text-xs text-slate-500">
+                    {printVoucher.party_gstin ? `GSTIN: ${printVoucher.party_gstin}` : "Unregistered / Cash"}
+                    {printVoucher.party_phone ? ` · Ph: ${printVoucher.party_phone}` : ""}
+                  </div>
+                </div>
+                <div className="space-y-1 sm:text-right">
+                  <div className="text-[12px] font-bold uppercase tracking-wider text-slate-400">
+                    Status &amp; Compliance
+                  </div>
+                  <div>
+                    Workflow: <strong className="font-mono">{printVoucher.workflow_state}</strong> · Sync:{" "}
+                    <strong className="font-mono">{printVoucher.sync_status}</strong>
+                  </div>
+                  {printVoucher.irn_status && (
+                    <div className="font-mono text-xs text-emerald-700">
+                      e-Invoice IRN ({printVoucher.irn_status}): {printVoucher.irn_hash?.slice(0, 24)}…
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {printVoucher.lines && printVoucher.lines.length > 0 && (
+                <table className="w-full border-collapse border border-slate-300 text-left">
+                  <thead className="bg-slate-100 text-xs text-slate-700">
+                    <tr>
+                      <th className="border border-slate-300 px-2.5 py-2">#</th>
+                      <th className="border border-slate-300 px-2.5 py-2">Item &amp; SKU</th>
+                      <th className="border border-slate-300 px-2.5 py-2 text-right">Qty (Free)</th>
+                      <th className="border border-slate-300 px-2.5 py-2 text-right">Rate</th>
+                      <th className="border border-slate-300 px-2.5 py-2 text-right">GST %</th>
+                      <th className="border border-slate-300 px-2.5 py-2 text-right">CGST</th>
+                      <th className="border border-slate-300 px-2.5 py-2 text-right">SGST</th>
+                      <th className="border border-slate-300 px-2.5 py-2 text-right">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {printVoucher.lines.map((l) => (
+                      <tr key={l.line_no}>
+                        <td className="border border-slate-300 px-2.5 py-2 font-mono">{l.line_no}</td>
+                        <td className="border border-slate-300 px-2.5 py-2">
+                          <div className="font-semibold">{l.item_name}</div>
+                          <div className="font-mono text-[12px] text-slate-500">{l.sku}</div>
+                        </td>
+                        <td className="border border-slate-300 px-2.5 py-2 text-right font-mono">
+                          {l.boxes} Bx{l.free_boxes > 0 ? ` (+${l.free_boxes})` : ""}
+                        </td>
+                        <td className="border border-slate-300 px-2.5 py-2 text-right font-mono">
+                          {fmtINR(l.unit_rate)}
+                        </td>
+                        <td className="border border-slate-300 px-2.5 py-2 text-right font-mono">
+                          {l.gst_rate}%
+                        </td>
+                        <td className="border border-slate-300 px-2.5 py-2 text-right font-mono">
+                          {fmtINR(l.cgst_amount)}
+                        </td>
+                        <td className="border border-slate-300 px-2.5 py-2 text-right font-mono">
+                          {fmtINR(l.sgst_amount)}
+                        </td>
+                        <td className="border border-slate-300 px-2.5 py-2 text-right font-mono font-bold">
+                          {fmtINR(l.line_total)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+
+              {printVoucher.allocations && printVoucher.allocations.length > 0 && (
+                <table className="w-full border-collapse border border-slate-300 text-left">
+                  <thead className="bg-slate-100 text-xs text-slate-700">
+                    <tr>
+                      <th className="border border-slate-300 px-3 py-2">Payment Mode</th>
+                      <th className="border border-slate-300 px-3 py-2">Against Reference (Bill)</th>
+                      <th className="border border-slate-300 px-3 py-2 text-right">Allocated Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {printVoucher.allocations.map((a, idx) => (
+                      <tr key={idx}>
+                        <td className="border border-slate-300 px-3 py-2 font-mono">{a.payment_mode}</td>
+                        <td className="border border-slate-300 px-3 py-2 font-mono">{a.agst_ref_number}</td>
+                        <td className="border border-slate-300 px-3 py-2 text-right font-mono font-bold">
+                          {fmtINR(a.allocated_amount)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+
+              <div className="flex justify-end">
+                <div className="w-64 space-y-1.5 rounded-xl border border-slate-300 bg-slate-50 p-4 font-mono">
+                  <div className="flex justify-between text-slate-600">
+                    <span>Gross / Taxable:</span>
+                    <span>{fmtINR(printVoucher.gross_amount)}</span>
+                  </div>
+                  <div className="flex justify-between text-slate-600">
+                    <span>Total GST Tax:</span>
+                    <span>{fmtINR(printVoucher.tax_amount)}</span>
+                  </div>
+                  <div className="flex justify-between border-t border-slate-300 pt-1.5 text-sm font-black text-brand-navy">
+                    <span>Net Total:</span>
+                    <span>{fmtINR(printVoucher.net_amount)}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="border-t border-slate-200 pt-3 text-[12px] text-slate-500">
+                Computer-generated document synced via OrderBeat. Authorised Signatory ({session.full_name}).
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {toast && (
+        <div className="no-print fixed right-5 bottom-5 z-50 rounded-xl border border-teal-400 bg-brand-navy px-4 py-2.5 text-xs font-semibold text-white shadow-lg">
+          {toast}
+        </div>
+      )}
+    </AppShell>
+  );
+}

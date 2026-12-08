@@ -22,6 +22,10 @@ import {
   Receipt,
   ClipboardList,
   MessageSquare,
+  ShoppingCart,
+  Wallet,
+  Store,
+  Package,
 } from "lucide-react";
 import { brandFill } from "@/lib/brand";
 import { useAuth } from "@/lib/auth-context";
@@ -59,21 +63,27 @@ interface OpsNavItem {
   requireSyncPerm?: boolean;
   hideForRoles?: string[];
   featureFlag?: string;
+  /** Heading the item sits under in the sidebar. */
+  group?: string;
 }
 
+// Grouped by job: what people come to do, not how the data is stored.
 const OPS_NAV_ITEMS: OpsNavItem[] = [
   { href: "/ops", label: "Overview", icon: LayoutDashboard, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"] },
-  { href: "/ops/directory", label: "Customers & orders", icon: BookOpen, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"] },
-  { href: "/ops/field", label: "Field sales", icon: Target, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT"] },
-  { href: "/ops/routes", label: "Routes, vans & territories", icon: MapPin, roles: ["ADMIN", "SALES_MGR", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"] },
-  { href: "/ops/sync", label: "Tally sync", icon: RefreshCw, roles: ["ADMIN", "ACCOUNTANT"], requireSyncPerm: true, featureFlag: "tally_sync" },
-  { href: "/ops/ai", label: "AI assistant", icon: Sparkles, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP"], featureFlag: "ai_copilot" },
-  { href: "/ops/presence", label: "Presence & live map", icon: Users, roles: ["ADMIN", "SALES_MGR"] },
-  { href: "/ops/expenses", label: "Expenses", icon: Receipt, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC"], featureFlag: "expenses_conveyance" },
-  { href: "/ops/forms", label: "Forms & surveys", icon: ClipboardList, roles: ["ADMIN", "SALES_MGR", "FIELD_REP", "DELIVERY_EXEC"], featureFlag: "custom_forms" },
-  { href: "/ops/chat", label: "Team chat", icon: MessageSquare, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"], featureFlag: "team_chat" },
-  { href: "/admin", label: "Settings", icon: ShieldCheck, roles: ["ADMIN"] },
-  { href: "/admin?tab=sync", label: "Tally settings", icon: Sliders, roles: [], requireSyncPerm: true, hideForRoles: ["ADMIN"], featureFlag: "tally_sync" },
+  { group: "Sales", href: "/ops/orders", label: "Orders", icon: ShoppingCart, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"] },
+  { group: "Sales", href: "/ops/payments", label: "Payments", icon: Wallet, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC"] },
+  { group: "Sales", href: "/ops/customers", label: "Customers", icon: Store, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"] },
+  { group: "Sales", href: "/ops/items", label: "Items", icon: Package, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"] },
+  { group: "Field team", href: "/ops/field", label: "Field sales", icon: Target, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT"] },
+  { group: "Field team", href: "/ops/routes", label: "Routes, vans & territories", icon: MapPin, roles: ["ADMIN", "SALES_MGR", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"] },
+  { group: "Field team", href: "/ops/presence", label: "Presence & live map", icon: Users, roles: ["ADMIN", "SALES_MGR"] },
+  { group: "Field team", href: "/ops/expenses", label: "Expenses", icon: Receipt, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC"], featureFlag: "expenses_conveyance" },
+  { group: "Field team", href: "/ops/forms", label: "Forms & surveys", icon: ClipboardList, roles: ["ADMIN", "SALES_MGR", "FIELD_REP", "DELIVERY_EXEC"], featureFlag: "custom_forms" },
+  { group: "Field team", href: "/ops/chat", label: "Team chat", icon: MessageSquare, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"], featureFlag: "team_chat" },
+  { group: "Tally", href: "/ops/sync", label: "Tally sync", icon: RefreshCw, roles: ["ADMIN", "ACCOUNTANT"], requireSyncPerm: true, featureFlag: "tally_sync" },
+  { group: "Tally", href: "/admin?tab=sync", label: "Tally settings", icon: Sliders, roles: [], requireSyncPerm: true, hideForRoles: ["ADMIN"], featureFlag: "tally_sync" },
+  { group: "Insights", href: "/ops/ai", label: "AI assistant", icon: Sparkles, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP"], featureFlag: "ai_copilot" },
+  { group: "Settings", href: "/admin", label: "Settings", icon: ShieldCheck, roles: ["ADMIN"] },
 ];
 
 export function AppShell({
@@ -256,7 +266,9 @@ export function AppShell({
         </div>
 
         <nav className="flex-1 space-y-1 px-3 py-4">
-          {navItems.map((item) => {
+          {navItems.map((item, idx) => {
+            const group = (item as OpsNavItem).group;
+            const showGroup = group && group !== (navItems[idx - 1] as OpsNavItem | undefined)?.group;
             const baseHref = item.href.split("#")[0].split("?")[0];
             const active =
               baseHref === "/ops"
@@ -266,8 +278,11 @@ export function AppShell({
                 : !item.href.includes("#") && pathname.startsWith(baseHref);
             const Icon = item.icon;
             return (
+              <div key={item.href}>
+              {showGroup && (
+                <div className="px-3 pb-1 pt-3 text-[12px] font-semibold uppercase tracking-wide text-slate-400">{group}</div>
+              )}
               <Link
-                key={item.href}
                 href={item.href}
                 onClick={() => setSidebarOpen(false)}
                 style={active ? brandFill(branding?.brand_color) : undefined}
@@ -280,6 +295,7 @@ export function AppShell({
                 <Icon className="h-4 w-4 shrink-0" />
                 <span>{item.label}</span>
               </Link>
+              </div>
             );
           })}
         </nav>

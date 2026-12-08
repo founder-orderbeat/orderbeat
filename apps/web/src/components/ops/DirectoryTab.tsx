@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { Plus, CheckCircle2, PauseCircle, X, Printer } from "lucide-react";
 import { apiFetch, fmtINR, Party, StockBatch, StockItem, TallyStatus, Voucher } from "@/lib/api";
-import { formatQty, toQuantities, unitInfoOf } from "@/lib/units";
+import { unitInfoOf } from "@/lib/units";
+import { OrderForm } from "@/components/ops/OrderForm";
 
 interface Props {
   token: string;
@@ -23,6 +24,9 @@ interface Props {
   onToast: (msg: string) => void;
   /** Lets the page show only the pager for the list on screen. */
   onTabChange?: (tab: DirTab) => void;
+  /** Lists this page shows (Orders page: orders + invoices); all when unset. */
+  tabs?: DirTab[];
+  initialTab?: DirTab;
 }
 
 export type DirTab = "parties" | "items" | "orders" | "invoices" | "receipts";
@@ -44,8 +48,10 @@ export function DirectoryTab({
   onRefresh,
   onToast,
   onTabChange,
+  tabs,
+  initialTab,
 }: Props) {
-  const [subTab, setSubTab] = useState<DirTab>("orders");
+  const [subTab, setSubTab] = useState<DirTab>(initialTab ?? tabs?.[0] ?? "orders");
   const [search, setSearch] = useState("");
   const [detail, setDetail] = useState<{ title: string; rows: [string, string][]; edit?: EditSpec } | null>(null);
   const [editValues, setEditValues] = useState<Record<string, string>>({});
@@ -84,10 +90,6 @@ export function DirectoryTab({
   }
 
   const [showOrderForm, setShowOrderForm] = useState(false);
-  const [orderPartyId, setOrderPartyId] = useState(parties[0]?.id || "");
-  const [orderSku, setOrderSku] = useState(items[0]?.sku || "SKU-TEA-500");
-  // Quantity per unit of the selected item, e.g. { Case: 2, Box: 3 }.
-  const [orderQty, setOrderQty] = useState<Record<string, number>>({});
 
   const [showReceiptForm, setShowReceiptForm] = useState(false);
   const [rcpPartyId, setRcpPartyId] = useState(parties[0]?.id || "");
@@ -96,20 +98,10 @@ export function DirectoryTab({
   const [rcpAgst, setRcpAgst] = useState("ON_ACCOUNT");
 
   useEffect(() => {
-    if (!orderPartyId && parties[0]?.id) setOrderPartyId(parties[0].id);
     if (!rcpPartyId && parties[0]?.id) setRcpPartyId(parties[0].id);
-  }, [orderPartyId, rcpPartyId, parties]);
+  }, [rcpPartyId, parties]);
 
-  useEffect(() => {
-    if ((!orderSku || !items.some((i) => i.sku === orderSku)) && items[0]?.sku) {
-      setOrderSku(items[0].sku);
-    }
-  }, [orderSku, items]);
 
-  const orderItem = items.find((i) => i.sku === orderSku);
-  const orderUnits = unitInfoOf(orderItem || { box_qty: 1 });
-  // A different item has different units: start its quantities fresh.
-  useEffect(() => setOrderQty({}), [orderSku]);
 
   const [showPartyForm, setShowPartyForm] = useState(false);
   const [newPartyName, setNewPartyName] = useState("");
@@ -146,31 +138,6 @@ export function DirectoryTab({
     setDateTo(toStr);
   };
 
-  async function submitOrder(e: React.FormEvent) {
-    e.preventDefault();
-    try {
-      const res = await apiFetch<{
-        voucher_number: string;
-        workflow_state: string;
-        net_amount: number;
-      }>(
-        "/v1/orders",
-        {
-          method: "POST",
-          body: JSON.stringify({
-            party_id: orderPartyId || parties[0]?.id,
-            lines: [{ sku: orderSku, quantities: toQuantities(orderQty) }],
-          }),
-        },
-        token
-      );
-      onToast(`Created ${res.voucher_number} (${res.workflow_state}) · ${fmtINR(res.net_amount)}`);
-      setShowOrderForm(false);
-      onRefresh();
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : "Order failed");
-    }
-  }
 
   async function submitReceipt(e: React.FormEvent) {
     e.preventDefault();
@@ -310,13 +277,15 @@ export function DirectoryTab({
         <div className="flex flex-wrap gap-1.5">
           {(
             [
-              ["parties", `Customers / Parties (${parties.length})`],
-              ["items", `Stock Items & Batches (${items.length})`],
-              ["orders", `Sales Orders (${orderTotal ?? ordersList.length})`],
-              ["invoices", `Sales Invoices (${invoiceTotal ?? invoicesList.length})`],
+              ["parties", `Customers (${parties.length})`],
+              ["items", `Items & batches (${items.length})`],
+              ["orders", `Orders (${orderTotal ?? ordersList.length})`],
+              ["invoices", `Invoices (${invoiceTotal ?? invoicesList.length})`],
               ["receipts", `Payments (${receiptTotal ?? receiptsList.length})`],
             ] as [DirTab, string][]
-          ).map(([k, label]) => (
+          )
+            .filter(([k]) => !tabs || (tabs.length > 1 && tabs.includes(k)))
+            .map(([k, label]) => (
             <button
               key={k}
               onClick={() => {
@@ -335,30 +304,30 @@ export function DirectoryTab({
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <button
+          {subTab === "parties" && <button
             onClick={() => setShowPartyForm((v) => !v)}
             className="flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
-            <Plus className="h-3.5 w-3.5" /> New Customer
-          </button>
-          <button
+            <Plus className="h-3.5 w-3.5" /> New customer
+          </button>}
+          {subTab === "items" && <button
             onClick={() => setShowItemForm((v) => !v)}
             className="flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
-            <Plus className="h-3.5 w-3.5" /> New Stock Item
-          </button>
-          <button
+            <Plus className="h-3.5 w-3.5" /> New item
+          </button>}
+          {(subTab === "orders" || subTab === "invoices") && <button
             onClick={() => setShowOrderForm((v) => !v)}
             className="flex items-center gap-1 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
           >
-            <Plus className="h-3.5 w-3.5" /> New Sales Order
-          </button>
-          <button
+            <Plus className="h-3.5 w-3.5" /> New order
+          </button>}
+          {subTab === "receipts" && <button
             onClick={() => setShowReceiptForm((v) => !v)}
             className="flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
-            <Plus className="h-3.5 w-3.5" /> Record Receipt
-          </button>
+            <Plus className="h-3.5 w-3.5" /> Record payment
+          </button>}
         </div>
       </div>
 
@@ -382,41 +351,15 @@ export function DirectoryTab({
       )}
 
       {showOrderForm && (
-        <form onSubmit={submitOrder} className="grid gap-3 rounded-xl border border-teal-200 bg-teal-50/50 p-4 sm:grid-cols-4">
-          <select value={orderPartyId || parties[0]?.id || ""} onChange={(e) => setOrderPartyId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
-            {parties.map((p) => (
-              <option key={p.id} value={p.id}>{p.name} (Due {fmtINR(p.open_due)})</option>
-            ))}
-          </select>
-          <select value={orderSku} onChange={(e) => setOrderSku(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
-            {items.map((it) => (
-              <option key={it.id} value={it.sku}>{it.name} ({fmtINR(it.wholesale_rate)}/{unitInfoOf(it).rateUnit})</option>
-            ))}
-          </select>
-          <div className="flex flex-wrap items-center gap-2">
-            {orderUnits.units.map((u) => (
-              <label key={u.name} className="flex items-center gap-1 text-xs text-slate-600">
-                <input
-                  type="number"
-                  min={0}
-                  step="any"
-                  value={orderQty[u.name] ?? ""}
-                  onChange={(e) => setOrderQty((q) => ({ ...q, [u.name]: Math.max(0, Number(e.target.value) || 0) }))}
-                  className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
-                  aria-label={`Quantity in ${u.name}`}
-                />
-                {u.name}
-              </label>
-            ))}
-          </div>
-          <button
-            type="submit"
-            disabled={toQuantities(orderQty).length === 0}
-            className="rounded-lg bg-brand-navy px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
-          >
-            Confirm &amp; Queue Order{toQuantities(orderQty).length ? ` · ${formatQty(orderUnits, orderQty)}` : ""}
-          </button>
-        </form>
+        <OrderForm
+          token={token}
+          onCancel={() => setShowOrderForm(false)}
+          onDone={(msg) => {
+            onToast(msg);
+            setShowOrderForm(false);
+            onRefresh();
+          }}
+        />
       )}
 
       {showReceiptForm && (
@@ -472,6 +415,9 @@ export function DirectoryTab({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
+              {activeVouchers.length === 0 && (
+                <tr><td colSpan={8} className="px-3 py-6 text-center text-slate-500">{subTab === "receipts" ? "No payments yet. Record one, or they arrive from Tally once it is connected." : subTab === "invoices" ? "No invoices yet. They arrive from Tally once it is connected." : "No orders yet. Create one with New order, or connect Tally to bring yours in."}</td></tr>
+              )}
               {activeVouchers
                 .filter((v) => !q || v.voucher_number.toLowerCase().includes(q) || (v.party_name || "").toLowerCase().includes(q))
                 .map((v) => (
@@ -562,6 +508,9 @@ export function DirectoryTab({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
+              {parties.length === 0 && (
+                <tr><td colSpan={6} className="px-3 py-6 text-center text-slate-500">No customers yet. Add one with New customer, or connect Tally to bring in your ledgers.</td></tr>
+              )}
               {parties
                 .filter((p) => !q || p.name.toLowerCase().includes(q) || p.area_name.toLowerCase().includes(q))
                 .map((p) => (
@@ -627,6 +576,9 @@ export function DirectoryTab({
                 <tr><th className="px-3 py-2">SKU</th><th className="px-3 py-2">Item</th><th className="px-3 py-2">GST</th><th className="px-3 py-2 text-right">Rate</th></tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
+                {items.length === 0 && (
+                  <tr><td colSpan={4} className="px-3 py-6 text-center text-slate-500">No items yet. Add one with New item, or connect Tally to bring in your stock items.</td></tr>
+                )}
                 {items.filter((it) => !q || it.name.toLowerCase().includes(q) || it.sku.toLowerCase().includes(q)).map((it) => (
                   <tr
                     key={it.id}
