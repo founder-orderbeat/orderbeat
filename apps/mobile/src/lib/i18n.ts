@@ -48,6 +48,9 @@ const STRINGS = {
   toPick: { en: "to pick", hi: "चुनने बाकी" },
   pickItem: { en: "which item?", hi: "कौन सा सामान?" },
   nextSlab: { en: "Scheme", hi: "स्कीम" },
+  needsNet: { en: "This needs internet.", hi: "इसके लिए नेट चाहिए।" },
+  reorderLink: { en: "Send reorder link", hi: "रीऑर्डर लिंक भेजें" },
+  myDay: { en: "Share my day", hi: "आज का सार भेजें" },
 } as const;
 
 export type StringKey = keyof typeof STRINGS;

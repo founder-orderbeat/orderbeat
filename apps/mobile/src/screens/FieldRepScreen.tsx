@@ -8,6 +8,7 @@ import {
   StyleSheet,
   Alert,
   RefreshControl,
+  Linking,
 } from "react-native";
 import * as Location from "expo-location";
 import * as ImagePicker from "expo-image-picker";
@@ -348,6 +349,41 @@ export function FieldRepScreen({
     }
   }
 
+  /** Item 19: WhatsApp the shop a link to repeat its usual order between visits. */
+  async function shareReorderLink() {
+    if (!selectedPartyId || offline) {
+      setStatusMsg(offline ? t(lang, "needsNet") : "Select a shop first.");
+      return;
+    }
+    try {
+      const res = await mobileFetch<{ whatsapp_url: string }>(
+        session.serverUrl,
+        `/v1/parties/${selectedPartyId}/reorder-link`,
+        { method: "POST" },
+        session.accessToken
+      );
+      await Linking.openURL(res.whatsapp_url);
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : "Could not create the link");
+    }
+  }
+
+  /** Item 24: the rep's end-of-day summary, ready to send on WhatsApp. */
+  async function shareMyDay() {
+    if (offline) {
+      setStatusMsg(t(lang, "needsNet"));
+      return;
+    }
+    try {
+      const res = await mobileFetch<{ reps: { user_id: string; text: string }[] }>(session.serverUrl, "/v1/reports/day", {}, session.accessToken);
+      const mine = res.reps.find((r) => r.text) || res.reps[0];
+      if (!mine) return;
+      await Linking.openURL(`https://wa.me/?text=${encodeURIComponent(mine.text)}`);
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : "Could not build the summary");
+    }
+  }
+
   async function submitReturn(r: { sku: string; quantities: { unit: string; qty: number }[]; reason: string }) {
     if (!selectedPartyId) return;
     const payload = { party_id: selectedPartyId, ...r };
@@ -586,6 +622,12 @@ export function FieldRepScreen({
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.outlineBtn} onPress={() => setShowKyc((v) => !v)}>
                   <Text style={styles.btnLbl}>+ KYC</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.outlineBtn} onPress={() => void shareReorderLink()}>
+                  <Text style={styles.btnLbl}>{t(lang, "reorderLink")}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.outlineBtn} onPress={() => void shareMyDay()}>
+                  <Text style={styles.btnLbl}>{t(lang, "myDay")}</Text>
                 </TouchableOpacity>
               </View>
             </View>

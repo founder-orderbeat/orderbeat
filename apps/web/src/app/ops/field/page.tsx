@@ -12,9 +12,12 @@ import {
   SubstituteSection,
   SuggestionReport,
 } from "@/components/field/V1Sections";
+import { DaySummarySection, OutletHealthSection } from "@/components/field/V2Sections";
 
 const TABS = [
   { key: "plans", label: "Rep plans & KPIs", roles: ["ADMIN", "SALES_MGR"] },
+  { key: "day", label: "Day summary", roles: ["ADMIN", "SALES_MGR"] },
+  { key: "health", label: "Outlet health", roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT"] },
   { key: "pricing", label: "Price lists", roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT"] },
   { key: "team", label: "Substitutes", roles: ["ADMIN", "SALES_MGR"] },
   { key: "measure", label: "Suggestions report", roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT"] },
@@ -58,6 +61,8 @@ export default function FieldSalesPage() {
             <PlanViewer {...props} />
           </>
         )}
+        {tab === "day" && <DaySummarySection {...props} />}
+        {tab === "health" && <OutletHealthSection {...props} />}
         {tab === "pricing" && <PriceListSection {...props} />}
         {tab === "team" && <SubstituteSection {...props} />}
         {tab === "measure" && <SuggestionReport {...props} />}

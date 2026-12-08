@@ -38,6 +38,7 @@ type Config struct {
 	SecretsKeyB64       string
 	WebAuthnRPID        string
 	WebAuthnOrigins     []string
+	PublicWebURL        string // base URL of the web app, for links sent to retailers
 	MediaS3Bucket       string
 	MediaS3Prefix       string
 }
@@ -66,7 +67,7 @@ func Load() Config {
 		OpenAIBaseURL:       getenvDefault("OPENAI_BASE_URL", "https://api.openai.com/v1"),
 		OpenAIModel:         getenvDefault("OPENAI_MODEL", "gpt-4o-mini"),
 		AnthropicAPIKey:     os.Getenv("ANTHROPIC_API_KEY"),
-		AnthropicModel:      getenvDefault("ANTHROPIC_MODEL", "claude-3-5-sonnet-latest"),
+		AnthropicModel:      getenvDefault("ANTHROPIC_MODEL", "claude-sonnet-4-5"),
 		CORSAllowedOrigins:  origins,
 		SMSWebhookURL:       os.Getenv("SMS_WEBHOOK_URL"),
 		MediaDir:            getenvDefault("MEDIA_DIR", "/tmp/orderbeat_media"),
@@ -76,6 +77,7 @@ func Load() Config {
 		SecretsKeyB64:       os.Getenv("SECRETS_ENCRYPTION_KEY"),
 		WebAuthnRPID:        getenvDefault("WEBAUTHN_RP_ID", "localhost"),
 		WebAuthnOrigins:     splitList(getenvDefault("WEBAUTHN_ORIGINS", "http://localhost:3000")),
+		PublicWebURL:        strings.TrimRight(getenvDefault("PUBLIC_WEB_URL", "http://localhost:3000"), "/"),
 	}
 }
 
