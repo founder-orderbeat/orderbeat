@@ -25,6 +25,7 @@ import (
 	"github.com/orderbeat/backend-api/backend/internal/platformcfg"
 	"github.com/orderbeat/backend-api/backend/internal/secrets"
 	"github.com/orderbeat/backend-api/backend/internal/licensing"
+	"github.com/orderbeat/backend-api/backend/internal/search"
 )
 
 type Server struct {
@@ -217,6 +218,12 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("POST /v1/sync/history-import", s.requireAuth(requireSyncManager(s.handleRequestHistoryImport)))
 	s.Mux.HandleFunc("GET /v1/sync/history-import", s.requireAuth(requireSyncManager(s.handleHistoryImportStatus)))
 	s.Mux.HandleFunc("POST /v1/sync/history", s.handleIngestHistory)
+	s.Mux.HandleFunc("GET /v1/plan", s.requireAuth(s.handleMyPlan))
+	s.Mux.HandleFunc("GET /v1/parties/{id}/brief", s.requireAuth(s.handlePartyBrief))
+	s.Mux.HandleFunc("POST /v1/suggestions/feedback", s.requireAuth(s.handleSuggestionFeedback))
+	s.Mux.HandleFunc("GET /v1/reports/suggestions", s.requireAuth(requireRoles(rolesBackOffice, s.handleSuggestionReport)))
+	s.Mux.HandleFunc("GET /v1/kpis", s.requireAuth(s.handleKPIs))
+	s.Mux.HandleFunc("PUT /v1/admin/kpis", s.requireAuth(requireRoles(rolesAdminOnly, s.handlePutKPIs)))
 	s.Mux.HandleFunc("PATCH /v1/parties/{id}", s.requireAuth(requireRoles(rolesCustomers, s.handleUpdateParty)))
 	s.Mux.HandleFunc("PATCH /v1/items/{id}", s.requireAuth(requireRoles(rolesMasters, s.handleUpdateItem)))
 	s.Mux.HandleFunc("POST /v1/parties/{id}/tally", s.requireAuth(requireRoles(rolesBackOffice, s.handleMasterTallyAction("parties"))))
@@ -634,35 +641,57 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, claims 
 	items := make([]itemDTO, 0)
 	var total int
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(r.Context(), `
-			SELECT count(*)
-			FROM stock_items
-			WHERE ($1 = '' OR LOWER(name) LIKE '%' || LOWER($1) || '%' OR LOWER(sku) LIKE '%' || LOWER($1) || '%' OR LOWER(stock_group) LIKE '%' || LOWER($1) || '%')
-		`, searchQ).Scan(&total); err != nil {
-			return err
-		}
+		// The catalogue is small (hundreds of items): load it and rank in memory
+		// so short names and typos match (roadmap item 15).
 		rows, err := tx.Query(r.Context(), `
 			SELECT si.id::text, si.sku, si.name, si.stock_group, si.gst_rate, si.box_qty, si.wholesale_rate,
 			       si.tally_status, COALESCE(si.tally_error,''), COALESCE(si.hsn_code,''), `+itemUnitColumnsSQL+`
-			FROM stock_items si
-			WHERE ($1 = '' OR LOWER(si.name) LIKE '%' || LOWER($1) || '%' OR LOWER(si.sku) LIKE '%' || LOWER($1) || '%' OR LOWER(si.stock_group) LIKE '%' || LOWER($1) || '%')
-			ORDER BY si.name ASC
-			LIMIT $2 OFFSET $3
-		`, searchQ, limit, offset)
+			FROM stock_items si ORDER BY si.name ASC
+		`)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
+		var all []itemDTO
 		for rows.Next() {
 			var it itemDTO
 			var su scannedItemUnits
 			if err := rows.Scan(append([]any{&it.ID, &it.SKU, &it.Name, &it.StockGroup, &it.GSTRate, &it.BoxQty, &it.WholesaleRate, &it.TallyStatus, &it.TallyError, &it.HSNCode}, su.dest()...)...); err != nil {
+				rows.Close()
 				return err
 			}
 			it.itemUnitsView = su.view(it.BoxQty)
-			items = append(items, it)
+			all = append(all, it)
 		}
-		return rows.Err()
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if searchQ != "" {
+			aliases, err := itemAliasNames(r.Context(), tx)
+			if err != nil {
+				return err
+			}
+			docs := make([]search.Doc, len(all))
+			byID := map[string]itemDTO{}
+			for i, it := range all {
+				docs[i] = search.Doc{ID: it.ID, Names: append([]string{it.Name, it.SKU, it.StockGroup}, aliases[it.SKU]...)}
+				byID[it.ID] = it
+			}
+			ranked := search.Rank(searchQ, docs, 0)
+			all = all[:0]
+			for _, id := range ranked {
+				all = append(all, byID[id])
+			}
+		}
+		total = len(all)
+		if offset < len(all) {
+			end := offset + limit
+			if end > len(all) {
+				end = len(all)
+			}
+			items = append(items, all[offset:end]...)
+		}
+		return nil
 	})
 	if err != nil {
 		s.internalError(w, r, err)

@@ -649,6 +649,15 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 			}
 		}
 
+		// Measurement (item 18): what was ordered against today's suggestions.
+		ordered := map[string]float64{}
+		for _, pl := range prepLines {
+			ordered[pl.ItemID] += pl.QtyBase
+		}
+		if err := recordOrderedAgainstSuggestions(r.Context(), tx, in.PartyID, voucherID, ordered); err != nil {
+			return err
+		}
+
 		_, _ = tx.Exec(r.Context(), `
 			UPDATE parties SET last_order_at = NOW(), days_since_order = 0 WHERE id = $1
 		`, in.PartyID)

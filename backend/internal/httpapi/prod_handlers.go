@@ -340,10 +340,13 @@ func (s *Server) handleSyncBootstrap(w http.ResponseWriter, r *http.Request, cla
 			GeoLng      *float64 `json:"geo_lng"`
 			GeoRadiusM  int      `json:"geo_radius_m"`
 			TallyStatus string   `json:"tally_status"`
+			PriceList   string   `json:"price_list"`
+			ShopType    string   `json:"shop_type"`
 		}
 		var parties []partyRow
 		pRows, err := tx.Query(r.Context(), `
-			SELECT id::text, party_code, name, city_name, area_name, state_code, credit_limit, open_due, geo_lat, geo_lng, geo_radius_m, tally_status
+			SELECT id::text, party_code, name, city_name, area_name, state_code, credit_limit, open_due, geo_lat, geo_lng, geo_radius_m, tally_status,
+			       COALESCE(price_list,''), COALESCE(shop_type,'')
 			FROM parties WHERE is_active = TRUE ORDER BY name
 		`)
 		if err != nil {
@@ -351,7 +354,7 @@ func (s *Server) handleSyncBootstrap(w http.ResponseWriter, r *http.Request, cla
 		}
 		for pRows.Next() {
 			var p partyRow
-			if pRows.Scan(&p.ID, &p.PartyCode, &p.Name, &p.CityName, &p.AreaName, &p.StateCode, &p.CreditLimit, &p.OpenDue, &p.GeoLat, &p.GeoLng, &p.GeoRadiusM, &p.TallyStatus) == nil {
+			if pRows.Scan(&p.ID, &p.PartyCode, &p.Name, &p.CityName, &p.AreaName, &p.StateCode, &p.CreditLimit, &p.OpenDue, &p.GeoLat, &p.GeoLng, &p.GeoRadiusM, &p.TallyStatus, &p.PriceList, &p.ShopType) == nil {
 				parties = append(parties, p)
 			}
 		}
@@ -388,6 +391,34 @@ func (s *Server) handleSyncBootstrap(w http.ResponseWriter, r *http.Request, cla
 		if err != nil {
 			return err
 		}
+		// Price-list rates for the lists customers are on, so the phone prices
+		// offline exactly as the server will.
+		priceLists := map[string]map[string]any{}
+		prRows, err := tx.Query(r.Context(), `
+			SELECT r.price_list, si.sku, r.rate::float8, r.discount_pct::float8
+			FROM price_list_rates r JOIN stock_items si ON si.id = r.item_id
+		`)
+		if err != nil {
+			return err
+		}
+		for prRows.Next() {
+			var list, sku string
+			var rate, disc float64
+			if prRows.Scan(&list, &sku, &rate, &disc) == nil {
+				if priceLists[list] == nil {
+					priceLists[list] = map[string]any{}
+				}
+				priceLists[list][sku] = map[string]float64{"rate": rate, "discount_pct": disc}
+			}
+		}
+		prRows.Close()
+		// Today's plan (shops, briefs, suggested carts) so the rep works offline.
+		var todayPlan any
+		if claims.Role == RoleFieldRep || claims.Role == RoleSalesMgr {
+			if rp, err := repPlanFor(r.Context(), tx, claims.CompanyID, claims.UserID, todayIST(), 20*time.Hour); err == nil {
+				todayPlan = rp
+			}
+		}
 
 		type slabRow struct {
 			SKU       string `json:"sku"`
@@ -420,6 +451,8 @@ func (s *Server) handleSyncBootstrap(w http.ResponseWriter, r *http.Request, cla
 			"scheme_slabs":              slabs,
 			// Trade words for units: built-in defaults overlaid with the company's own.
 			"unit_aliases": mergeAliases(units.DefaultAliases, unitAliases),
+			"price_lists":  priceLists,
+			"plan":         todayPlan,
 		}
 		return nil
 	})

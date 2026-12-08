@@ -28,6 +28,7 @@ func main() {
 	defer store.Close()
 
 	srv := httpapi.NewServer(cfg, store)
+	srv.StartPlanScheduler(ctx) // builds reps' plans overnight for the morning sync
 	httpSrv := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           srv.Handler(),
