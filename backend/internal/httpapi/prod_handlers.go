@@ -339,10 +339,11 @@ func (s *Server) handleSyncBootstrap(w http.ResponseWriter, r *http.Request, cla
 			GeoLat      *float64 `json:"geo_lat"`
 			GeoLng      *float64 `json:"geo_lng"`
 			GeoRadiusM  int      `json:"geo_radius_m"`
+			TallyStatus string   `json:"tally_status"`
 		}
 		var parties []partyRow
 		pRows, err := tx.Query(r.Context(), `
-			SELECT id::text, party_code, name, city_name, area_name, state_code, credit_limit, open_due, geo_lat, geo_lng, geo_radius_m
+			SELECT id::text, party_code, name, city_name, area_name, state_code, credit_limit, open_due, geo_lat, geo_lng, geo_radius_m, tally_status
 			FROM parties WHERE is_active = TRUE ORDER BY name
 		`)
 		if err != nil {
@@ -350,7 +351,7 @@ func (s *Server) handleSyncBootstrap(w http.ResponseWriter, r *http.Request, cla
 		}
 		for pRows.Next() {
 			var p partyRow
-			if pRows.Scan(&p.ID, &p.PartyCode, &p.Name, &p.CityName, &p.AreaName, &p.StateCode, &p.CreditLimit, &p.OpenDue, &p.GeoLat, &p.GeoLng, &p.GeoRadiusM) == nil {
+			if pRows.Scan(&p.ID, &p.PartyCode, &p.Name, &p.CityName, &p.AreaName, &p.StateCode, &p.CreditLimit, &p.OpenDue, &p.GeoLat, &p.GeoLng, &p.GeoRadiusM, &p.TallyStatus) == nil {
 				parties = append(parties, p)
 			}
 		}

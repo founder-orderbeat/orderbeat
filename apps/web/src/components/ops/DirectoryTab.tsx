@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Plus, CheckCircle2, PauseCircle, X, Printer } from "lucide-react";
-import { apiFetch, fmtINR, Party, StockBatch, StockItem, Voucher } from "@/lib/api";
+import { apiFetch, fmtINR, Party, StockBatch, StockItem, TallyStatus, Voucher } from "@/lib/api";
 import { formatQty, toQuantities, unitInfoOf } from "@/lib/units";
 
 interface Props {
@@ -159,6 +159,17 @@ export function DirectoryTab({
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Receipt failed");
+    }
+  }
+
+  /** Approve a rep-added customer, or retry a customer/item Tally refused. */
+  async function tallyAction(kind: "parties" | "items", id: string, action: "approve" | "retry") {
+    try {
+      await apiFetch(`/v1/${kind}/${id}/tally`, { method: "POST", body: JSON.stringify({ action }) }, token);
+      onToast(action === "approve" ? "Approved. It will be created in Tally on the next sync." : "Queued to try Tally again.");
+      onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Could not update");
     }
   }
 
@@ -509,13 +520,21 @@ export function DirectoryTab({
                           ["Credit Limit", fmtINR(p.credit_limit)],
                           ["Days Since Last Order", `${p.days_since_order}d`],
                           ["Geofence Radius", `${p.geo_radius_m}m`],
+                          ["Tally", tallyStatusText(p.tally_status, p.tally_error)],
                         ],
                       })
                     }
                     className="cursor-pointer hover:bg-slate-50"
                   >
                     <td className="px-3 py-2 font-mono">{p.party_code}</td>
-                    <td className="px-3 py-2 font-semibold">{p.name}</td>
+                    <td className="px-3 py-2 font-semibold">
+                      {p.name}{" "}
+                      <TallyBadge
+                        status={p.tally_status}
+                        error={p.tally_error}
+                        onAction={(a) => void tallyAction("parties", p.id, a)}
+                      />
+                    </td>
                     <td className="px-3 py-2">{p.city_name} · {p.area_name}</td>
                     <td className="px-3 py-2 font-mono">{p.days_since_order}d ago</td>
                     <td className="px-3 py-2 text-right font-mono font-semibold text-amber-700">{fmtINR(p.open_due)}</td>
@@ -546,13 +565,21 @@ export function DirectoryTab({
                           ["GST Rate", `${it.gst_rate}%`],
                           ["Units", describeUnits(it)],
                           ["Wholesale Rate", fmtINR(it.wholesale_rate)],
+                          ["Tally", tallyStatusText(it.tally_status, it.tally_error)],
                         ],
                       })
                     }
                     className="cursor-pointer hover:bg-slate-50"
                   >
                     <td className="px-3 py-2 font-mono">{it.sku}</td>
-                    <td className="px-3 py-2 font-semibold">{it.name}</td>
+                    <td className="px-3 py-2 font-semibold">
+                      {it.name}{" "}
+                      <TallyBadge
+                        status={it.tally_status}
+                        error={it.tally_error}
+                        onAction={(a) => a === "retry" && void tallyAction("items", it.id, a)}
+                      />
+                    </td>
                     <td className="px-3 py-2 font-mono">{it.gst_rate}%</td>
                     <td className="px-3 py-2 text-right font-mono">{fmtINR(it.wholesale_rate)}/{unitInfoOf(it).rateUnit}</td>
                   </tr>
@@ -609,4 +636,58 @@ function describeUnits(it: StockItem): string {
   const info = unitInfoOf(it);
   const big = info.units.filter((u) => u.factor !== 1);
   return big.length ? big.map((u) => `1 ${u.name} = ${u.factor} ${info.baseUnit}`).join(" · ") : info.baseUnit;
+}
+
+function tallyStatusText(status?: TallyStatus, error?: string): string {
+  switch (status) {
+    case "PENDING_TALLY":
+      return "Being created in Tally (next sync)";
+    case "NEEDS_APPROVAL":
+      return "Waiting for approval before it goes to Tally";
+    case "FAILED":
+      return `Tally refused it: ${error || "unknown reason"}`;
+    default:
+      return "In Tally";
+  }
+}
+
+/** Small status pill; nothing is shown for records already in Tally. */
+function TallyBadge({
+  status,
+  error,
+  onAction,
+}: {
+  status?: TallyStatus;
+  error?: string;
+  onAction: (action: "approve" | "retry") => void;
+}) {
+  if (!status || status === "IN_TALLY") return null;
+  const styles: Record<string, string> = {
+    PENDING_TALLY: "bg-sky-50 text-sky-700 border-sky-200",
+    NEEDS_APPROVAL: "bg-amber-50 text-amber-800 border-amber-200",
+    FAILED: "bg-rose-50 text-rose-700 border-rose-200",
+  };
+  const labels: Record<string, string> = {
+    PENDING_TALLY: "Updating Tally",
+    NEEDS_APPROVAL: "Needs approval",
+    FAILED: "Tally error",
+  };
+  const action = status === "NEEDS_APPROVAL" ? "approve" : status === "FAILED" ? "retry" : null;
+  return (
+    <span className={`ml-1 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${styles[status]}`} title={error || tallyStatusText(status)}>
+      {labels[status]}
+      {action && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onAction(action);
+          }}
+          className="underline"
+        >
+          {action === "approve" ? "Approve" : "Retry"}
+        </button>
+      )}
+    </span>
+  );
 }

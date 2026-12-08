@@ -12,6 +12,7 @@ export interface CachedParty {
   geo_lat?: number | null;
   geo_lng?: number | null;
   geo_radius_m: number;
+  tally_status?: "IN_TALLY" | "PENDING_TALLY" | "NEEDS_APPROVAL" | "FAILED";
 }
 
 export interface CachedItem {

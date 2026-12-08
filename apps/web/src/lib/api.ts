@@ -28,7 +28,12 @@ export interface Party {
   geo_lat?: number | null;
   geo_lng?: number | null;
   geo_radius_m: number;
+  tally_status?: TallyStatus;
+  tally_error?: string;
 }
+
+/** Where a customer or item stands with Tally. */
+export type TallyStatus = "IN_TALLY" | "PENDING_TALLY" | "NEEDS_APPROVAL" | "FAILED";
 
 export interface StockItem {
   id: string;
@@ -42,6 +47,8 @@ export interface StockItem {
   rate_unit?: string;
   sale_unit?: string;
   units?: { name: string; factor: number }[];
+  tally_status?: TallyStatus;
+  tally_error?: string;
 }
 
 export interface StockBatch {

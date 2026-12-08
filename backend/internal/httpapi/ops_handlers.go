@@ -70,14 +70,27 @@ func (s *Server) handleCreateParty(w http.ResponseWriter, r *http.Request, claim
 		in.StateCode = "29"
 	}
 	id := uuid.NewString()
+	in.Name = strings.TrimSpace(in.Name)
+	var existingID, tallyStatus string
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		if _, err := s.ensureWritableCompany(r, tx, claims.CompanyID); err != nil {
 			return err
 		}
-		_, err := tx.Exec(r.Context(), `
-			INSERT INTO parties (id, company_id, party_code, name, ledger_group, city_name, area_name, phone, gstin, state_code, credit_limit, geo_lat, geo_lng)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),NULLIF($9,''),$10,$11,$12,$13)
-		`, id, claims.CompanyID, in.PartyCode, in.Name, in.LedgerGroup, in.CityName, in.AreaName, in.Phone, in.GSTIN, in.StateCode, in.CreditLimit, in.GeoLat, in.GeoLng)
+		// Same name as an existing customer: hand that one back instead of a duplicate
+		// (Tally would refuse a second ledger with this name anyway).
+		dup, err := findByName(r.Context(), tx, "parties", in.Name)
+		if err != nil {
+			return err
+		}
+		if dup != "" {
+			existingID = dup
+			return nil
+		}
+		tallyStatus = newCustomerStatus(r.Context(), tx, claims.CompanyID, claims.Role)
+		_, err = tx.Exec(r.Context(), `
+			INSERT INTO parties (id, company_id, party_code, name, ledger_group, city_name, area_name, phone, gstin, state_code, credit_limit, geo_lat, geo_lng, tally_status, created_by)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),NULLIF($9,''),$10,$11,$12,$13,$14,$15)
+		`, id, claims.CompanyID, in.PartyCode, in.Name, in.LedgerGroup, in.CityName, in.AreaName, in.Phone, in.GSTIN, in.StateCode, in.CreditLimit, in.GeoLat, in.GeoLng, tallyStatus, claims.UserID)
 		if err != nil {
 			return err
 		}
@@ -90,7 +103,14 @@ func (s *Server) handleCreateParty(w http.ResponseWriter, r *http.Request, claim
 		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "party_code": in.PartyCode, "name": in.Name})
+	if existingID != "" {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error":       "a customer with this name already exists",
+			"existing_id": existingID,
+		})
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "party_code": in.PartyCode, "name": in.Name, "tally_status": tallyStatus})
 }
 
 func (s *Server) handleCreateItem(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
@@ -130,13 +150,24 @@ func (s *Server) handleCreateItem(w http.ResponseWriter, r *http.Request, claims
 		in.GodownName = "Main Godown BLR"
 	}
 	id := uuid.NewString()
+	in.Name = strings.TrimSpace(in.Name)
+	var existingID string
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		if _, err := s.ensureWritableCompany(r, tx, claims.CompanyID); err != nil {
 			return err
 		}
-		_, err := tx.Exec(r.Context(), `
-			INSERT INTO stock_items (id, company_id, sku, name, stock_group, hsn_code, gst_rate, box_qty, wholesale_rate)
-			VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),$7,$8,$9)
+		dup, err := findByName(r.Context(), tx, "stock_items", in.Name)
+		if err != nil {
+			return err
+		}
+		if dup != "" {
+			existingID = dup
+			return nil
+		}
+		// New items go to Tally through the agent before any order uses them.
+		_, err = tx.Exec(r.Context(), `
+			INSERT INTO stock_items (id, company_id, sku, name, stock_group, hsn_code, gst_rate, box_qty, wholesale_rate, tally_status)
+			VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),$7,$8,$9,'PENDING_TALLY')
 		`, id, claims.CompanyID, in.SKU, in.Name, in.StockGroup, in.HSNCode, in.GSTRate, in.BoxQty, in.WholesaleRate)
 		if err != nil {
 			return err
@@ -168,7 +199,14 @@ func (s *Server) handleCreateItem(w http.ResponseWriter, r *http.Request, claims
 		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "sku": in.SKU, "name": in.Name})
+	if existingID != "" {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error":       "an item with this name already exists",
+			"existing_id": existingID,
+		})
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "sku": in.SKU, "name": in.Name, "tally_status": tallyPending})
 }
 
 func (s *Server) handleListBatches(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {

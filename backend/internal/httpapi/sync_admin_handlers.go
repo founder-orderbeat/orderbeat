@@ -257,8 +257,20 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 	}
 	halt := loadSyncHaltState(r.Context(), s.Store.Pool, s.Store, companyID)
 	if halt.Halted {
+		// Masters still go out while halted: creating a missing customer or item
+		// is usually what clears a MISSING_MASTER halt.
+		var masters []outboxMaster
+		_ = s.Store.WithTenantTx(r.Context(), companyID, func(tx pgx.Tx) error {
+			var err error
+			masters, err = loadPendingMasters(r.Context(), tx, companyID)
+			return err
+		})
+		if masters == nil {
+			masters = []outboxMaster{}
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"items":       []any{},
+			"masters":     masters,
 			"sync_halted": true,
 			"halt_code":   halt.Code,
 			"halt_reason": halt.Reason,
@@ -300,6 +312,7 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 		Lines         []outboxLine `json:"lines"`
 	}
 	out := make([]outboxItem, 0)
+	masters := []outboxMaster{}
 	ledgerMappings := map[string]string{
 		"cash_ledger":  "Cash",
 		"bank_ledger":  "HDFC Bank",
@@ -323,12 +336,18 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		var mErr error
+		if masters, mErr = loadPendingMasters(r.Context(), tx, companyID); mErr != nil {
+			return mErr
+		}
+
 		rows, err := tx.Query(r.Context(), `
 			SELECT v.id::text, v.app_sync_txn_id, v.voucher_type, v.voucher_number, v.voucher_date::text,
 			       COALESCE(p.name, 'Cash Customer'), COALESCE(v.gross_amount, v.net_amount), COALESCE(v.tax_amount, 0), v.net_amount
 			FROM vouchers v
 			LEFT JOIN parties p ON p.id = v.party_id
 			WHERE v.workflow_state = 'COMMITTED' AND v.sync_status = 'QUEUED_OUTBOX'
+			`+voucherReadyForTallySQL+`
 			ORDER BY v.created_at ASC LIMIT 25
 		`)
 		if err != nil {
@@ -408,7 +427,7 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": out, "ledger_mappings": ledgerMappings})
+	writeJSON(w, http.StatusOK, map[string]any{"items": out, "masters": masters, "ledger_mappings": ledgerMappings})
 }
 
 func (s *Server) handleOutboxAck(w http.ResponseWriter, r *http.Request) {
@@ -641,6 +660,19 @@ func applySyncDeltaInner(ctx context.Context, tx pgx.Tx, companyID string, polic
 		creditLimit := snapFloat(snap, "credit_limit")
 		openDue := snapFloat(snap, "open_due", "closing_balance")
 
+		// Link to a customer we already have instead of creating a duplicate: first
+		// by Tally GUID, then a customer created in OrderBeat with the same name.
+		var linkedCode string
+		if lerr := tx.QueryRow(ctx, `
+			SELECT party_code FROM parties
+			WHERE company_id = $1 AND (
+				(NULLIF($2,'') IS NOT NULL AND tally_guid = $2) OR
+				(tally_guid IS NULL AND lower(name) = lower($3)))
+			ORDER BY (tally_guid IS NOT NULL) DESC LIMIT 1
+		`, companyID, in.TallyRemoteID, name).Scan(&linkedCode); lerr == nil {
+			code = linkedCode
+		}
+
 		var existingID, existingName string
 		var existingCredit float64
 		err := tx.QueryRow(ctx, `
@@ -680,19 +712,23 @@ func applySyncDeltaInner(ctx context.Context, tx pgx.Tx, companyID string, polic
 		}
 		var outID string
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO parties (id, company_id, party_code, name, ledger_group, city_name, area_name, phone, gstin, state_code, credit_limit, open_due)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),NULLIF($9,''),$10,$11,$12)
+			INSERT INTO parties (id, company_id, party_code, name, ledger_group, city_name, area_name, phone, gstin, state_code, credit_limit, open_due, tally_guid)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),NULLIF($9,''),$10,$11,$12,NULLIF($13,''))
 			ON CONFLICT (company_id, party_code) DO UPDATE SET
 				name = EXCLUDED.name,
 				ledger_group = EXCLUDED.ledger_group,
-				city_name = COALESCE(NULLIF(EXCLUDED.city_name,''), parties.city_name),
-				area_name = COALESCE(NULLIF(EXCLUDED.area_name,''), parties.area_name),
+				-- city/area are OrderBeat's (beats); Tally only fills them when empty.
+				city_name = COALESCE(NULLIF(parties.city_name,''), EXCLUDED.city_name),
+				area_name = COALESCE(NULLIF(parties.area_name,''), EXCLUDED.area_name),
 				phone = COALESCE(EXCLUDED.phone, parties.phone),
 				gstin = COALESCE(EXCLUDED.gstin, parties.gstin),
 				credit_limit = $11,
-				open_due = EXCLUDED.open_due
+				open_due = EXCLUDED.open_due,
+				tally_guid = COALESCE(NULLIF($13,''), parties.tally_guid),
+				tally_status = 'IN_TALLY',
+				tally_error = NULL
 			RETURNING id::text
-		`, uuid.NewString(), companyID, code, name, group, city, area, phone, gstin, stateCode, creditExpr, openDue).Scan(&outID); err != nil {
+		`, uuid.NewString(), companyID, code, name, group, city, area, phone, gstin, stateCode, creditExpr, openDue, in.TallyRemoteID).Scan(&outID); err != nil {
 			return res, err
 		}
 		res.EntityID = outID
@@ -750,6 +786,18 @@ func applySyncDeltaInner(ctx context.Context, tx pgx.Tx, companyID string, polic
 		}
 		rate := snapFloat(snap, "wholesale_rate", "rate")
 
+		// Same linking as customers: Tally GUID first, then an OrderBeat item with the same name.
+		var linkedSKU string
+		if lerr := tx.QueryRow(ctx, `
+			SELECT sku FROM stock_items
+			WHERE company_id = $1 AND (
+				(NULLIF($2,'') IS NOT NULL AND tally_guid = $2) OR
+				(tally_guid IS NULL AND lower(name) = lower($3)))
+			ORDER BY (tally_guid IS NOT NULL) DESC LIMIT 1
+		`, companyID, in.TallyRemoteID, name).Scan(&linkedSKU); lerr == nil {
+			sku = linkedSKU
+		}
+
 		var existingID string
 		var existingRate float64
 		err := tx.QueryRow(ctx, `
@@ -784,17 +832,21 @@ func applySyncDeltaInner(ctx context.Context, tx pgx.Tx, companyID string, polic
 
 		var outID string
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO stock_items (id, company_id, sku, name, stock_group, hsn_code, gst_rate, box_qty, wholesale_rate)
-			VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),$7,$8,$9)
+			INSERT INTO stock_items (id, company_id, sku, name, stock_group, hsn_code, gst_rate, box_qty, wholesale_rate, tally_guid)
+			VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),$7,$8,$9,NULLIF($10,''))
 			ON CONFLICT (company_id, sku) DO UPDATE SET
+				tally_guid = COALESCE(EXCLUDED.tally_guid, stock_items.tally_guid),
+				tally_status = 'IN_TALLY',
+				tally_error = NULL,
 				name = EXCLUDED.name,
 				stock_group = EXCLUDED.stock_group,
 				hsn_code = COALESCE(EXCLUDED.hsn_code, stock_items.hsn_code),
 				gst_rate = EXCLUDED.gst_rate,
-				box_qty = GREATEST(1, EXCLUDED.box_qty),
+				-- Tally does not send box_qty; keep ours (it follows the item's rate unit).
+				box_qty = CASE WHEN EXCLUDED.box_qty > 1 THEN EXCLUDED.box_qty ELSE stock_items.box_qty END,
 				wholesale_rate = EXCLUDED.wholesale_rate
 			RETURNING id::text
-		`, uuid.NewString(), companyID, sku, name, group, hsn, gstRate, boxQty, rate).Scan(&outID); err != nil {
+		`, uuid.NewString(), companyID, sku, name, group, hsn, gstRate, boxQty, rate, in.TallyRemoteID).Scan(&outID); err != nil {
 			return res, err
 		}
 		// Units: only when the agent sent them (older agents do not), so existing
@@ -1356,6 +1408,9 @@ func (s *Server) handleAdminPolicies(w http.ResponseWriter, r *http.Request, cla
 			GeofenceRadiusM        int            `json:"geofence_radius_m"`
 			EnforceGeofenceBlock   bool           `json:"enforce_geofence_block"`
 			RequireShopClosedPhoto bool           `json:"require_shop_closed_photo"`
+			// Rep-created customers wait for approval before going to Tally. Optional:
+			// left unchanged when not sent.
+			RequireCustomerApproval *bool `json:"require_customer_approval"`
 			WALRetentionHours      int            `json:"wal_retention_hours"`
 			ConflictPreset         string         `json:"conflict_preset"`
 			ConflictPriorityRules  map[string]any `json:"conflict_priority_rules"`
@@ -1426,6 +1481,13 @@ func (s *Server) handleAdminPolicies(w http.ResponseWriter, r *http.Request, cla
 				if err != nil {
 					return err
 				}
+				if in.RequireCustomerApproval != nil {
+					if _, err := tx.Exec(r.Context(), `
+						UPDATE company_policies SET require_customer_approval = $2 WHERE company_id = $1
+					`, claims.CompanyID, *in.RequireCustomerApproval); err != nil {
+						return err
+					}
+				}
 				if in.TallyCompanyGUID != nil || in.LegalName != nil || in.CompanyGSTIN != nil || in.CompanyAddress != nil || in.StateCode != nil {
 					if _, err := tx.Exec(r.Context(), `
 						UPDATE companies
@@ -1464,7 +1526,7 @@ func (s *Server) handleAdminPolicies(w http.ResponseWriter, r *http.Request, cla
 	}
 
 	var radius, walHours int
-	var enforceGeo, reqPhoto bool
+	var enforceGeo, reqPhoto, reqApproval bool
 	var preset, legalName, wsCode, tallyGUID, compGSTIN, compAddr, stateCode string
 	var rulesRaw, ledgerRaw json.RawMessage
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
@@ -1475,9 +1537,10 @@ func (s *Server) handleAdminPolicies(w http.ResponseWriter, r *http.Request, cla
 		`, claims.CompanyID).Scan(&legalName, &wsCode, &tallyGUID, &compGSTIN, &compAddr, &stateCode)
 		return tx.QueryRow(r.Context(), `
 			SELECT geofence_radius_m, enforce_geofence_block, require_shop_closed_photo,
-			       COALESCE(wal_retention_hours, 72), conflict_preset, conflict_priority_rules, ledger_mappings
+			       COALESCE(wal_retention_hours, 72), conflict_preset, conflict_priority_rules, ledger_mappings,
+			       require_customer_approval
 			FROM company_policies WHERE company_id = $1
-		`, claims.CompanyID).Scan(&radius, &enforceGeo, &reqPhoto, &walHours, &preset, &rulesRaw, &ledgerRaw)
+		`, claims.CompanyID).Scan(&radius, &enforceGeo, &reqPhoto, &walHours, &preset, &rulesRaw, &ledgerRaw, &reqApproval)
 	})
 	if err != nil {
 		writeError(w, http.StatusNotFound, "policies not found")
@@ -1517,6 +1580,7 @@ func (s *Server) handleAdminPolicies(w http.ResponseWriter, r *http.Request, cla
 		"geofence_radius_m":         radius,
 		"enforce_geofence_block":    enforceGeo,
 		"require_shop_closed_photo": reqPhoto,
+		"require_customer_approval": reqApproval,
 		"wal_retention_hours":       walHours,
 		"conflict_preset":           preset,
 		"conflict_priority_rules":   rulesRaw,

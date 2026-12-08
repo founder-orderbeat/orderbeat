@@ -1,0 +1,56 @@
+package main
+
+import (
+	"encoding/xml"
+	"strings"
+	"testing"
+)
+
+func mustWellFormed(t *testing.T, s string) {
+	t.Helper()
+	d := xml.NewDecoder(strings.NewReader(strings.ReplaceAll(s, "&#4;", "")))
+	for {
+		if _, err := d.Token(); err != nil {
+			if err.Error() == "EOF" {
+				return
+			}
+			t.Fatalf("malformed XML: %v\n%s", err, s)
+		}
+	}
+}
+
+func TestLedgerMasterXML(t *testing.T) {
+	x := BuildLedgerMasterXML(OutboxMaster{
+		Name: "Sharma & Sons", Parent: "Sundry Debtors", GSTIN: "29ABCDE1234F1Z5",
+		StateName: "Karnataka", Address: []string{"Indiranagar", "Bengaluru"}, CreditLimit: 50000,
+	}, "Acme")
+	mustWellFormed(t, x)
+	for _, want := range []string{`NAME="Sharma &amp; Sons" ACTION="Create"`, "<PARENT>Sundry Debtors</PARENT>",
+		"<PARTYGSTIN>29ABCDE1234F1Z5</PARTYGSTIN>", "<LEDSTATENAME>Karnataka</LEDSTATENAME>", "<ISBILLWISEON>Yes</ISBILLWISEON>"} {
+		if !strings.Contains(x, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+}
+
+func TestStockItemMasterXML(t *testing.T) {
+	x := BuildStockItemMasterXML(OutboxMaster{
+		Name: "Tea 500g", Parent: "Beverages", BaseUnit: "Pcs", AltUnit: "Box", Denominator: 1, Conversion: 12,
+		HSNCode: "0902", GSTRate: 5, Rate: 1416, RateUnit: "Box",
+	}, "Acme")
+	mustWellFormed(t, x)
+	for _, want := range []string{"<BASEUNITS>Pcs</BASEUNITS>", "<ADDITIONALUNITS>Box</ADDITIONALUNITS>",
+		"<CONVERSION>12</CONVERSION>", "<HSNCODE>0902</HSNCODE>", "<GSTRATE>2.5</GSTRATE>", "<RATE>1416/Box</RATE>", "<PARENT>Beverages</PARENT>"} {
+		if !strings.Contains(x, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	mustWellFormed(t, BuildUnitMasterXML("Pcs", "Acme"))
+	mustWellFormed(t, BuildStockGroupMasterXML("Beverages", "Acme"))
+}
+
+func TestAlreadyExistsIsLink(t *testing.T) {
+	if !isAlreadyExists("Ledger 'Sharma' already exists") || isAlreadyExists("Group 'X' does not exist") {
+		t.Fatal("already-exists detection wrong")
+	}
+}

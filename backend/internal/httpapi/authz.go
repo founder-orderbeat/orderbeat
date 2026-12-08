@@ -28,6 +28,7 @@ var (
 	rolesCustomers = []string{RoleAdmin, RoleSalesMgr, RoleAccountant, RoleFieldRep}
 	rolesDelivery  = []string{RoleAdmin, RoleSalesMgr, RoleDeliveryExec, RoleWarehouse}
 	rolesBackOffice = []string{RoleAdmin, RoleSalesMgr, RoleAccountant}
+	rolesMasterSync = []string{RoleAdmin, RoleSalesMgr, RoleAccountant, RoleWarehouse}
 )
 
 // requireRoles wraps a handler so only the listed tenant roles reach it.

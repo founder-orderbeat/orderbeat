@@ -1,0 +1,291 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/orderbeat/backend-api/backend/internal/auth"
+	"github.com/orderbeat/backend-api/backend/internal/db"
+)
+
+// Master sync (roadmap item 3): customers and items created in OrderBeat are
+// sent to the LAN agent, which creates them in Tally before any order that uses
+// them. See db/migrations/020_master_outbox.sql for the status values.
+
+const (
+	tallyInTally       = "IN_TALLY"
+	tallyPending       = "PENDING_TALLY"
+	tallyNeedsApproval = "NEEDS_APPROVAL"
+	tallyFailed        = "FAILED"
+)
+
+// gstStateNames maps GST state codes to the state names Tally expects.
+var gstStateNames = map[string]string{
+	"01": "Jammu & Kashmir", "02": "Himachal Pradesh", "03": "Punjab", "04": "Chandigarh",
+	"05": "Uttarakhand", "06": "Haryana", "07": "Delhi", "08": "Rajasthan", "09": "Uttar Pradesh",
+	"10": "Bihar", "11": "Sikkim", "12": "Arunachal Pradesh", "13": "Nagaland", "14": "Manipur",
+	"15": "Mizoram", "16": "Tripura", "17": "Meghalaya", "18": "Assam", "19": "West Bengal",
+	"20": "Jharkhand", "21": "Odisha", "22": "Chhattisgarh", "23": "Madhya Pradesh", "24": "Gujarat",
+	"26": "Dadra & Nagar Haveli and Daman & Diu", "27": "Maharashtra", "29": "Karnataka", "30": "Goa",
+	"31": "Lakshadweep", "32": "Kerala", "33": "Tamil Nadu", "34": "Puducherry",
+	"35": "Andaman & Nicobar Islands", "36": "Telangana", "37": "Andhra Pradesh", "38": "Ladakh",
+}
+
+// outboxMaster is one customer or item for the agent to create in Tally.
+type outboxMaster struct {
+	Kind        string   `json:"kind"` // LEDGER | STOCK_ITEM
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Parent      string   `json:"parent"` // ledger group or stock group
+	Phone       string   `json:"phone,omitempty"`
+	GSTIN       string   `json:"gstin,omitempty"`
+	StateName   string   `json:"state_name,omitempty"`
+	Address     []string `json:"address,omitempty"`
+	CreditLimit float64  `json:"credit_limit,omitempty"`
+	// Items
+	HSNCode     string   `json:"hsn_code,omitempty"`
+	GSTRate     float64  `json:"gst_rate,omitempty"`
+	BaseUnit    string   `json:"base_unit,omitempty"`
+	AltUnit     string   `json:"alt_unit,omitempty"`
+	Denominator float64  `json:"denominator,omitempty"` // "Where Denominator AltUnit = Conversion BaseUnit"
+	Conversion  float64  `json:"conversion,omitempty"`
+	Rate        float64  `json:"rate,omitempty"` // standard selling price per RateUnit
+	RateUnit    string   `json:"rate_unit,omitempty"`
+	Units       []string `json:"units,omitempty"` // simple units to create first if missing
+}
+
+// loadPendingMasters returns masters waiting for Tally: customers first, then
+// items, because orders need both and items need their units and group.
+func loadPendingMasters(ctx context.Context, tx pgx.Tx, companyID string) ([]outboxMaster, error) {
+	out := []outboxMaster{}
+	rows, err := tx.Query(ctx, `
+		SELECT id::text, name, ledger_group, COALESCE(phone,''), COALESCE(gstin,''), state_code,
+		       city_name, area_name, credit_limit::float8
+		FROM parties WHERE company_id = $1 AND tally_status = 'PENDING_TALLY'
+		ORDER BY created_at ASC LIMIT 50
+	`, companyID)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var m outboxMaster
+		var state, city, area string
+		if err := rows.Scan(&m.ID, &m.Name, &m.Parent, &m.Phone, &m.GSTIN, &state, &city, &area, &m.CreditLimit); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		m.Kind = "LEDGER"
+		m.StateName = gstStateNames[state]
+		for _, a := range []string{area, city} {
+			if strings.TrimSpace(a) != "" {
+				m.Address = append(m.Address, a)
+			}
+		}
+		out = append(out, m)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	type pendingItem struct {
+		m      outboxMaster
+		itemID string
+	}
+	var items []pendingItem
+	iRows, err := tx.Query(ctx, `
+		SELECT id::text, name, stock_group, COALESCE(hsn_code,''), gst_rate::float8, wholesale_rate::float8
+		FROM stock_items WHERE company_id = $1 AND tally_status = 'PENDING_TALLY'
+		ORDER BY created_at ASC LIMIT 50
+	`, companyID)
+	if err != nil {
+		return nil, err
+	}
+	for iRows.Next() {
+		var p pendingItem
+		if err := iRows.Scan(&p.itemID, &p.m.Name, &p.m.Parent, &p.m.HSNCode, &p.m.GSTRate, &p.m.Rate); err != nil {
+			iRows.Close()
+			return nil, err
+		}
+		p.m.Kind = "STOCK_ITEM"
+		p.m.ID = p.itemID
+		items = append(items, p)
+	}
+	iRows.Close()
+	if err := iRows.Err(); err != nil {
+		return nil, err
+	}
+	for _, p := range items {
+		info, err := loadItemUnits(ctx, tx, p.itemID)
+		if err != nil {
+			return nil, err
+		}
+		m := p.m
+		m.BaseUnit = info.Ladder.Base
+		m.RateUnit = info.RateUnit
+		m.Units = []string{info.Ladder.Base}
+		// Tally items carry a base unit and at most one alternate unit. Use the
+		// rate unit (usually Box) when it differs from the base, else the largest.
+		alt := info.Ladder.Units[0]
+		if u, ok := info.Ladder.Find(info.RateUnit); ok && !strings.EqualFold(u.Name, info.Ladder.Base) {
+			alt = u
+		}
+		if !strings.EqualFold(alt.Name, info.Ladder.Base) {
+			m.AltUnit = alt.Name
+			m.Denominator = 1
+			m.Conversion = alt.Factor
+			m.Units = append(m.Units, alt.Name)
+		}
+		out = append(out, m)
+	}
+	return out, nil
+}
+
+// voucherReadyForTallySQL is a filter for vouchers whose customer and items all
+// exist in Tally; other vouchers wait in the outbox. Expects vouchers aliased v.
+const voucherReadyForTallySQL = `
+	AND (v.party_id IS NULL OR EXISTS (
+		SELECT 1 FROM parties mp WHERE mp.id = v.party_id AND mp.tally_status = 'IN_TALLY'))
+	AND NOT EXISTS (
+		SELECT 1 FROM voucher_lines mvl JOIN stock_items msi ON msi.id = mvl.item_id
+		WHERE mvl.voucher_id = v.id AND msi.tally_status <> 'IN_TALLY')`
+
+// isTallyDuplicate reports a Tally error that means the master already exists,
+// which for us means "link to it", not a failure.
+func isTallyDuplicate(detail string) bool {
+	low := strings.ToLower(detail)
+	return strings.Contains(low, "already exists") || strings.Contains(low, "duplicate")
+}
+
+// handleMasterAck records the agent's result for one master.
+// POST /v1/sync/masters/ack {kind, id, status: SYNCED|FAILED, remote_id, error_detail}
+func (s *Server) handleMasterAck(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		CompanyID   string `json:"company_id"`
+		Kind        string `json:"kind"`
+		ID          string `json:"id"`
+		Status      string `json:"status"`
+		RemoteID    string `json:"remote_id"`
+		ErrorDetail string `json:"error_detail"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.ID == "" {
+		writeError(w, http.StatusBadRequest, "kind, id and status required")
+		return
+	}
+	companyID, ok := s.resolveAgentCompany(r, in.CompanyID)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "invalid agent token")
+		return
+	}
+	table := ""
+	switch strings.ToUpper(in.Kind) {
+	case "LEDGER":
+		table = "parties"
+	case "STOCK_ITEM":
+		table = "stock_items"
+	default:
+		writeError(w, http.StatusBadRequest, "kind must be LEDGER or STOCK_ITEM")
+		return
+	}
+	status, errText := tallyInTally, ""
+	if !strings.EqualFold(in.Status, "SYNCED") && !isTallyDuplicate(in.ErrorDetail) {
+		status, errText = tallyFailed, strings.TrimSpace(in.ErrorDetail)
+		if errText == "" {
+			errText = "Tally rejected this master"
+		}
+	}
+	var updated int64
+	err := s.Store.WithTenantTx(r.Context(), companyID, func(tx pgx.Tx) error {
+		// table is one of two constants above, never user input.
+		tag, err := tx.Exec(r.Context(), `
+			UPDATE `+table+` SET tally_status = $2, tally_error = NULLIF($3,''),
+			       tally_guid = COALESCE(NULLIF($4,''), tally_guid)
+			WHERE id = $1 AND tally_status = 'PENDING_TALLY'
+		`, in.ID, status, errText, in.RemoteID)
+		if err != nil {
+			return err
+		}
+		updated = tag.RowsAffected()
+		return nil
+	})
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": in.ID, "tally_status": status, "updated": updated > 0})
+}
+
+// handleMasterTallyAction lets back-office users approve a rep-created customer
+// or retry a master Tally refused (after fixing it).
+// POST /v1/parties/{id}/tally {action: approve|retry}, POST /v1/items/{id}/tally {action: retry}
+func (s *Server) handleMasterTallyAction(table string) authedHandler {
+	return func(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+		id := r.PathValue("id")
+		var in struct {
+			Action string `json:"action"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		from := ""
+		switch strings.ToLower(in.Action) {
+		case "approve":
+			from = tallyNeedsApproval
+		case "retry":
+			from = tallyFailed
+		default:
+			writeError(w, http.StatusBadRequest, "action must be approve or retry")
+			return
+		}
+		var name string
+		err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+			if err := tx.QueryRow(r.Context(), `
+				UPDATE `+table+` SET tally_status = 'PENDING_TALLY', tally_error = NULL
+				WHERE id = $1 AND tally_status = $2 RETURNING name
+			`, id, from).Scan(&name); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return errNotInState
+				}
+				return err
+			}
+			return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "MASTER_TALLY_"+strings.ToUpper(in.Action), strings.ToUpper(table), id, map[string]any{"name": name})
+		})
+		if errors.Is(err, errNotInState) {
+			writeError(w, http.StatusConflict, "nothing to "+strings.ToLower(in.Action)+" for this record")
+			return
+		}
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"id": id, "name": name, "tally_status": tallyPending})
+	}
+}
+
+var errNotInState = errors.New("record is not in the expected state")
+
+// findByName returns the id of a party or item with the same name (any case),
+// so creating "sharma stores" when "Sharma Stores" exists links instead of duplicating.
+func findByName(ctx context.Context, tx pgx.Tx, table, name string) (string, error) {
+	var id string
+	err := tx.QueryRow(ctx, `SELECT id::text FROM `+table+` WHERE lower(name) = lower($1) LIMIT 1`, strings.TrimSpace(name)).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
+
+// newCustomerStatus decides where a newly created customer starts.
+func newCustomerStatus(ctx context.Context, tx pgx.Tx, companyID, role string) string {
+	if role == RoleAdmin || role == RoleSalesMgr || role == RoleAccountant {
+		return tallyPending
+	}
+	var requireApproval bool
+	_ = tx.QueryRow(ctx, `SELECT COALESCE(require_customer_approval, FALSE) FROM company_policies WHERE company_id = $1`, companyID).Scan(&requireApproval)
+	if requireApproval {
+		return tallyNeedsApproval
+	}
+	return tallyPending
+}

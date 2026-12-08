@@ -204,6 +204,8 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("POST /v1/parties", s.requireAuth(requireRoles(rolesCustomers, s.handleCreateParty)))
 	s.Mux.HandleFunc("GET /v1/items", s.requireAuth(s.handleListItems))
 	s.Mux.HandleFunc("POST /v1/items", s.requireAuth(requireRoles(rolesMasters, s.handleCreateItem)))
+	s.Mux.HandleFunc("POST /v1/parties/{id}/tally", s.requireAuth(requireRoles(rolesBackOffice, s.handleMasterTallyAction("parties"))))
+	s.Mux.HandleFunc("POST /v1/items/{id}/tally", s.requireAuth(requireRoles(rolesMasterSync, s.handleMasterTallyAction("stock_items"))))
 	s.Mux.HandleFunc("GET /v1/batches", s.requireAuth(s.handleListBatches))
 	s.Mux.HandleFunc("GET /v1/master-aliases", s.requireAuth(s.handleListAliases))
 	s.Mux.HandleFunc("POST /v1/master-aliases", s.requireAuth(requireSyncManager(s.handleCreateAlias)))
@@ -306,6 +308,7 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("GET /v1/sync/agent/config", s.handleAgentSyncConfig)
 	s.Mux.HandleFunc("GET /v1/sync/outbox/pending", s.handleOutboxPending)
 	s.Mux.HandleFunc("POST /v1/sync/outbox/{txnID}/ack", s.handleOutboxAck)
+	s.Mux.HandleFunc("POST /v1/sync/masters/ack", s.handleMasterAck)
 	s.Mux.HandleFunc("POST /v1/sync/pull", s.handleSyncPull)
 	s.Mux.HandleFunc("POST /v1/sync/halt", s.handleSyncHalt)
 	s.Mux.HandleFunc("POST /v1/sync/resume", s.requireAuth(s.handleSyncResume))
@@ -550,6 +553,8 @@ func (s *Server) handleListParties(w http.ResponseWriter, r *http.Request, claim
 		GeoLat         *float64 `json:"geo_lat"`
 		GeoLng         *float64 `json:"geo_lng"`
 		GeoRadiusM     int      `json:"geo_radius_m"`
+		TallyStatus    string   `json:"tally_status"`
+		TallyError     string   `json:"tally_error,omitempty"`
 	}
 	items := make([]partyDTO, 0)
 	var total int
@@ -562,7 +567,8 @@ func (s *Server) handleListParties(w http.ResponseWriter, r *http.Request, claim
 			return err
 		}
 		rows, err := tx.Query(r.Context(), `
-			SELECT id::text, party_code, name, city_name, area_name, credit_limit, open_due, days_since_order, geo_lat, geo_lng, geo_radius_m
+			SELECT id::text, party_code, name, city_name, area_name, credit_limit, open_due, days_since_order, geo_lat, geo_lng, geo_radius_m,
+			       tally_status, COALESCE(tally_error,'')
 			FROM parties
 			WHERE ($1 = '' OR LOWER(name) LIKE '%' || LOWER($1) || '%' OR LOWER(party_code) LIKE '%' || LOWER($1) || '%' OR LOWER(city_name) LIKE '%' || LOWER($1) || '%')
 			ORDER BY name ASC
@@ -574,7 +580,7 @@ func (s *Server) handleListParties(w http.ResponseWriter, r *http.Request, claim
 		defer rows.Close()
 		for rows.Next() {
 			var p partyDTO
-			if err := rows.Scan(&p.ID, &p.PartyCode, &p.Name, &p.CityName, &p.AreaName, &p.CreditLimit, &p.OpenDue, &p.DaysSinceOrder, &p.GeoLat, &p.GeoLng, &p.GeoRadiusM); err != nil {
+			if err := rows.Scan(&p.ID, &p.PartyCode, &p.Name, &p.CityName, &p.AreaName, &p.CreditLimit, &p.OpenDue, &p.DaysSinceOrder, &p.GeoLat, &p.GeoLng, &p.GeoRadiusM, &p.TallyStatus, &p.TallyError); err != nil {
 				return err
 			}
 			items = append(items, p)
@@ -599,6 +605,8 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, claims 
 		GSTRate       float64 `json:"gst_rate"`
 		BoxQty        int     `json:"box_qty"`
 		WholesaleRate float64 `json:"wholesale_rate"`
+		TallyStatus   string  `json:"tally_status"`
+		TallyError    string  `json:"tally_error,omitempty"`
 		itemUnitsView
 	}
 	items := make([]itemDTO, 0)
@@ -612,7 +620,8 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, claims 
 			return err
 		}
 		rows, err := tx.Query(r.Context(), `
-			SELECT si.id::text, si.sku, si.name, si.stock_group, si.gst_rate, si.box_qty, si.wholesale_rate, `+itemUnitColumnsSQL+`
+			SELECT si.id::text, si.sku, si.name, si.stock_group, si.gst_rate, si.box_qty, si.wholesale_rate,
+			       si.tally_status, COALESCE(si.tally_error,''), `+itemUnitColumnsSQL+`
 			FROM stock_items si
 			WHERE ($1 = '' OR LOWER(si.name) LIKE '%' || LOWER($1) || '%' OR LOWER(si.sku) LIKE '%' || LOWER($1) || '%' OR LOWER(si.stock_group) LIKE '%' || LOWER($1) || '%')
 			ORDER BY si.name ASC
@@ -625,7 +634,7 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, claims 
 		for rows.Next() {
 			var it itemDTO
 			var su scannedItemUnits
-			if err := rows.Scan(append([]any{&it.ID, &it.SKU, &it.Name, &it.StockGroup, &it.GSTRate, &it.BoxQty, &it.WholesaleRate}, su.dest()...)...); err != nil {
+			if err := rows.Scan(append([]any{&it.ID, &it.SKU, &it.Name, &it.StockGroup, &it.GSTRate, &it.BoxQty, &it.WholesaleRate, &it.TallyStatus, &it.TallyError}, su.dest()...)...); err != nil {
 				return err
 			}
 			it.itemUnitsView = su.view(it.BoxQty)

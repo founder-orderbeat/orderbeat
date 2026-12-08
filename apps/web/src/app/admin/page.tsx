@@ -118,6 +118,7 @@ interface PolicyState {
   geofence_radius_m: number;
   enforce_geofence_block: boolean;
   require_shop_closed_photo: boolean;
+  require_customer_approval?: boolean;
   wal_retention_hours: number;
   conflict_preset: string;
   conflict_priority_rules: ConflictPriorityRules;
@@ -2784,6 +2785,16 @@ function AdminConsolePageInner() {
                       }
                     />
                     Require photo proof for Shop Closed
+                  </label>
+                  <label className="flex items-center gap-2 font-medium">
+                    <input
+                      type="checkbox"
+                      checked={!!policies.require_customer_approval}
+                      onChange={(e) =>
+                        setPolicies({ ...policies, require_customer_approval: e.target.checked })
+                      }
+                    />
+                    Approve customers added by reps before they go to Tally
                   </label>
                 </div>
               </div>

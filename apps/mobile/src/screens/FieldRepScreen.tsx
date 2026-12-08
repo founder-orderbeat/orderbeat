@@ -425,8 +425,24 @@ export function FieldRepScreen({
                       await wal.enqueue({ opType: "PARTY_KYC", endpoint: "/v1/parties", summary: `KYC: ${payload.name}`, payload });
                       await refreshWal();
                     } else {
-                      await mobileFetch(session.serverUrl, "/v1/parties", { method: "POST", body: JSON.stringify(payload) }, session.accessToken);
-                      await syncMasters();
+                      try {
+                        const res = await mobileFetch<{ tally_status?: string }>(
+                          session.serverUrl,
+                          "/v1/parties",
+                          { method: "POST", body: JSON.stringify(payload) },
+                          session.accessToken
+                        );
+                        setStatusMsg(
+                          res.tally_status === "NEEDS_APPROVAL"
+                            ? `${payload.name} saved. Your manager will approve it before it goes to Tally; you can take orders now.`
+                            : `${payload.name} saved. It will be added to Tally on the next sync.`
+                        );
+                        await syncMasters();
+                      } catch (err) {
+                        // 409: a customer with this name already exists — pick it from the list instead.
+                        setStatusMsg(err instanceof Error ? err.message : "Could not save customer");
+                        return;
+                      }
                     }
                     setKycName("");
                     setShowKyc(false);
@@ -446,6 +462,15 @@ export function FieldRepScreen({
                 <View>
                   <Text style={{ fontWeight: "700", color: "#0f2744" }}>{p.name}</Text>
                   <Text style={{ fontSize: 11, color: "#64748b" }}>{p.area_name}</Text>
+                  {p.tally_status && p.tally_status !== "IN_TALLY" && (
+                    <Text style={{ fontSize: 10, color: p.tally_status === "FAILED" ? "#b91c1c" : "#b45309" }}>
+                      {p.tally_status === "NEEDS_APPROVAL"
+                        ? "Waiting for approval · orders go to Tally after"
+                        : p.tally_status === "FAILED"
+                          ? "Tally refused this customer · office will fix"
+                          : "Being added to Tally"}
+                    </Text>
+                  )}
                 </View>
                 <Text style={{ fontWeight: "700", color: "#b45309" }}>Due {fmtINR(p.open_due)}</Text>
               </TouchableOpacity>

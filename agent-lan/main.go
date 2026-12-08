@@ -200,6 +200,7 @@ func sendHeartbeat(cfg Config, alterID int64) {
 
 type outboxFetchResult struct {
 	Items          []OutboxVoucher   `json:"items"`
+	Masters        []OutboxMaster    `json:"masters"`
 	LedgerMappings map[string]string `json:"ledger_mappings"`
 	SyncHalted     bool              `json:"sync_halted"`
 	HaltReason     string            `json:"halt_reason"`
@@ -361,6 +362,11 @@ func runSyncCycle(cfg Config, alterID *int64) {
 	outboxRes, err := fetchPendingOutbox(cfg)
 	if err != nil {
 		log.Printf("[AGENT_LAN] Outbox fetch failed: %v", err)
+		return
+	}
+	// Customers and items created in OrderBeat go first: orders that use them are
+	// only released by the server once they exist in Tally.
+	if len(outboxRes.Masters) > 0 && !pushMasters(cfg, outboxRes.Masters) {
 		return
 	}
 	if outboxRes.SyncHalted {
