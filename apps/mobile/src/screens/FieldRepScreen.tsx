@@ -23,6 +23,7 @@ import { PartyPlan, PlanLine, RepPlan } from "../lib/plan";
 import { rank } from "../lib/search";
 import { PlanPanel } from "../components/PlanPanel";
 import { ReturnForm } from "../components/ReturnForm";
+import { CompanyLogo } from "../components/CompanyLogo";
 import { TokenSource, WAL_TTL_MS, WalEntry, WalQueue } from "../lib/wal";
 
 const IS_DEV = typeof __DEV__ !== "undefined" ? __DEV__ : process.env.NODE_ENV !== "production";
@@ -610,11 +611,14 @@ export function FieldRepScreen({
   return (
     <View style={styles.wrap}>
       <View style={styles.header}>
-        <View>
+        <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 1 }}>
+          <CompanyLogo session={session} />
+          <View style={{ flexShrink: 1 }}>
           <Text style={styles.hTitle}>{session.fullName}</Text>
           <Text style={styles.hSub}>
             {session.workspaceCode} · {offline ? "Offline" : "Online"} · {pendingCount} waiting to send
           </Text>
+          </View>
         </View>
         <View style={{ flexDirection: "row", gap: 6 }}>
           <TouchableOpacity style={styles.smallBtn} onPress={toggleLang} accessibilityLabel="Language">

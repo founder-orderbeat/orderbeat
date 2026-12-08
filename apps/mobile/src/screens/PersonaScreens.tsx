@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet } from "react-native";
 import { fmtINR, mobileFetch, MobileSession } from "../lib/api";
 import { WalQueue } from "../lib/wal";
+import { CompanyLogo } from "../components/CompanyLogo";
 
 export function DeliveryExecScreen({
   session,
@@ -99,7 +100,10 @@ export function DeliveryExecScreen({
   return (
     <ScrollView contentContainerStyle={styles.wrap}>
       <View style={styles.header}>
-        <Text style={styles.title}>{session.fullName} · Delivery POD &amp; EOD</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 1 }}>
+          <CompanyLogo session={session} size={28} />
+          <Text style={styles.title}>{session.fullName} · Delivery POD &amp; EOD</Text>
+        </View>
         <TouchableOpacity onPress={onLogout}><Text style={styles.logout}>Logout</Text></TouchableOpacity>
       </View>
       {!!msg && <Text style={styles.banner}>{msg}</Text>}
@@ -191,7 +195,10 @@ export function ManagerPulseScreen({
   return (
     <ScrollView contentContainerStyle={styles.wrap}>
       <View style={styles.header}>
-        <Text style={styles.title}>{session.fullName} · Manager Pulse</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 1 }}>
+          <CompanyLogo session={session} size={28} />
+          <Text style={styles.title}>{session.fullName} · Manager Pulse</Text>
+        </View>
         <TouchableOpacity onPress={onLogout}><Text style={styles.logout}>Logout</Text></TouchableOpacity>
       </View>
       {!!msg && <Text style={styles.banner}>{msg}</Text>}
