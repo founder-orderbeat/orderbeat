@@ -79,7 +79,7 @@ export default function AccountPage() {
     <AppShell title="Your account" subtitle={session ? `${session.full_name} · ${session.workspace_code}` : undefined}>
       <LoadErrorBanner message={error} onRetry={() => void load()} />
       <section className="max-w-2xl rounded-2xl border border-slate-200 bg-white p-6">
-        <h2 className="flex items-center gap-2 text-base font-bold text-[#0f2744]">
+        <h2 className="flex items-center gap-2 text-base font-bold text-brand-navy">
           <KeyRound className="h-4 w-4" aria-hidden /> Passkeys
         </h2>
         <p className="mt-1 text-sm text-slate-600">
@@ -99,7 +99,7 @@ export default function AccountPage() {
             <button
               onClick={() => void add()}
               disabled={busy}
-              className="rounded-lg bg-[#0f2744] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+              className="rounded-lg bg-brand-navy px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
             >
               {busy ? "Waiting for device…" : "Add a passkey"}
             </button>

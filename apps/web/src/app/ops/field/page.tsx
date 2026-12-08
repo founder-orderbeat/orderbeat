@@ -62,7 +62,7 @@ export default function FieldSalesPage() {
             <button
               key={t.key}
               onClick={() => setTab(t.key)}
-              className={`rounded-full px-3 py-1.5 text-xs font-semibold ${tab === t.key ? "bg-[#0f2744] text-white" : "bg-slate-100 text-slate-700"}`}
+              className={`rounded-full px-3 py-1.5 text-xs font-semibold ${tab === t.key ? "bg-brand-navy text-white" : "bg-slate-100 text-slate-700"}`}
             >
               {t.label}
             </button>
@@ -91,7 +91,7 @@ export default function FieldSalesPage() {
         {tab === "team" && <SubstituteSection {...props} />}
         {tab === "measure" && <SuggestionReport {...props} />}
         {tab === "data" && <HistoryImportSection {...props} />}
-        {toast && <div className="fixed bottom-4 right-4 rounded-lg bg-[#0f2744] px-4 py-2 text-xs text-white shadow-lg">{toast}</div>}
+        {toast && <div className="fixed bottom-4 right-4 rounded-lg bg-brand-navy px-4 py-2 text-xs text-white shadow-lg">{toast}</div>}
       </div>
     </AppShell>
   );

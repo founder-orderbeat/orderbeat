@@ -151,11 +151,11 @@ export default function LoginPage() {
 
   return (
     <div className="grid min-h-screen lg:grid-cols-2">
-      <div className="hidden flex-col justify-between bg-[#0f2744] p-12 text-white lg:flex">
+      <div className="hidden flex-col justify-between bg-brand-navy p-12 text-white lg:flex">
         <div className="flex items-center gap-3">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src="/brand-icon.png"
+            src="/brand-icon.svg"
             alt="OrderBeat"
             className="h-10 w-10 rounded-xl border border-white/10 object-cover"
           />
@@ -187,10 +187,10 @@ export default function LoginPage() {
         <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
           <div className="mb-6 flex items-center gap-3 lg:hidden">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/brand-icon.png" alt="" className="h-9 w-9 rounded-lg object-cover" />
-            <div className="text-base font-bold text-[#0f2744]">OrderBeat</div>
+            <img src="/brand-icon.svg" alt="" className="h-9 w-9 rounded-lg object-cover" />
+            <div className="text-base font-bold text-brand-navy">OrderBeat</div>
           </div>
-          <h2 className="text-xl font-bold text-[#0f2744]">Sign in to Workspace</h2>
+          <h2 className="text-xl font-bold text-brand-navy">Sign in to Workspace</h2>
           <p className="mt-1 text-xs text-slate-500">
             Enter your company Workspace Code and registered mobile number.
           </p>
@@ -221,7 +221,7 @@ export default function LoginPage() {
                     {isEmailMode ? "Email Address" : "Mobile Number or Email"}
                   </span>
                   {isEmailMode && (
-                    <span className="rounded-full bg-teal-50 px-2 py-0.5 text-[10px] font-semibold text-teal-700">
+                    <span className="rounded-full bg-teal-50 px-2 py-0.5 text-[12px] font-semibold text-teal-700">
                       Email OTP
                     </span>
                   )}
@@ -260,7 +260,7 @@ export default function LoginPage() {
               <button
                 type="submit"
                 disabled={busy}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0f2744] py-3 text-sm font-semibold text-white transition hover:bg-teal-700 disabled:opacity-50"
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand-navy py-3 text-sm font-semibold text-white transition hover:bg-teal-700 disabled:opacity-50"
               >
                 {busy ? "Sending OTP..." : "Continue with OTP"}
                 <ArrowRight className="h-4 w-4" />
@@ -287,7 +287,7 @@ export default function LoginPage() {
               </label>
 
               {devHint && (
-                <div className="text-[11px] font-mono text-slate-500">
+                <div className="text-xs font-mono text-slate-500">
                   Dev SMS hint: {devHint}
                 </div>
               )}
@@ -309,7 +309,7 @@ export default function LoginPage() {
                 <button
                   type="submit"
                   disabled={busy}
-                  className="flex-1 rounded-xl bg-[#0f2744] py-3 text-sm font-semibold text-white transition hover:bg-teal-700 disabled:opacity-50"
+                  className="flex-1 rounded-xl bg-brand-navy py-3 text-sm font-semibold text-white transition hover:bg-teal-700 disabled:opacity-50"
                 >
                   {busy ? "Verifying..." : "Verify & Sign In"}
                 </button>
@@ -333,7 +333,7 @@ export default function LoginPage() {
             {SANDBOX_ENABLED && (
               <Link
                 href="/sandbox"
-                className="font-semibold text-teal-700 hover:text-[#0f2744] hover:underline"
+                className="font-semibold text-teal-700 hover:text-brand-navy hover:underline"
               >
                 Sandbox Accounts &rarr;
               </Link>

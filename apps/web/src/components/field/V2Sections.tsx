@@ -39,7 +39,7 @@ export function OutletHealthSection({ token }: Props) {
     >
       <div className="flex flex-wrap gap-2 text-xs">
         {["ALL", "QUIET", "SLIPPING", "GROWING", "NEW", "STEADY"].map((k) => (
-          <button key={k} className={`rounded-full px-3 py-1 ${filter === k ? "bg-[#0f2744] text-white" : STATUS_STYLE[k] || "bg-slate-100"}`} onClick={() => setFilter(k)}>
+          <button key={k} className={`rounded-full px-3 py-1 ${filter === k ? "bg-brand-navy text-white" : STATUS_STYLE[k] || "bg-slate-100"}`} onClick={() => setFilter(k)}>
             {k.toLowerCase()} {k !== "ALL" ? `(${data?.counts?.[k] || 0})` : ""}
           </button>
         ))}

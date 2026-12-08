@@ -132,9 +132,11 @@ func (s *Server) handlePublicReorder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var shop, company string
+	var brandRaw []byte
 	lines := []reorderLine{}
 	err = s.Store.WithTenantTx(r.Context(), companyID, func(tx pgx.Tx) error {
 		_ = tx.QueryRow(r.Context(), `SELECT legal_name FROM companies WHERE id = $1`, companyID).Scan(&company)
+		_ = tx.QueryRow(r.Context(), `SELECT COALESCE(ledger_mappings -> '_branding', '{}'::jsonb) FROM company_policies WHERE company_id = $1`, companyID).Scan(&brandRaw)
 		pp, err := buildPartyPlan(r.Context(), tx, partyID, todayIST(), map[string]map[string]plan.Item{})
 		if err != nil {
 			return err
@@ -172,7 +174,14 @@ func (s *Server) handlePublicReorder(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"shop": shop, "company": company, "lines": lines})
+	// The distributor's own logo and colour, so the customer sees who they are ordering from.
+	var brand struct {
+		LogoURL    string `json:"logo_url"`
+		BrandColor string `json:"brand_color"`
+	}
+	_ = json.Unmarshal(brandRaw, &brand)
+	writeJSON(w, http.StatusOK, map[string]any{"shop": shop, "company": company, "lines": lines,
+		"logo_url": brand.LogoURL, "brand_color": brand.BrandColor})
 }
 
 func mustFactor(it plan.Item, unit string) float64 {

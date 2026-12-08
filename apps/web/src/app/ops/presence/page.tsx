@@ -92,12 +92,12 @@ export default function OpsPresencePage() {
                 ) : (
                   <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                 )}
-                <h2 className="text-sm font-bold text-[#0f2744]">
+                <h2 className="text-sm font-bold text-brand-navy">
                   GPS &amp; App Compliance Status
                 </h2>
               </div>
               <span
-                className={`rounded-full px-3 py-1 text-[11px] font-bold ${
+                className={`rounded-full px-3 py-1 text-xs font-bold ${
                   complianceAlerts.length > 0
                     ? "bg-rose-100 text-rose-800"
                     : "bg-emerald-100 text-emerald-800"
@@ -116,7 +116,7 @@ export default function OpsPresencePage() {
                     className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs"
                   >
                     <div className="font-bold text-rose-900">
-                      {a.full_name} <span className="font-mono text-[10px]">({a.role})</span>
+                      {a.full_name} <span className="font-mono text-[12px]">({a.role})</span>
                     </div>
                     <div className="mt-0.5 text-rose-700">
                       {a.mock_location_detected
@@ -148,7 +148,7 @@ export default function OpsPresencePage() {
         </div>
       )}
       {toast && (
-        <div className="fixed right-5 bottom-5 z-50 rounded-xl border border-teal-400 bg-[#0f2744] px-4 py-2.5 text-xs font-semibold text-white shadow-lg">
+        <div className="fixed right-5 bottom-5 z-50 rounded-xl border border-teal-400 bg-brand-navy px-4 py-2.5 text-xs font-semibold text-white shadow-lg">
           {toast}
         </div>
       )}

@@ -325,7 +325,7 @@ export function DirectoryTab({
               }}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
                 subTab === k
-                  ? "bg-[#0f2744] text-white"
+                  ? "bg-brand-navy text-white"
                   : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
               }`}
             >
@@ -368,7 +368,7 @@ export function DirectoryTab({
           <input value={newPartyCity} onChange={(e) => setNewPartyCity(e.target.value)} placeholder="City" className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs" />
           <input value={newPartyArea} onChange={(e) => setNewPartyArea(e.target.value)} placeholder="Area" className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs" />
           <input value={newPartyGstin} onChange={(e) => setNewPartyGstin(e.target.value)} placeholder="GSTIN" className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs" />
-          <button type="submit" className="rounded-lg bg-[#0f2744] px-3 py-1.5 text-xs font-semibold text-white">Save Customer</button>
+          <button type="submit" className="rounded-lg bg-brand-navy px-3 py-1.5 text-xs font-semibold text-white">Save Customer</button>
         </form>
       )}
 
@@ -377,7 +377,7 @@ export function DirectoryTab({
           <input value={newItemName} onChange={(e) => setNewItemName(e.target.value)} placeholder="Item Name *" required className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs sm:col-span-2" />
           <input value={newItemGroup} onChange={(e) => setNewItemGroup(e.target.value)} placeholder="Group" className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs" />
           <input type="number" value={newItemRate} onChange={(e) => setNewItemRate(Number(e.target.value))} placeholder="Rate" className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs" />
-          <button type="submit" className="rounded-lg bg-[#0f2744] px-3 py-1.5 text-xs font-semibold text-white">Save Stock Item</button>
+          <button type="submit" className="rounded-lg bg-brand-navy px-3 py-1.5 text-xs font-semibold text-white">Save Stock Item</button>
         </form>
       )}
 
@@ -412,7 +412,7 @@ export function DirectoryTab({
           <button
             type="submit"
             disabled={toQuantities(orderQty).length === 0}
-            className="rounded-lg bg-[#0f2744] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+            className="rounded-lg bg-brand-navy px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
           >
             Confirm &amp; Queue Order{toQuantities(orderQty).length ? ` · ${formatQty(orderUnits, orderQty)}` : ""}
           </button>
@@ -494,15 +494,15 @@ export function DirectoryTab({
                     className="cursor-pointer hover:bg-slate-50/70"
                   >
                     <td className="whitespace-nowrap px-3 py-2 font-mono">{v.voucher_date}</td>
-                    <td className="px-3 py-2 font-mono font-semibold text-[#0f2744]">{v.voucher_number}</td>
-                    <td className="px-3 py-2 font-mono text-[11px] text-slate-500">{v.origin_mode}</td>
+                    <td className="px-3 py-2 font-mono font-semibold text-brand-navy">{v.voucher_number}</td>
+                    <td className="px-3 py-2 font-mono text-xs text-slate-500">{v.origin_mode}</td>
                     <td className="px-3 py-2">{v.party_name || "—"}</td>
                     <td className="px-3 py-2">
-                      <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${v.workflow_state === "COMMITTED" ? "bg-emerald-50 text-emerald-700" : v.workflow_state === "QUARANTINED" ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-700"}`}>
+                      <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${v.workflow_state === "COMMITTED" ? "bg-emerald-50 text-emerald-700" : v.workflow_state === "QUARANTINED" ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-700"}`}>
                         {v.workflow_state}
                       </span>
                     </td>
-                    <td className="px-3 py-2 font-mono text-[11px]">{v.sync_status}</td>
+                    <td className="px-3 py-2 font-mono text-xs">{v.sync_status}</td>
                     <td className="px-3 py-2 text-right font-mono font-semibold">{fmtINR(v.net_amount)}</td>
                     <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
                       <div className="flex flex-wrap items-center gap-1">
@@ -510,7 +510,7 @@ export function DirectoryTab({
                           <button
                             title="Cancel this order (only before it reaches Tally)"
                             onClick={() => void cancelOrder(v.id, v.voucher_number)}
-                            className="rounded border border-rose-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
+                            className="rounded border border-rose-200 bg-white px-2 py-0.5 text-xs font-semibold text-rose-700 hover:bg-rose-50"
                           >
                             Cancel
                           </button>
@@ -519,23 +519,23 @@ export function DirectoryTab({
                           <button
                             onClick={() => onPrintVoucher(v.id)}
                             title="Print Voucher / PDF"
-                            className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-[#0f2744] hover:bg-slate-50"
+                            className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-xs font-semibold text-brand-navy hover:bg-slate-50"
                           >
                             <Printer className="h-3 w-3" /> Print
                           </button>
                         )}
                         {(v.workflow_state === "DRAFT" || v.workflow_state === "PENDING_APPROVAL") && (
                           <>
-                            <button onClick={() => actVoucher(v.id, "approve")} className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-0.5 text-[11px] font-semibold text-white">
+                            <button onClick={() => actVoucher(v.id, "approve")} className="inline-flex items-center gap-1 rounded bg-teal-700 px-2 py-0.5 text-xs font-semibold text-white">
                               <CheckCircle2 className="h-3 w-3" /> Approve
                             </button>
-                            <button onClick={() => actVoucher(v.id, "hold")} className="inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-0.5 text-[11px]">
+                            <button onClick={() => actVoucher(v.id, "hold")} className="inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-0.5 text-xs">
                               <PauseCircle className="h-3 w-3" /> Hold
                             </button>
                           </>
                         )}
                         {v.voucher_type === "SALES_INVOICE" && (
-                          <button onClick={() => handleIrnAction(v.id)} className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                          <button onClick={() => handleIrnAction(v.id)} className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-800">
                             Cancel IRN / CN
                           </button>
                         )}
@@ -695,7 +695,7 @@ export function DirectoryTab({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
           <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl">
             <div className="mb-3 flex items-center justify-between">
-              <strong className="text-sm text-[#0f2744]">{detail.title}</strong>
+              <strong className="text-sm text-brand-navy">{detail.title}</strong>
               <button onClick={() => setDetail(null)} className="rounded p-1 hover:bg-slate-100">
                 <X className="h-4 w-4" />
               </button>
@@ -704,7 +704,7 @@ export function DirectoryTab({
               {detail.rows.map(([k, v]) => (
                 <div key={k} className="flex justify-between border-b border-slate-100 pb-1.5">
                   <span className="text-slate-500">{k}</span>
-                  <span className="font-mono font-semibold text-[#0f2744]">{v}</span>
+                  <span className="font-mono font-semibold text-brand-navy">{v}</span>
                 </div>
               ))}
             </div>
@@ -729,11 +729,11 @@ export function DirectoryTab({
                     />
                   </label>
                 ))}
-                <p className="text-[11px] text-slate-500">
+                <p className="text-xs text-slate-500">
                   Changes to name, phone, GSTIN, credit limit, group, HSN, GST and rate are sent to Tally on the next sync.
                   If Tally changed the same money or tax field meanwhile, it waits in the Sync Center for a decision.
                 </p>
-                <button type="submit" className="rounded-lg bg-[#0f2744] px-3 py-1.5 font-semibold text-white">
+                <button type="submit" className="rounded-lg bg-brand-navy px-3 py-1.5 font-semibold text-white">
                   Save
                 </button>
               </form>
@@ -788,7 +788,7 @@ function TallyBadge({
     PENDING_TALLY: "bg-sky-50 text-sky-700 border-sky-200",
     NEEDS_APPROVAL: "bg-amber-50 text-amber-800 border-amber-200",
     FAILED: "bg-rose-50 text-rose-700 border-rose-200",
-    NEEDS_REVIEW: "bg-violet-50 text-violet-700 border-violet-200",
+    NEEDS_REVIEW: "bg-teal-50 text-teal-700 border-teal-200",
   };
   const labels: Record<string, string> = {
     PENDING_TALLY: "Updating Tally",
@@ -798,7 +798,7 @@ function TallyBadge({
   };
   const action = status === "NEEDS_APPROVAL" ? "approve" : status === "FAILED" ? "retry" : null;
   return (
-    <span className={`ml-1 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${styles[status]}`} title={error || tallyStatusText(status)}>
+    <span className={`ml-1 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[12px] font-semibold ${styles[status]}`} title={error || tallyStatusText(status)}>
       {labels[status]}
       {action && (
         <button

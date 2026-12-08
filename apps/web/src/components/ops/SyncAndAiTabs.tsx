@@ -107,7 +107,7 @@ export function SyncCenterTab({
               <p className="text-rose-900">
                 {haltState.halt_reason || "Sync is frozen to protect accounting integrity until conflicts/Tally errors are fixed."}
               </p>
-              <div className="font-mono text-[11px] text-rose-700">
+              <div className="font-mono text-xs text-rose-700">
                 Remaining blockers: {haltState.open_conflicts_count ?? 0} open conflict(s) · {haltState.failed_dlq_count ?? 0} failed DLQ exception(s)
               </div>
             </div>
@@ -123,7 +123,7 @@ export function SyncCenterTab({
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-sm font-bold text-[#0f2744]">
+          <h3 className="text-sm font-bold text-brand-navy">
             Tally Sync Center — Conflict Quarantine, DLQ &amp; $AlterID Watermarks
           </h3>
           <p className="text-xs text-slate-500">
@@ -132,7 +132,7 @@ export function SyncCenterTab({
         </div>
         <button
           onClick={runSyncDoctor}
-          className="flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700"
+          className="flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-700"
         >
           <Sparkles className="h-3.5 w-3.5" /> Sync fix suggestions (rules)
         </button>
@@ -151,7 +151,7 @@ export function SyncCenterTab({
         <div className="grid gap-3 md:grid-cols-2">
           {[...openConflicts, ...resolvedConflicts].map((c) => (
             <div key={c.id} className="rounded-xl border border-amber-200 bg-white p-3 text-xs">
-              <div className="flex justify-between font-mono text-[11px]">
+              <div className="flex justify-between font-mono text-xs">
                 <strong>{c.app_sync_txn_id}</strong>
                 <span className={`font-semibold ${c.resolution_status === "OPEN" ? "text-amber-700" : "text-emerald-700"}`}>
                   {CONFLICT_LABELS[c.resolution_status] ?? c.resolution_status}
@@ -162,13 +162,13 @@ export function SyncCenterTab({
                 <div className="mt-2 flex gap-2">
                   <button
                     onClick={() => resolve(c.id, "KEPT_APP")}
-                    className="rounded bg-[#0f2744] px-2.5 py-1 text-[11px] font-semibold text-white"
+                    className="rounded bg-brand-navy px-2.5 py-1 text-xs font-semibold text-white"
                   >
                     Keep App Version
                   </button>
                   <button
                     onClick={() => resolve(c.id, "KEPT_TALLY")}
-                    className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-semibold"
+                    className="rounded border border-slate-300 px-2.5 py-1 text-xs font-semibold"
                   >
                     Keep Tally Version
                   </button>
@@ -181,7 +181,7 @@ export function SyncCenterTab({
 
       <div className="grid gap-4 md:grid-cols-2">
         <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <h4 className="mb-2 text-xs font-bold text-[#0f2744]">
+          <h4 className="mb-2 text-xs font-bold text-brand-navy">
             Failed syncs — {unresolvedDlq.length} need attention
           </h4>
           <div className="space-y-2">
@@ -194,17 +194,17 @@ export function SyncCenterTab({
                   <div className="font-mono font-semibold">
                     {d.app_sync_txn_id} · {d.error_code}
                   </div>
-                  <div className="text-[11px] text-slate-500">{d.error_detail}</div>
+                  <div className="text-xs text-slate-500">{d.error_detail}</div>
                 </div>
                 {d.status === "FAILED_DLQ" ? (
                   <button
                     onClick={() => retryDlq(d.id)}
-                    className="flex items-center gap-1 rounded bg-teal-700 px-2.5 py-1 text-[11px] font-semibold text-white"
+                    className="flex items-center gap-1 rounded bg-teal-700 px-2.5 py-1 text-xs font-semibold text-white"
                   >
                     <RefreshCw className="h-3 w-3" /> Mark Fixed / Retry
                   </button>
                 ) : (
-                  <span className="text-[11px] font-semibold text-emerald-700">{DLQ_LABELS[d.status] ?? d.status}</span>
+                  <span className="text-xs font-semibold text-emerald-700">{DLQ_LABELS[d.status] ?? d.status}</span>
                 )}
               </div>
             ))}
@@ -212,7 +212,7 @@ export function SyncCenterTab({
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <h4 className="mb-2 text-xs font-bold text-[#0f2744]">
+          <h4 className="mb-2 text-xs font-bold text-brand-navy">
             Last synced position per data stream ({watermarks.length})
           </h4>
           <table className="w-full text-left text-xs">
@@ -411,10 +411,10 @@ export function AiCopilotTab({
       <div className="grid gap-4 md:grid-cols-2">
         <div className="space-y-3 rounded-xl border border-teal-200 bg-white p-4">
           <div className="flex items-center justify-between">
-            <h4 className="text-xs font-bold text-[#0f2744]">
+            <h4 className="text-xs font-bold text-brand-navy">
               Order reader: catalogue rules, AI only when needed
             </h4>
-            <span className="rounded bg-teal-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-teal-700">
+            <span className="rounded bg-teal-50 px-2 py-0.5 font-mono text-[12px] font-semibold text-teal-700">
               AI_DRAFT
             </span>
           </div>
@@ -426,14 +426,14 @@ export function AiCopilotTab({
             />
             <button
               onClick={draftOrder}
-              className="rounded-lg bg-[#0f2744] px-3 py-1.5 text-xs font-semibold text-white"
+              className="rounded-lg bg-brand-navy px-3 py-1.5 text-xs font-semibold text-white"
             >
               Draft Order
             </button>
           </div>
           {draftResult && (
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
-              <div className="flex justify-between font-mono text-[11px]">
+              <div className="flex justify-between font-mono text-xs">
                 <span>{draftResult.party_name || (draftResult.party_unclear ? "Shop: pick one" : "Shop: not named")}</span>
                 <span>
                   {draftResult.model_used === "rules" ? "Catalogue rules · no credits" : `Model: ${draftResult.model_used}`} · confidence{" "}
@@ -471,7 +471,7 @@ export function AiCopilotTab({
               {draftResult.voucher_id && (
                 <button
                   onClick={approveDraft}
-                  className="mt-2 inline-flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white"
+                  className="mt-2 inline-flex items-center gap-1 rounded bg-teal-700 px-2.5 py-1 text-xs font-semibold text-white"
                 >
                   <Check className="h-3 w-3" /> Confirm &amp; Commit to Tally Outbox
                 </button>
@@ -480,8 +480,8 @@ export function AiCopilotTab({
           )}
         </div>
 
-        <div className="space-y-3 rounded-xl border border-indigo-200 bg-white p-4">
-          <h4 className="text-xs font-bold text-[#0f2744]">
+        <div className="space-y-3 rounded-xl border border-teal-200 bg-white p-4">
+          <h4 className="text-xs font-bold text-brand-navy">
             Chart builder (rules, no credits)
           </h4>
           <div className="flex gap-2">
@@ -492,26 +492,26 @@ export function AiCopilotTab({
             />
             <button
               onClick={runAnalytics}
-              className="rounded-lg bg-indigo-700 px-3 py-1.5 text-xs font-semibold text-white"
+              className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white"
             >
               Query
             </button>
           </div>
           {chartRes && (
-            <div className="space-y-2 rounded-lg border border-indigo-100 bg-indigo-50/40 p-3 text-xs">
-              <div className="font-bold text-indigo-950">{chartRes.title}</div>
-              <div className="font-mono text-[11px] text-slate-600">{chartRes.summary}</div>
+            <div className="space-y-2 rounded-lg border border-teal-100 bg-teal-50/40 p-3 text-xs">
+              <div className="font-bold text-teal-950">{chartRes.title}</div>
+              <div className="font-mono text-xs text-slate-600">{chartRes.summary}</div>
               <div className="space-y-1">
                 {chartRes.series.map((s) => (
                   <div key={s.label} className="flex items-center gap-2">
-                    <span className="w-32 truncate text-[11px]">{s.label}</span>
-                    <div className="h-2.5 flex-1 rounded bg-indigo-100">
+                    <span className="w-32 truncate text-xs">{s.label}</span>
+                    <div className="h-2.5 flex-1 rounded bg-teal-100">
                       <div
-                        className="h-2.5 rounded bg-indigo-600"
+                        className="h-2.5 rounded bg-teal-600"
                         style={{ width: s.value > 0 ? "75%" : "4%" }}
                       />
                     </div>
-                    <span className="font-mono text-[11px]">{fmtINR(s.value)}</span>
+                    <span className="font-mono text-xs">{fmtINR(s.value)}</span>
                   </div>
                 ))}
               </div>
@@ -527,7 +527,7 @@ export function AiCopilotTab({
           </strong>
           <button
             onClick={loadNudges}
-            className="rounded bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white"
+            className="rounded bg-teal-800 px-2.5 py-1 text-xs font-semibold text-white"
           >
             Load Grounded Suggestions
           </button>
@@ -535,9 +535,9 @@ export function AiCopilotTab({
         <div className="grid gap-3 sm:grid-cols-2">
           {nudges.map((n, idx) => (
             <div key={idx} className="rounded-lg border border-emerald-200 bg-white p-3 text-xs">
-              <div className="font-bold text-[#0f2744]">{n.title}</div>
+              <div className="font-bold text-brand-navy">{n.title}</div>
               <p className="mt-1 text-slate-600">{n.detail}</p>
-              <div className="mt-1.5 font-mono text-[10px] text-emerald-700">{n.reason_code}</div>
+              <div className="mt-1.5 font-mono text-[12px] text-emerald-700">{n.reason_code}</div>
             </div>
           ))}
         </div>
@@ -545,7 +545,7 @@ export function AiCopilotTab({
 
       <div className="grid gap-4 md:grid-cols-2">
         <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-4 text-xs">
-          <h4 className="font-bold text-[#0f2744]">Receipt reader (rules, no credits)</h4>
+          <h4 className="font-bold text-brand-navy">Receipt reader (rules, no credits)</h4>
           <div className="flex gap-2">
             <input
               value={rcpPrompt}
@@ -557,7 +557,7 @@ export function AiCopilotTab({
             </button>
           </div>
           {rcpDraft && (
-            <div className="space-y-1 rounded-lg bg-slate-50 p-2.5 text-[11px]">
+            <div className="space-y-1 rounded-lg bg-slate-50 p-2.5 text-xs">
               {rcpDraft.party_id ? (
                 <>
                   <div className="font-mono">
@@ -570,7 +570,7 @@ export function AiCopilotTab({
                     </div>
                   ))}
                   {!rcpDraft.matched_bills?.length && <div>No open bills found: will be recorded on account.</div>}
-                  <button onClick={() => void recordReceipt()} className="rounded bg-emerald-600 px-2.5 py-1 font-semibold text-white">
+                  <button onClick={() => void recordReceipt()} className="rounded bg-teal-700 px-2.5 py-1 font-semibold text-white">
                     Record receipt
                   </button>
                 </>
@@ -590,7 +590,7 @@ export function AiCopilotTab({
         </div>
 
         <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-4 text-xs">
-          <h4 className="font-bold text-[#0f2744]">AI Proposals Queue ({proposals.length})</h4>
+          <h4 className="font-bold text-brand-navy">AI Proposals Queue ({proposals.length})</h4>
           <div className="max-h-40 space-y-1.5 overflow-y-auto">
             {proposals.map((p) => (
               <div key={p.id} className="flex items-center justify-between rounded-lg bg-slate-50 p-2">
@@ -600,12 +600,12 @@ export function AiCopilotTab({
                 {p.workflow_state !== "COMMITTED" ? (
                   <button
                     onClick={() => commitProposal(p.id)}
-                    className="rounded bg-[#0f2744] px-2 py-0.5 text-[11px] font-semibold text-white"
+                    className="rounded bg-brand-navy px-2 py-0.5 text-xs font-semibold text-white"
                   >
                     Commit
                   </button>
                 ) : (
-                  <span className="font-mono text-[10px] text-emerald-700">COMMITTED</span>
+                  <span className="font-mono text-[12px] text-emerald-700">COMMITTED</span>
                 )}
               </div>
             ))}

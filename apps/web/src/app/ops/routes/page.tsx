@@ -94,7 +94,7 @@ export default function OpsRoutesPage() {
           {flags.pjp_adherence !== false && (
           <>
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-            <h2 className="text-sm font-bold text-[#0f2744]">Today&apos;s Beat Adherence (Planned vs. Visited)</h2>
+            <h2 className="text-sm font-bold text-brand-navy">Today&apos;s Beat Adherence (Planned vs. Visited)</h2>
             <p className="mb-3 text-xs text-slate-500">
               Compares route stop plans against actual 150m-verified outlet visits today.
             </p>
@@ -104,7 +104,7 @@ export default function OpsRoutesPage() {
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead>
-                    <tr className="border-b border-slate-200 text-[11px] uppercase text-slate-500">
+                    <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
                       <th className="py-2 pr-3">Route</th>
                       <th className="py-2 pr-3">Rep</th>
                       <th className="py-2 pr-3">Planned</th>
@@ -116,12 +116,12 @@ export default function OpsRoutesPage() {
                   <tbody>
                     {adherence.map((a) => (
                       <tr key={a.route_id} className="border-b border-slate-100">
-                        <td className="py-2 pr-3 font-semibold text-[#0f2744]">{a.route_name}</td>
+                        <td className="py-2 pr-3 font-semibold text-brand-navy">{a.route_name}</td>
                         <td className="py-2 pr-3 text-slate-600">{a.rep_name}</td>
                         <td className="py-2 pr-3 font-mono">{a.planned_outlets}</td>
                         <td className="py-2 pr-3 font-mono text-emerald-700">{a.visited_outlets}</td>
                         <td className="py-2 pr-3 font-mono text-rose-700">{a.missed_outlets}</td>
-                        <td className="py-2 font-mono font-bold text-[#0f2744]">{a.adherence_pct}%</td>
+                        <td className="py-2 font-mono font-bold text-brand-navy">{a.adherence_pct}%</td>
                       </tr>
                     ))}
                   </tbody>
@@ -132,7 +132,7 @@ export default function OpsRoutesPage() {
 
           {/* PJP Approval Queue */}
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-            <h2 className="text-sm font-bold text-[#0f2744]">PJP (Permanent Journey Plan) Requests</h2>
+            <h2 className="text-sm font-bold text-brand-navy">PJP (Permanent Journey Plan) Requests</h2>
             <p className="mb-3 text-xs text-slate-500">
               Submit and approve date-specific beat changes or deviations.
             </p>
@@ -197,7 +197,7 @@ export default function OpsRoutesPage() {
               />
               <button
                 type="submit"
-                className="rounded-lg bg-[#0f2744] px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                className="rounded-lg bg-brand-navy px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
               >
                 + Request PJP
               </button>
@@ -209,7 +209,7 @@ export default function OpsRoutesPage() {
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead>
-                    <tr className="border-b border-slate-200 text-[11px] uppercase text-slate-500">
+                    <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
                       <th className="py-2 pr-3">Employee</th>
                       <th className="py-2 pr-3">Date &amp; Area</th>
                       <th className="py-2 pr-3">Reason</th>
@@ -220,7 +220,7 @@ export default function OpsRoutesPage() {
                   <tbody>
                     {pjpReqs.map((p) => (
                       <tr key={p.id} className="border-b border-slate-100">
-                        <td className="py-2 pr-3 font-semibold text-[#0f2744]">{p.employee_name}</td>
+                        <td className="py-2 pr-3 font-semibold text-brand-navy">{p.employee_name}</td>
                         <td className="py-2 pr-3">
                           <span className="font-mono text-slate-500">{String(p.journey_date).slice(0, 10)}</span> ·{" "}
                           {p.planned_area}
@@ -228,7 +228,7 @@ export default function OpsRoutesPage() {
                         <td className="py-2 pr-3 text-slate-600">{p.reason || "—"}</td>
                         <td className="py-2 pr-3">
                           <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            className={`rounded-full px-2 py-0.5 text-[12px] font-bold ${
                               p.status === "PENDING"
                                 ? "bg-amber-100 text-amber-800"
                                 : p.status === "APPROVED"
@@ -253,7 +253,7 @@ export default function OpsRoutesPage() {
                                   showToast("PJP approved");
                                   void load();
                                 }}
-                                className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                                className="rounded-lg bg-teal-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-teal-800"
                               >
                                 Approve
                               </button>
@@ -268,13 +268,13 @@ export default function OpsRoutesPage() {
                                   showToast("PJP rejected");
                                   void load();
                                 }}
-                                className="rounded-lg border border-rose-300 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
+                                className="rounded-lg border border-rose-300 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50"
                               >
                                 Reject
                               </button>
                             </div>
                           ) : (
-                            <span className="text-[11px] text-slate-400">—</span>
+                            <span className="text-xs text-slate-400">—</span>
                           )}
                         </td>
                       </tr>
@@ -289,7 +289,7 @@ export default function OpsRoutesPage() {
         </div>
       )}
       {toast && (
-        <div className="fixed right-5 bottom-5 z-50 rounded-xl border border-teal-400 bg-[#0f2744] px-4 py-2.5 text-xs font-semibold text-white shadow-lg">
+        <div className="fixed right-5 bottom-5 z-50 rounded-xl border border-teal-400 bg-brand-navy px-4 py-2.5 text-xs font-semibold text-white shadow-lg">
           {toast}
         </div>
       )}

@@ -6,6 +6,7 @@ import { Printer, X } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { DirectoryTab, DirTab } from "@/components/ops/DirectoryTab";
 import { firstLoadError, LoadErrorBanner } from "@/components/LoadErrorBanner";
+import { brandFill } from "@/lib/brand";
 import { useAuth } from "@/lib/auth-context";
 import { apiFetch, fmtINR, Party, StockBatch, StockItem, Voucher, VoucherDetail } from "@/lib/api";
 
@@ -202,7 +203,7 @@ export default function OpsDirectoryPage() {
 
           {vouchers.length > 0 && (
             <div className="rounded-2xl border border-slate-200 bg-white p-4 text-xs shadow-xs">
-              <div className="mb-2 font-bold text-[#0f2744]">
+              <div className="mb-2 font-bold text-brand-navy">
                 Inspect Line-Item Voucher Details (GST Splits, FEFO, IRN &amp; Print View)
               </div>
               <div className="flex flex-wrap gap-1.5">
@@ -226,8 +227,8 @@ export default function OpsDirectoryPage() {
           <div className="flex h-full w-full max-w-lg flex-col bg-white p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <div>
-                <h3 className="text-base font-bold text-[#0f2744]">{drawerVoucher.voucher_number}</h3>
-                <p className="font-mono text-[11px] text-slate-500">
+                <h3 className="text-base font-bold text-brand-navy">{drawerVoucher.voucher_number}</h3>
+                <p className="font-mono text-xs text-slate-500">
                   {drawerVoucher.voucher_type} · {drawerVoucher.app_sync_txn_id}
                 </p>
               </div>
@@ -237,7 +238,7 @@ export default function OpsDirectoryPage() {
                     setPrintVoucher(drawerVoucher);
                     setDrawerVoucher(null);
                   }}
-                  className="inline-flex items-center gap-1 rounded-lg bg-[#0f2744] px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700"
+                  className="inline-flex items-center gap-1 rounded-lg bg-brand-navy px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700"
                 >
                   <Printer className="h-3.5 w-3.5" /> Print / PDF
                 </button>
@@ -259,7 +260,7 @@ export default function OpsDirectoryPage() {
 
               {drawerVoucher.allocations?.length > 0 && (
                 <div>
-                  <h4 className="mb-1.5 font-bold text-[#0f2744]">Receipt Allocations ({drawerVoucher.allocations.length})</h4>
+                  <h4 className="mb-1.5 font-bold text-brand-navy">Receipt Allocations ({drawerVoucher.allocations.length})</h4>
                   <div className="space-y-1.5">
                     {drawerVoucher.allocations.map((a, idx) => (
                       <div key={idx} className="flex items-center justify-between rounded-lg border border-slate-200 p-2.5">
@@ -272,7 +273,7 @@ export default function OpsDirectoryPage() {
               )}
 
               <div>
-                <h4 className="mb-1.5 font-bold text-[#0f2744]">Line Items ({drawerVoucher.lines?.length || 0})</h4>
+                <h4 className="mb-1.5 font-bold text-brand-navy">Line Items ({drawerVoucher.lines?.length || 0})</h4>
                 <div className="space-y-2">
                   {(drawerVoucher.lines || []).map((l) => (
                     <div key={l.line_no} className="rounded-lg border border-slate-200 p-2.5">
@@ -280,7 +281,7 @@ export default function OpsDirectoryPage() {
                         <span>{l.item_name} ({l.sku})</span>
                         <span className="font-mono">{fmtINR(l.line_total)}</span>
                       </div>
-                      <div className="mt-1 font-mono text-[11px] text-slate-500">
+                      <div className="mt-1 font-mono text-xs text-slate-500">
                         {l.boxes} Bx (+{l.free_boxes} free) · CGST {fmtINR(l.cgst_amount)} · SGST {fmtINR(l.sgst_amount)} · IGST {fmtINR(l.igst_amount)}
                       </div>
                     </div>
@@ -290,10 +291,10 @@ export default function OpsDirectoryPage() {
 
               {drawerVoucher.rule_reason_codes?.length > 0 && (
                 <div>
-                  <h4 className="mb-1.5 font-bold text-[#0f2744]">Deterministic Rule Reason Codes</h4>
+                  <h4 className="mb-1.5 font-bold text-brand-navy">Deterministic Rule Reason Codes</h4>
                   <div className="flex flex-wrap gap-1.5">
                     {drawerVoucher.rule_reason_codes.map((rc) => (
-                      <span key={rc} className="rounded bg-indigo-50 px-2 py-0.5 font-mono text-[10px] text-indigo-700">
+                      <span key={rc} className="rounded bg-teal-50 px-2 py-0.5 font-mono text-[12px] text-teal-700">
                         {rc}
                       </span>
                     ))}
@@ -315,7 +316,7 @@ export default function OpsDirectoryPage() {
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => window.print()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f2744] px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-brand-navy px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700"
                 >
                   <Printer className="h-3.5 w-3.5" /> Print / Save PDF
                 </button>
@@ -332,7 +333,7 @@ export default function OpsDirectoryPage() {
             <div className="space-y-6 text-xs text-slate-900">
               <div
                 style={printVoucher.company_brand_color ? { borderColor: printVoucher.company_brand_color } : undefined}
-                className="flex flex-wrap items-start justify-between gap-4 border-b-2 border-[#0f2744] pb-4"
+                className="flex flex-wrap items-start justify-between gap-4 border-b-2 border-brand-navy pb-4"
               >
                 <div className="flex items-start gap-3">
                   {printVoucher.company_logo_url && (
@@ -344,20 +345,20 @@ export default function OpsDirectoryPage() {
                     />
                   )}
                   <div>
-                    <div className="text-xl font-black tracking-tight text-[#0f2744]">
+                    <div className="text-xl font-black tracking-tight text-brand-navy">
                       {printVoucher.company_legal_name || session.legal_name}
                     </div>
                     {printVoucher.company_brand_tagline && (
-                      <div className="text-[11px] font-medium text-teal-700">
+                      <div className="text-xs font-medium text-teal-700">
                         {printVoucher.company_brand_tagline}
                       </div>
                     )}
                     {printVoucher.company_address && (
-                      <div className="mt-0.5 text-[11px] text-slate-600">
+                      <div className="mt-0.5 text-xs text-slate-600">
                         {printVoucher.company_address}
                       </div>
                     )}
-                    <div className="mt-0.5 font-mono text-[11px] text-slate-500">
+                    <div className="mt-0.5 font-mono text-xs text-slate-500">
                       {printVoucher.company_gstin ? `GSTIN: ${printVoucher.company_gstin} · ` : ""}
                       State Code: {printVoucher.company_state_code || "29"} · Workspace: {session.workspace_code}
                     </div>
@@ -365,15 +366,15 @@ export default function OpsDirectoryPage() {
                 </div>
                 <div className="text-right">
                   <div
-                    style={printVoucher.company_brand_color ? { backgroundColor: printVoucher.company_brand_color } : undefined}
-                    className="inline-block rounded bg-[#0f2744] px-3 py-1 font-mono text-xs font-bold text-white"
+                    style={brandFill(printVoucher.company_brand_color)}
+                    className="inline-block rounded bg-brand-navy px-3 py-1 font-mono text-xs font-bold text-white"
                   >
                     {docTitle}
                   </div>
-                  <div className="mt-2 font-mono text-sm font-bold text-[#0f2744]">
+                  <div className="mt-2 font-mono text-sm font-bold text-brand-navy">
                     {printVoucher.voucher_number}
                   </div>
-                  <div className="font-mono text-[11px] text-slate-600">
+                  <div className="font-mono text-xs text-slate-600">
                     Date: {printVoucher.voucher_date}
                   </div>
                 </div>
@@ -381,24 +382,24 @@ export default function OpsDirectoryPage() {
 
               <div className="grid gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-2">
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  <div className="text-[12px] font-bold uppercase tracking-wider text-slate-400">
                     Billed To / Party Ledger
                   </div>
-                  <div className="mt-1 text-sm font-bold text-[#0f2744]">
+                  <div className="mt-1 text-sm font-bold text-brand-navy">
                     {printVoucher.party_name || "Cash Customer"}
                   </div>
                   {(printVoucher.party_city || printVoucher.party_area) && (
-                    <div className="mt-0.5 text-[11px] text-slate-600">
+                    <div className="mt-0.5 text-xs text-slate-600">
                       {[printVoucher.party_area, printVoucher.party_city].filter(Boolean).join(", ")}
                     </div>
                   )}
-                  <div className="mt-0.5 font-mono text-[11px] text-slate-500">
+                  <div className="mt-0.5 font-mono text-xs text-slate-500">
                     {printVoucher.party_gstin ? `GSTIN: ${printVoucher.party_gstin}` : "Unregistered / Cash"}
                     {printVoucher.party_phone ? ` · Ph: ${printVoucher.party_phone}` : ""}
                   </div>
                 </div>
                 <div className="space-y-1 sm:text-right">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  <div className="text-[12px] font-bold uppercase tracking-wider text-slate-400">
                     Status &amp; Compliance
                   </div>
                   <div>
@@ -406,7 +407,7 @@ export default function OpsDirectoryPage() {
                     <strong className="font-mono">{printVoucher.sync_status}</strong>
                   </div>
                   {printVoucher.irn_status && (
-                    <div className="font-mono text-[11px] text-emerald-700">
+                    <div className="font-mono text-xs text-emerald-700">
                       e-Invoice IRN ({printVoucher.irn_status}): {printVoucher.irn_hash?.slice(0, 24)}…
                     </div>
                   )}
@@ -415,7 +416,7 @@ export default function OpsDirectoryPage() {
 
               {printVoucher.lines && printVoucher.lines.length > 0 && (
                 <table className="w-full border-collapse border border-slate-300 text-left">
-                  <thead className="bg-slate-100 text-[11px] text-slate-700">
+                  <thead className="bg-slate-100 text-xs text-slate-700">
                     <tr>
                       <th className="border border-slate-300 px-2.5 py-2">#</th>
                       <th className="border border-slate-300 px-2.5 py-2">Item &amp; SKU</th>
@@ -433,7 +434,7 @@ export default function OpsDirectoryPage() {
                         <td className="border border-slate-300 px-2.5 py-2 font-mono">{l.line_no}</td>
                         <td className="border border-slate-300 px-2.5 py-2">
                           <div className="font-semibold">{l.item_name}</div>
-                          <div className="font-mono text-[10px] text-slate-500">{l.sku}</div>
+                          <div className="font-mono text-[12px] text-slate-500">{l.sku}</div>
                         </td>
                         <td className="border border-slate-300 px-2.5 py-2 text-right font-mono">
                           {l.boxes} Bx{l.free_boxes > 0 ? ` (+${l.free_boxes})` : ""}
@@ -461,7 +462,7 @@ export default function OpsDirectoryPage() {
 
               {printVoucher.allocations && printVoucher.allocations.length > 0 && (
                 <table className="w-full border-collapse border border-slate-300 text-left">
-                  <thead className="bg-slate-100 text-[11px] text-slate-700">
+                  <thead className="bg-slate-100 text-xs text-slate-700">
                     <tr>
                       <th className="border border-slate-300 px-3 py-2">Payment Mode</th>
                       <th className="border border-slate-300 px-3 py-2">Against Reference (Bill)</th>
@@ -492,14 +493,14 @@ export default function OpsDirectoryPage() {
                     <span>Total GST Tax:</span>
                     <span>{fmtINR(printVoucher.tax_amount)}</span>
                   </div>
-                  <div className="flex justify-between border-t border-slate-300 pt-1.5 text-sm font-black text-[#0f2744]">
+                  <div className="flex justify-between border-t border-slate-300 pt-1.5 text-sm font-black text-brand-navy">
                     <span>Net Total:</span>
                     <span>{fmtINR(printVoucher.net_amount)}</span>
                   </div>
                 </div>
               </div>
 
-              <div className="border-t border-slate-200 pt-3 text-[10px] text-slate-500">
+              <div className="border-t border-slate-200 pt-3 text-[12px] text-slate-500">
                 Computer-generated document synced via OrderBeat. Authorised Signatory ({session.full_name}).
               </div>
             </div>
@@ -508,7 +509,7 @@ export default function OpsDirectoryPage() {
       )}
 
       {toast && (
-        <div className="no-print fixed right-5 bottom-5 z-50 rounded-xl border border-teal-400 bg-[#0f2744] px-4 py-2.5 text-xs font-semibold text-white shadow-lg">
+        <div className="no-print fixed right-5 bottom-5 z-50 rounded-xl border border-teal-400 bg-brand-navy px-4 py-2.5 text-xs font-semibold text-white shadow-lg">
           {toast}
         </div>
       )}

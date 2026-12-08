@@ -153,7 +153,7 @@ export default function OpsOverviewPage() {
           >
             <div>
               <div className="font-semibold text-slate-600">Orders Awaiting Approval</div>
-              <div className="mt-0.5 text-lg font-bold text-[#0f2744]">{summary?.draft_or_pending ?? 0}</div>
+              <div className="mt-0.5 text-lg font-bold text-brand-navy">{summary?.draft_or_pending ?? 0}</div>
             </div>
             <ArrowRight className="h-4 w-4 text-slate-400" />
           </Link>
@@ -172,7 +172,7 @@ export default function OpsOverviewPage() {
                 {(summary?.open_conflicts ?? 0) > 0 && <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />}
                 Tally Sync Conflicts
               </div>
-              <div className="mt-0.5 text-lg font-bold text-[#0f2744]">{summary?.open_conflicts ?? 0}</div>
+              <div className="mt-0.5 text-lg font-bold text-brand-navy">{summary?.open_conflicts ?? 0}</div>
             </div>
             <ArrowRight className="h-4 w-4 text-slate-400" />
           </Link>
@@ -186,7 +186,7 @@ export default function OpsOverviewPage() {
           >
             <div>
               <div className="font-semibold text-slate-700">Failed Syncs (Retry Queue)</div>
-              <div className="mt-0.5 text-lg font-bold text-[#0f2744]">{summary?.dlq_count ?? 0}</div>
+              <div className="mt-0.5 text-lg font-bold text-brand-navy">{summary?.dlq_count ?? 0}</div>
             </div>
             <ArrowRight className="h-4 w-4 text-slate-400" />
           </Link>
@@ -199,12 +199,12 @@ export default function OpsOverviewPage() {
           <div className="rounded-2xl border border-teal-200 bg-teal-50/70 p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-sm font-bold text-[#0f2744]">Getting Started with OrderBeat</h2>
+                <h2 className="text-sm font-bold text-brand-navy">Getting Started with OrderBeat</h2>
                 <p className="text-xs text-slate-600">
                   Complete these 4 steps to start syncing TallyPrime and capturing field orders.
                 </p>
               </div>
-              <span className="rounded-full bg-teal-700 px-2.5 py-1 text-[10px] font-bold text-white">
+              <span className="rounded-full bg-teal-700 px-2.5 py-1 text-[12px] font-bold text-white">
                 Setup Guide
               </span>
             </div>
@@ -221,13 +221,13 @@ export default function OpsOverviewPage() {
                   className="flex flex-col justify-between rounded-xl border border-teal-200 bg-white p-3.5 transition hover:border-teal-400"
                 >
                   <div>
-                    <div className="flex items-center gap-1.5 text-xs font-bold text-[#0f2744]">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-brand-navy">
                       <CheckCircle2 className="h-3.5 w-3.5 text-teal-600" />
                       {step.title}
                     </div>
-                    <div className="mt-1 text-[11px] text-slate-500">{step.desc}</div>
+                    <div className="mt-1 text-xs text-slate-500">{step.desc}</div>
                   </div>
-                  <div className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700">
+                  <div className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-teal-700">
                     Open <ArrowRight className="h-3 w-3" />
                   </div>
                 </Link>
@@ -239,10 +239,10 @@ export default function OpsOverviewPage() {
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
             <div className="text-xs font-medium text-slate-500">Committed Sales Orders</div>
-            <div className="mt-2 font-mono text-2xl font-bold text-[#0f2744]">
+            <div className="mt-2 font-mono text-2xl font-bold text-brand-navy">
               {fmtINR(summary?.committed_order_total ?? 0)}
             </div>
-            <div className="mt-1 text-[11px] text-slate-400">
+            <div className="mt-1 text-xs text-slate-400">
               {summary?.committed_vouchers ?? 0} committed · {summary?.draft_or_pending ?? 0} draft/pending excluded
             </div>
           </div>
@@ -251,14 +251,14 @@ export default function OpsOverviewPage() {
             <div className="mt-2 font-mono text-2xl font-bold text-emerald-700">
               {fmtINR(summary?.receipt_total ?? 0)}
             </div>
-            <div className="mt-1 text-[11px] text-slate-400">Agst Ref &amp; On Account receipts</div>
+            <div className="mt-1 text-xs text-slate-400">Agst Ref &amp; On Account receipts</div>
           </div>
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
             <div className="text-xs font-medium text-slate-500">Open Receivables</div>
             <div className="mt-2 font-mono text-2xl font-bold text-amber-700">
               {fmtINR(summary?.open_due_total ?? 0)}
             </div>
-            <div className="mt-1 text-[11px] text-slate-400">
+            <div className="mt-1 text-xs text-slate-400">
               Across {routeRows.length} {routeRows.length === 1 ? "territory" : "territories"}
             </div>
           </div>
@@ -270,7 +270,7 @@ export default function OpsOverviewPage() {
                 <div className={`mt-2 text-2xl font-bold ${issues > 0 ? "text-rose-700" : "text-emerald-700"}`}>
                   {issues > 0 ? `${issues} need${issues === 1 ? "s" : ""} attention` : "All synced"}
                 </div>
-                <div className="mt-1 text-[11px] text-slate-500">
+                <div className="mt-1 text-xs text-slate-500">
                   {summary.open_conflicts ?? 0} conflicts · {summary.dlq_count ?? 0} failed syncs
                 </div>
               </div>
@@ -280,7 +280,7 @@ export default function OpsOverviewPage() {
 
         <div className="grid gap-6 lg:grid-cols-2">
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-            <h2 className="mb-4 text-sm font-bold text-[#0f2744]">
+            <h2 className="mb-4 text-sm font-bold text-brand-navy">
               Daily Sales &amp; Collections Trend
             </h2>
             <div className="h-64 w-full">
@@ -298,7 +298,7 @@ export default function OpsOverviewPage() {
                     {/* One point per calendar day (zero-filled by the API) with straight segments,
                         so quiet days show as zero instead of being smoothed away. */}
                     <Area type="linear" dataKey="sales" stroke="#0f2744" fill="#0f2744" fillOpacity={0.12} name="Sales" />
-                    <Area type="linear" dataKey="collections" stroke="#0d6e6e" fill="#0d6e6e" fillOpacity={0.18} name="Collections" />
+                    <Area type="linear" dataKey="collections" stroke="#0b6f53" fill="#0b6f53" fillOpacity={0.18} name="Collections" />
                   </AreaChart>
                 </ResponsiveContainer>
               )}
@@ -306,7 +306,7 @@ export default function OpsOverviewPage() {
           </div>
 
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-            <h2 className="mb-4 text-sm font-bold text-[#0f2744]">
+            <h2 className="mb-4 text-sm font-bold text-brand-navy">
               Territory Sales vs. Open Receivables
             </h2>
             <div className="h-64 w-full">
@@ -321,7 +321,7 @@ export default function OpsOverviewPage() {
                     <XAxis dataKey="area_name" tick={{ fontSize: 11 }} />
                     <YAxis tick={{ fontSize: 11 }} tickFormatter={fmtAxisINR} width={56} />
                     <Tooltip formatter={(v) => fmtINR(Number(v))} />
-                    <Bar dataKey="committed_sales" fill="#0d6e6e" name="Committed Sales" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="committed_sales" fill="#0b6f53" name="Committed Sales" radius={[4, 4, 0, 0]} />
                     <Bar dataKey="open_due" fill="#d97706" name="Open Due" radius={[4, 4, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
@@ -334,7 +334,7 @@ export default function OpsOverviewPage() {
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-bold text-[#0f2744]">1-Click CSV Reports (Last 30 Days)</h2>
+              <h2 className="text-sm font-bold text-brand-navy">1-Click CSV Reports (Last 30 Days)</h2>
               <p className="text-xs text-slate-500">
                 Download Tally-ready spreadsheets for Orders, Outstanding Dues, Collections, and Rep Activity.
               </p>
@@ -352,7 +352,7 @@ export default function OpsOverviewPage() {
                   key={kind}
                   type="button"
                   onClick={() => void downloadCsv(kind)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-[#0f2744] hover:bg-slate-100"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-brand-navy hover:bg-slate-100"
                 >
                   <Download className="h-3.5 w-3.5 text-teal-700" /> {label}
                 </button>
@@ -369,7 +369,7 @@ export default function OpsOverviewPage() {
             <div className="flex items-center gap-2">
               <Target className="h-4 w-4 text-teal-700" />
               <div>
-                <h2 className="text-sm font-bold text-[#0f2744]">Sales Targets &amp; Rep Leaderboard</h2>
+                <h2 className="text-sm font-bold text-brand-navy">Sales Targets &amp; Rep Leaderboard</h2>
                 <p className="text-xs text-slate-500">
                   Monthly committed order revenue, order count, and outlet visit attainment.
                 </p>
@@ -435,7 +435,7 @@ export default function OpsOverviewPage() {
               />
               <button
                 type="submit"
-                className="rounded-lg bg-[#0f2744] px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                className="rounded-lg bg-brand-navy px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
               >
                 Save Target
               </button>
@@ -448,7 +448,7 @@ export default function OpsOverviewPage() {
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="border-b border-slate-200 text-[11px] uppercase text-slate-500">
+                  <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
                     <th className="py-2 pr-3">#</th>
                     <th className="py-2 pr-3">Rep</th>
                     <th className="py-2 pr-3">Revenue (Achieved / Target)</th>
@@ -462,8 +462,8 @@ export default function OpsOverviewPage() {
                     <tr key={t.user_id} className="border-b border-slate-100">
                       <td className="py-2 pr-3 font-mono font-bold text-slate-500">{idx + 1}</td>
                       <td className="py-2 pr-3">
-                        <div className="font-semibold text-[#0f2744]">{t.full_name}</div>
-                        <div className="text-[10px] text-slate-400">{t.role}</div>
+                        <div className="font-semibold text-brand-navy">{t.full_name}</div>
+                        <div className="text-[12px] text-slate-400">{t.role}</div>
                       </td>
                       <td className="py-2 pr-3 font-mono">
                         {fmtINR(t.achieved_revenue)} / {t.revenue_target > 0 ? fmtINR(t.revenue_target) : "—"}
@@ -476,7 +476,7 @@ export default function OpsOverviewPage() {
                       </td>
                       <td className="py-2">
                         {!t.has_target ? (
-                          <span className="text-[11px] text-slate-500">No target set</span>
+                          <span className="text-xs text-slate-500">No target set</span>
                         ) : (
                         <div className="flex items-center gap-2">
                           <div className="h-2 w-24 overflow-hidden rounded-full bg-slate-100">
@@ -485,7 +485,7 @@ export default function OpsOverviewPage() {
                               style={{ width: `${Math.min(100, t.attainment_pct || 0)}%` }}
                             />
                           </div>
-                          <span className="font-mono text-[11px] font-bold text-[#0f2744]">
+                          <span className="font-mono text-xs font-bold text-brand-navy">
                             {t.attainment_pct ?? 0}%
                           </span>
                         </div>
@@ -501,7 +501,7 @@ export default function OpsOverviewPage() {
         )}
 
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-          <h2 className="mb-3 text-sm font-bold text-[#0f2744]">
+          <h2 className="mb-3 text-sm font-bold text-brand-navy">
             Pinned Dashboard Cards ({pins.length})
           </h2>
           {pins.length === 0 ? (
@@ -511,7 +511,7 @@ export default function OpsOverviewPage() {
               {pins.map((c) => (
                 <div key={c.id} className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs">
                   <div className="flex items-center justify-between">
-                    <strong className="text-[#0f2744]">{c.title}</strong>
+                    <strong className="text-brand-navy">{c.title}</strong>
                     <button
                       aria-label={`Unpin ${c.title}`}
                       title="Unpin card"

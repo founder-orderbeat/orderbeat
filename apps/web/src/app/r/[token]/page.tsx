@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { apiFetch, fmtINR } from "@/lib/api";
+import { brandFill } from "@/lib/brand";
 
 interface Line {
   item_id: string;
@@ -23,14 +24,14 @@ interface Line {
  */
 export default function ReorderPage() {
   const { token } = useParams<{ token: string }>();
-  const [data, setData] = useState<{ shop: string; company: string; lines: Line[] } | null>(null);
+  const [data, setData] = useState<{ shop: string; company: string; lines: Line[]; logo_url?: string; brand_color?: string } | null>(null);
   const [qty, setQty] = useState<Record<string, number>>({});
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    apiFetch<{ shop: string; company: string; lines: Line[] }>(`/v1/public/reorder/${token}`)
+    apiFetch<{ shop: string; company: string; lines: Line[]; logo_url?: string; brand_color?: string }>(`/v1/public/reorder/${token}`)
       .then((d) => {
         setData(d);
         setQty(Object.fromEntries(d.lines.map((l) => [l.sku, l.qty])));
@@ -67,15 +68,21 @@ export default function ReorderPage() {
       {data && !done && (
         <>
           <header>
-            <div className="text-xs text-slate-500">{data.company}</div>
-            <h1 className="text-lg font-bold text-[#0f2744]">{data.shop}: repeat your order</h1>
+            <div className="mb-2 flex items-center gap-2">
+              {data.logo_url && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={data.logo_url} alt="" className="h-9 w-9 rounded-lg bg-white object-contain p-0.5 shadow-sm" />
+              )}
+              <div className="text-xs font-semibold text-slate-600">{data.company}</div>
+            </div>
+            <h1 className="text-lg font-bold text-brand-navy">{data.shop}: repeat your order</h1>
             <p className="text-xs text-slate-500">Your usual items. Change quantities with − and +, then place the order.</p>
           </header>
           {data.lines.length === 0 && <div className="rounded-xl bg-white p-4">No usual items yet. Your salesman will take your next order.</div>}
           {data.lines.map((l) => (
             <div key={l.sku} className="flex items-center justify-between rounded-xl bg-white p-3 shadow-sm">
               <div>
-                <div className="font-semibold text-[#0f2744]">{l.item_name}</div>
+                <div className="font-semibold text-brand-navy">{l.item_name}</div>
                 <div className="text-xs text-slate-500">
                   {fmtINR(l.rate)} / {l.unit} + GST
                 </div>
@@ -97,12 +104,17 @@ export default function ReorderPage() {
             <button
               disabled={busy || total <= 0}
               onClick={() => void place()}
-              className="w-full rounded-xl bg-[#0f2744] p-3 font-bold text-white disabled:opacity-50"
+              style={brandFill(data.brand_color)}
+              className="w-full rounded-xl bg-brand-navy p-3 font-bold text-white disabled:opacity-50"
             >
               Place order · about {fmtINR(total)}
             </button>
           )}
-          <p className="text-center text-[11px] text-slate-400">Final amount as per invoice (schemes and discounts applied).</p>
+          <p className="text-center text-xs text-slate-400">Final amount as per invoice (schemes and discounts applied).</p>
+          <p className="flex items-center justify-center gap-1.5 text-xs text-slate-400">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/brand-mark.svg" alt="" className="h-4 w-4" /> Ordering by OrderBeat
+          </p>
         </>
       )}
     </main>

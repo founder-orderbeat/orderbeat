@@ -7,9 +7,9 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "splash": {
-      "image": "./assets/logo.png",
+      "image": "./assets/splash.png",
       "resizeMode": "contain",
-      "backgroundColor": "#ffffff"
+      "backgroundColor": "#0f2744"
     },
     "ios": {
       "bundleIdentifier": "com.orderbeat.mobile",
@@ -22,7 +22,7 @@
       "package": "com.orderbeat.mobile",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#0f172a"
+        "backgroundColor": "#0f2744"
       },
       "permissions": [
         "ACCESS_COARSE_LOCATION",

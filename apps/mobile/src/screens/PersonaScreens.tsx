@@ -108,7 +108,7 @@ export function DeliveryExecScreen({
         {vouchers.slice(0, 5).map((v) => (
           <TouchableOpacity
             key={v.id}
-            style={[styles.row, { padding: 8, borderRadius: 8, borderWidth: 1, borderColor: selectedVoucherId === v.id ? "#0d6e6e" : "#e2e8f0" }]}
+            style={[styles.row, { padding: 8, borderRadius: 8, borderWidth: 1, borderColor: selectedVoucherId === v.id ? "#0b6f53" : "#e2e8f0" }]}
             onPress={() => {
               setSelectedVoucherId(v.id);
               setCollectedAmt(String(Math.round(v.net_amount)));
@@ -123,7 +123,7 @@ export function DeliveryExecScreen({
             <TouchableOpacity
               key={m}
               onPress={() => setCollectionMode(m)}
-              style={{ flex: 1, padding: 8, borderRadius: 8, borderWidth: 1, borderColor: collectionMode === m ? "#0d6e6e" : "#cbd5e1", alignItems: "center" }}
+              style={{ flex: 1, padding: 8, borderRadius: 8, borderWidth: 1, borderColor: collectionMode === m ? "#0b6f53" : "#cbd5e1", alignItems: "center" }}
             >
               <Text style={{ fontWeight: "700", fontSize: 11 }}>{m}</Text>
             </TouchableOpacity>
@@ -141,7 +141,7 @@ export function DeliveryExecScreen({
         {vans.map((vn) => (
           <TouchableOpacity
             key={vn.id}
-            style={[styles.row, { padding: 8, borderRadius: 8, borderWidth: 1, borderColor: selectedVanId === vn.id ? "#0d6e6e" : "#e2e8f0" }]}
+            style={[styles.row, { padding: 8, borderRadius: 8, borderWidth: 1, borderColor: selectedVanId === vn.id ? "#0b6f53" : "#e2e8f0" }]}
             onPress={() => setSelectedVanId(vn.id)}
           >
             <Text style={{ fontWeight: "700", fontSize: 12 }}>{vn.van_label}</Text>
@@ -289,12 +289,12 @@ const styles = StyleSheet.create({
   wrap: { padding: 14, gap: 12 },
   header: { backgroundColor: "#0f2744", padding: 14, borderRadius: 12, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   title: { color: "#ffffff", fontWeight: "800", fontSize: 15 },
-  logout: { color: "#99f6e4", fontWeight: "700", fontSize: 12 },
+  logout: { color: "#a2e6cc", fontWeight: "700", fontSize: 12 },
   banner: { backgroundColor: "#ecfdf5", color: "#047857", padding: 10, borderRadius: 8, fontWeight: "700", fontSize: 12 },
   card: { backgroundColor: "#ffffff", borderRadius: 12, padding: 14, gap: 10, borderWidth: 1, borderColor: "#e2e8f0" },
   cardTitle: { fontSize: 14, fontWeight: "800", color: "#0f2744" },
   input: { borderWidth: 1, borderColor: "#cbd5e1", borderRadius: 8, padding: 9 },
-  btn: { backgroundColor: "#0d6e6e", padding: 11, borderRadius: 8, alignItems: "center" },
+  btn: { backgroundColor: "#0b6f53", padding: 11, borderRadius: 8, alignItems: "center" },
   btnTxt: { color: "#ffffff", fontWeight: "700", fontSize: 12 },
   row: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: 6 },
   approveBtn: { backgroundColor: "#059669", paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6 },

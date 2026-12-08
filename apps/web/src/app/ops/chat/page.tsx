@@ -51,7 +51,7 @@ export default function OpsChatPage() {
                 type="button"
                 onClick={() => setChannel(ch)}
                 className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
-                  channel === ch ? "bg-[#0f2744] text-white" : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  channel === ch ? "bg-brand-navy text-white" : "bg-slate-100 text-slate-700 hover:bg-slate-200"
                 }`}
               >
                 # {ch}
@@ -73,10 +73,10 @@ export default function OpsChatPage() {
                   }`}
                 >
                   <div className="flex items-center justify-between gap-3">
-                    <span className="font-bold text-[#0f2744]">
-                      {m.sender_name} <span className="font-mono text-[10px] text-slate-400">({m.sender_role})</span>
+                    <span className="font-bold text-brand-navy">
+                      {m.sender_name} <span className="font-mono text-[12px] text-slate-400">({m.sender_role})</span>
                     </span>
-                    <span className="font-mono text-[10px] text-slate-400">
+                    <span className="font-mono text-[12px] text-slate-400">
                       {String(m.created_at).slice(11, 16)}
                     </span>
                   </div>
@@ -108,7 +108,7 @@ export default function OpsChatPage() {
             />
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0f2744] px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-brand-navy px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800"
             >
               <Send className="h-3.5 w-3.5" /> Send
             </button>

@@ -101,8 +101,8 @@ export function LiveFieldMap({
           if (showGeofence) {
             L.circle([o.lat, o.lng], {
               radius: 150,
-              color: "#0d9488",
-              fillColor: "#14b8a6",
+              color: "#0b6f53",
+              fillColor: "#11a57b",
               fillOpacity: 0.08,
               weight: 1,
               dashArray: "4 4",
@@ -177,7 +177,7 @@ export function LiveFieldMap({
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-sm font-bold text-[#0f2744]">Live Field &amp; Outlet Map (OpenStreetMap)</h3>
+          <h3 className="text-sm font-bold text-brand-navy">Live Field &amp; Outlet Map (OpenStreetMap)</h3>
           <p className="text-xs text-slate-500">
             Showing {mappedReps} rep pin(s), {mappedOutlets} outlet pin(s) with 150m geofence, and {trail.length} visit point(s) today.
           </p>

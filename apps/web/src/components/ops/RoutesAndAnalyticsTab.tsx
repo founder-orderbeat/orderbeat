@@ -179,7 +179,7 @@ export function RoutesTab({
     <div className="space-y-4">
       <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
+          <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
             <MapPin className="h-4 w-4 text-teal-700" /> Territory Mind-Map (City &rarr; Area &rarr; Stops)
           </div>
           <form onSubmit={addTerritoryNode} className="flex gap-2">
@@ -189,7 +189,7 @@ export function RoutesTab({
               placeholder={`+ New Area in ${city}`}
               className="w-48 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 sm:w-56"
             />
-            <button type="submit" className="rounded-lg bg-[#0f2744] px-3 py-1.5 font-semibold text-white">
+            <button type="submit" className="rounded-lg bg-brand-navy px-3 py-1.5 font-semibold text-white">
               + Add Node
             </button>
           </form>
@@ -216,10 +216,10 @@ export function RoutesTab({
           {/* Interactive City -> Area -> Stops Mind-Map Tree */}
           <div className="rounded-xl border border-slate-200 bg-white p-4 lg:col-span-3">
             <div className="mb-3 flex items-center justify-between">
-              <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f2744] px-3 py-1.5 font-bold text-white">
+              <span className="inline-flex items-center gap-1.5 rounded-lg bg-brand-navy px-3 py-1.5 font-bold text-white">
                 {city}
               </span>
-              <span className="text-[11px] text-slate-500">
+              <span className="text-xs text-slate-500">
                 {areaNames.length} area(s) &middot; {cityParties.length} outlet(s)
               </span>
             </div>
@@ -239,18 +239,18 @@ export function RoutesTab({
                         <div className="flex items-center gap-2 font-bold text-teal-900">
                           <span>{areaName}</span>
                           {ter?.default_van_label && (
-                            <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[10px] font-semibold text-teal-700 border border-teal-200">
+                            <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[12px] font-semibold text-teal-700 border border-teal-200">
                               {ter.default_van_label}
                             </span>
                           )}
                         </div>
-                        <span className="font-mono text-[11px] text-teal-700">
+                        <span className="font-mono text-xs text-teal-700">
                           {areaOutlets.length} stop(s)
                         </span>
                       </div>
 
                       {areaOutlets.length === 0 ? (
-                        <div className="mt-2 text-[11px] text-slate-500">
+                        <div className="mt-2 text-xs text-slate-500">
                           No outlets assigned to {areaName} yet.
                         </div>
                       ) : (
@@ -263,17 +263,17 @@ export function RoutesTab({
                                 className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2"
                               >
                                 <div className="min-w-0">
-                                  <div className="truncate font-semibold text-[#0f2744]">{p.name}</div>
-                                  <div className="font-mono text-[10px] text-slate-500">
+                                  <div className="truncate font-semibold text-brand-navy">{p.name}</div>
+                                  <div className="font-mono text-[12px] text-slate-500">
                                     Recency: {p.days_since_order}d &middot; Due: {fmtINR(p.open_due)}
                                   </div>
                                 </div>
                                 {seq ? (
-                                  <span className="shrink-0 rounded-full bg-teal-700 px-2 py-0.5 font-mono text-[10px] font-bold text-white">
+                                  <span className="shrink-0 rounded-full bg-teal-700 px-2 py-0.5 font-mono text-[12px] font-bold text-white">
                                     #{seq}
                                   </span>
                                 ) : (
-                                  <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
+                                  <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[12px] text-slate-500">
                                     150m
                                   </span>
                                 )}
@@ -292,13 +292,13 @@ export function RoutesTab({
           {/* Geo Coordinate & Route Sequence Plot */}
           <div className="rounded-xl border border-slate-200 bg-white p-4 lg:col-span-2">
             <div className="mb-2 flex items-center justify-between">
-              <div className="font-bold text-[#0f2744]">Outlet Geo &amp; Route Plot ({city})</div>
-              <span className="font-mono text-[10px] text-slate-500">
+              <div className="font-bold text-brand-navy">Outlet Geo &amp; Route Plot ({city})</div>
+              <span className="font-mono text-[12px] text-slate-500">
                 {geoParties.length} pinned
               </span>
             </div>
             {geoParties.length === 0 ? (
-              <div className="flex h-48 items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50 text-center text-[11px] text-slate-500">
+              <div className="flex h-48 items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50 text-center text-xs text-slate-500">
                 No GPS coordinates for outlets in {city}.
               </div>
             ) : (
@@ -313,7 +313,7 @@ export function RoutesTab({
                 {orderedGeoPoints.length > 1 && (
                   <polyline
                     fill="none"
-                    stroke="#0d6e6e"
+                    stroke="#0b6f53"
                     strokeWidth="2.5"
                     strokeDasharray="5 4"
                     points={orderedGeoPoints.map((pt) => `${pt.x},${pt.y}`).join(" ")}
@@ -329,7 +329,7 @@ export function RoutesTab({
                         cx={pt.x}
                         cy={pt.y}
                         r={seq ? 9 : 7}
-                        fill={seq ? "#0d6e6e" : "#0f2744"}
+                        fill={seq ? "#0b6f53" : "#0f2744"}
                         stroke="#ffffff"
                         strokeWidth="2"
                       />
@@ -360,7 +360,7 @@ export function RoutesTab({
                 })}
               </svg>
             )}
-            <p className="mt-2 text-[11px] text-slate-500">
+            <p className="mt-2 text-xs text-slate-500">
               Click <strong>Auto-Optimize Route</strong> below to sequence stops and trace the delivery path.
             </p>
           </div>
@@ -377,7 +377,7 @@ export function RoutesTab({
             <option value="RECENCY">Order Recency + Due</option>
             <option value="HIGH_DUE">High Open Due First</option>
           </select>
-          <button onClick={optimize} className="rounded-lg bg-[#0f2744] px-3 py-1.5 font-semibold text-white">Auto-Optimize Route</button>
+          <button onClick={optimize} className="rounded-lg bg-brand-navy px-3 py-1.5 font-semibold text-white">Auto-Optimize Route</button>
           <button onClick={pushToMobile} className="rounded-lg bg-teal-700 px-3 py-1.5 font-semibold text-white">Save &amp; Push to Mobile</button>
         </div>
       </div>
@@ -393,9 +393,9 @@ export function RoutesTab({
                 <button onClick={() => setStops(stops.filter((_, i) => i !== idx))} className="rounded border border-slate-200 p-0.5 text-rose-600"><X className="h-3 w-3" /></button>
               </div>
             </div>
-            <div className="font-bold text-[#0f2744]">{s.name}</div>
+            <div className="font-bold text-brand-navy">{s.name}</div>
             <div className="text-slate-500">{s.area_name}</div>
-            <div className="mt-2 flex justify-between font-mono text-[11px]">
+            <div className="mt-2 flex justify-between font-mono text-xs">
               <span>Recency: {s.days_since_order}d</span>
               <span className="text-amber-700">Due: {fmtINR(s.open_due)}</span>
             </div>
@@ -457,7 +457,7 @@ export function AnalyticsTab({
   return (
     <div className="space-y-5">
       <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
+        <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
           <BarChart3 className="h-4 w-4 text-teal-700" /> Multi-Route Analytics Studio &amp; Pinned Dashboard
         </div>
         <button onClick={pinStudioView} className="flex items-center gap-1 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white">
@@ -469,8 +469,8 @@ export function AnalyticsTab({
         <div className="grid gap-3 sm:grid-cols-4">
           <div className="rounded-xl border border-slate-200 bg-white p-4">
             <div className="text-xs text-slate-500">Committed Orders</div>
-            <div className="mt-1 font-mono text-xl font-bold text-[#0f2744]">{fmtINR(summary.committed_order_total)}</div>
-            <div className="mt-1 text-[11px] text-slate-400">{summary.committed_vouchers} committed · {summary.draft_or_pending} draft excluded</div>
+            <div className="mt-1 font-mono text-xl font-bold text-brand-navy">{fmtINR(summary.committed_order_total)}</div>
+            <div className="mt-1 text-xs text-slate-400">{summary.committed_vouchers} committed · {summary.draft_or_pending} draft excluded</div>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-4">
             <div className="text-xs text-slate-500">Receipts Collected</div>
@@ -496,7 +496,7 @@ export function AnalyticsTab({
                 <button
                   key={r}
                   onClick={() => setSelectedRoutes(on ? (selectedRoutes.length > 1 ? selectedRoutes.filter((x) => x !== r) : selectedRoutes) : [...selectedRoutes, r])}
-                  className={`rounded-lg px-2.5 py-1 font-semibold ${on ? "bg-[#0f2744] text-white" : "border border-slate-300 bg-white text-slate-600"}`}
+                  className={`rounded-lg px-2.5 py-1 font-semibold ${on ? "bg-brand-navy text-white" : "border border-slate-300 bg-white text-slate-600"}`}
                 >
                   {on ? "✓ " : "+ "}{r}
                 </button>
@@ -524,7 +524,7 @@ export function AnalyticsTab({
               const x = 40 + i * 130;
               return (
                 <g key={s.label}>
-                  <rect x={x} y={95 - h} width={60} height={h} rx={4} fill="#0d6e6e" />
+                  <rect x={x} y={95 - h} width={60} height={h} rx={4} fill="#0b6f53" />
                   <text x={x} y={110} fontSize={10} fill="#475569">{s.label}</text>
                   <text x={x} y={90 - h} fontSize={10} fill="#0f2744">{fmtINR(s.value)}</text>
                 </g>
@@ -533,14 +533,14 @@ export function AnalyticsTab({
           {chartType === "LINE" && (
             <polyline
               fill="none"
-              stroke="#0d6e6e"
+              stroke="#0b6f53"
               strokeWidth={3}
               points={series.map((s, i) => `${60 + i * 140},${95 - Math.round((s.value / maxVal) * 70)}`).join(" ")}
             />
           )}
           {chartType === "DONUT" && (
             <g>
-              <circle cx={90} cy={60} r={35} fill="none" stroke="#0d6e6e" strokeWidth={16} strokeDasharray="140 220" />
+              <circle cx={90} cy={60} r={35} fill="none" stroke="#0b6f53" strokeWidth={16} strokeDasharray="140 220" />
               <circle cx={90} cy={60} r={35} fill="none" stroke="#0f2744" strokeWidth={16} strokeDasharray="80 220" strokeDashoffset={-140} />
               <text x={150} y={55} fontSize={11} fill="#0f2744">{series.map((s) => `${s.label}: ${fmtINR(s.value)}`).join(" | ")}</text>
             </g>
@@ -554,9 +554,9 @@ export function AnalyticsTab({
           {pins.map((c) => (
             <div key={c.id} className="rounded-xl border border-slate-200 bg-white p-4 text-xs">
               <div className="mb-1 flex items-center justify-between">
-                <strong className="text-[#0f2744]">{c.title}</strong>
+                <strong className="text-brand-navy">{c.title}</strong>
                 <div className="flex items-center gap-2">
-                  <span className="rounded bg-indigo-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-indigo-700">{c.chart_type}</span>
+                  <span className="rounded bg-teal-50 px-2 py-0.5 font-mono text-[12px] font-semibold text-teal-700">{c.chart_type}</span>
                   <button
                     onClick={async () => {
                       await apiFetch(`/v1/analytics/pins/${c.id}`, { method: "DELETE" }, token);

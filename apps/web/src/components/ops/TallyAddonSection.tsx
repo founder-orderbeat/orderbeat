@@ -54,7 +54,7 @@ const statusTone: Record<string, string> = {
 };
 
 function Pill({ s }: { s: string }) {
-  return <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${statusTone[s] || "bg-slate-100 text-slate-600"}`}>{s}</span>;
+  return <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${statusTone[s] || "bg-slate-100 text-slate-600"}`}>{s}</span>;
 }
 
 function when(ts: string) {
@@ -229,7 +229,7 @@ export function TallyAddonSection({ token, workspaceCode, onToast }: { token: st
           head={["Started", "How", "Add-on", "Result", "To Tally", "From Tally", "Failed", "Note"]}
           empty="No runs yet. They appear once the add-on syncs."
           rows={(data?.runs || []).map((r) => [
-            <button key="b" className="text-left font-semibold text-[#0f2744] underline-offset-2 hover:underline" onClick={() => void showRun(r.id)}>
+            <button key="b" className="text-left font-semibold text-brand-navy underline-offset-2 hover:underline" onClick={() => void showRun(r.id)}>
               {when(r.started_at)}
             </button>,
             r.trigger === "MANUAL" ? "Sync Now" : "Automatic",

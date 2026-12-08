@@ -224,10 +224,10 @@ export default function SuperAdminPage() {
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
               <div className="text-xs font-medium text-slate-500">Customer Tenants</div>
-              <div className="mt-2 font-mono text-2xl font-bold text-[#0f2744]">
+              <div className="mt-2 font-mono text-2xl font-bold text-brand-navy">
                 {customerTenants.length}
               </div>
-              <div className="mt-1 text-[11px] text-slate-400">
+              <div className="mt-1 text-xs text-slate-400">
                 {customerTenants.filter((t) => !t.is_read_only).length} active ·{" "}
                 {customerTenants.filter((t) => t.is_read_only).length} frozen/read-only
               </div>
@@ -237,21 +237,21 @@ export default function SuperAdminPage() {
               <div className="mt-2 font-mono text-2xl font-bold text-teal-700">
                 {customerTenants.reduce((acc, t) => acc + (t.active_users_count || 0), 0)}
               </div>
-              <div className="mt-1 text-[11px] text-slate-400">Across distributor workspaces</div>
+              <div className="mt-1 text-xs text-slate-400">Across distributor workspaces</div>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
               <div className="text-xs font-medium text-slate-500">Committed Vouchers</div>
-              <div className="mt-2 font-mono text-2xl font-bold text-indigo-700">
+              <div className="mt-2 font-mono text-2xl font-bold text-teal-700">
                 {customerTenants.reduce((acc, t) => acc + (t.committed_vouchers_count || 0), 0)}
               </div>
-              <div className="mt-1 text-[11px] text-slate-400">Platform-wide Tally sync ledger</div>
+              <div className="mt-1 text-xs text-slate-400">Platform-wide Tally sync ledger</div>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
               <div className="text-xs font-medium text-slate-500">Allocated AI Credits</div>
               <div className="mt-2 font-mono text-2xl font-bold text-amber-700">
                 {customerTenants.reduce((acc, t) => acc + (t.ai_credit_balance || 0), 0)}
               </div>
-              <div className="mt-1 text-[11px] text-slate-400">Managed multi-LLM quota</div>
+              <div className="mt-1 text-xs text-slate-400">Managed multi-LLM quota</div>
             </div>
           </div>
 
@@ -264,12 +264,12 @@ export default function SuperAdminPage() {
                 </span>
                 <button
                   onClick={() => setMintedLicense(null)}
-                  className="text-[11px] font-semibold underline"
+                  className="text-xs font-semibold underline"
                 >
                   Dismiss
                 </button>
               </div>
-              <div className="mt-2 break-all rounded-lg bg-white p-2.5 font-mono text-[11px] text-slate-800">
+              <div className="mt-2 break-all rounded-lg bg-white p-2.5 font-mono text-xs text-slate-800">
                 {mintedLicense.token}
               </div>
             </div>
@@ -280,7 +280,7 @@ export default function SuperAdminPage() {
             onSubmit={onboardTenant}
             className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs"
           >
-            <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
+            <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
               <Crown className="h-4 w-4 text-teal-700" /> Onboard New Distributor Tenant
             </div>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -381,7 +381,7 @@ export default function SuperAdminPage() {
             </div>
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f2744] px-4 py-2 font-semibold text-white hover:bg-teal-700"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-navy px-4 py-2 font-semibold text-white hover:bg-teal-700"
             >
               <Plus className="h-3.5 w-3.5" /> Provision Tenant Workspace &amp; License
             </button>
@@ -390,7 +390,7 @@ export default function SuperAdminPage() {
           {/* All Tenants Directory */}
           <div id="licensing" className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-sm font-bold text-[#0f2744]">
+              <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
                 <Building2 className="h-4 w-4 text-teal-700" /> Provisioned Workspaces (
                 {filteredTenants.filter((t) => !t.is_platform_hq).length} customers
                 {filteredTenants.some((t) => t.is_platform_hq) ? " + OrderBeat HQ" : ""})
@@ -405,7 +405,7 @@ export default function SuperAdminPage() {
 
             <div className="overflow-x-auto rounded-xl border border-slate-200">
               <table className="w-full text-left">
-                <thead className="bg-slate-50 text-[11px] text-slate-500 uppercase">
+                <thead className="bg-slate-50 text-xs text-slate-500 uppercase">
                   <tr>
                     <th className="px-3 py-2.5">Workspace</th>
                     <th className="px-3 py-2.5">Company</th>
@@ -419,32 +419,32 @@ export default function SuperAdminPage() {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {filteredTenants.map((t) => (
-                    <tr key={t.id} className={t.is_platform_hq ? "bg-indigo-50/40" : ""}>
-                      <td className="px-3 py-2.5 font-mono font-bold text-[#0f2744]">
+                    <tr key={t.id} className={t.is_platform_hq ? "bg-teal-50/40" : ""}>
+                      <td className="px-3 py-2.5 font-mono font-bold text-brand-navy">
                         {t.workspace_code}
                         {t.is_platform_hq && (
-                          <span className="ml-1.5 rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] text-indigo-800">
+                          <span className="ml-1.5 rounded bg-teal-100 px-1.5 py-0.5 text-[12px] text-teal-800">
                             HQ
                           </span>
                         )}
                       </td>
                       <td className="px-3 py-2.5">
                         <div className="font-semibold text-slate-800">{t.legal_name}</div>
-                        <div className="font-mono text-[11px] text-slate-400">{t.fy_label}</div>
+                        <div className="font-mono text-xs text-slate-400">{t.fy_label}</div>
                       </td>
-                      <td className="px-3 py-2.5 font-mono text-[11px]">
+                      <td className="px-3 py-2.5 font-mono text-xs">
                         {t.plan_tier || "STANDARD"} · {t.deployment_mode || "SAAS"}
                       </td>
                       <td className="px-3 py-2.5 font-mono">
                         {t.active_users_count} / {t.max_active_users || "∞"}
                       </td>
                       <td className="px-3 py-2.5 font-mono">{t.committed_vouchers_count}</td>
-                      <td className="px-3 py-2.5 font-mono font-semibold text-indigo-700">
+                      <td className="px-3 py-2.5 font-mono font-semibold text-teal-700">
                         {t.ai_credit_balance}
                       </td>
                       <td className="px-3 py-2.5">
                         <span
-                          className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-bold ${
+                          className={`rounded-full px-2 py-0.5 font-mono text-[12px] font-bold ${
                             t.is_read_only || t.license_status === "SUSPENDED"
                               ? "bg-rose-100 text-rose-700"
                               : "bg-emerald-50 text-emerald-700"
@@ -464,7 +464,7 @@ export default function SuperAdminPage() {
                                   `Updated retailer portal for ${t.workspace_code}`
                                 )
                               }
-                              className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold hover:bg-slate-50"
+                              className="rounded border border-slate-300 bg-white px-2 py-1 text-xs font-semibold hover:bg-slate-50"
                             >
                               Portal: {t.retailer_portal_enabled ? "ON" : "OFF"}
                             </button>
@@ -476,13 +476,13 @@ export default function SuperAdminPage() {
                                   `Added +500 AI credits to ${t.workspace_code}`
                                 )
                               }
-                              className="inline-flex items-center gap-1 rounded bg-indigo-700 px-2 py-1 text-[11px] font-semibold text-white hover:bg-indigo-800"
+                              className="inline-flex items-center gap-1 rounded bg-teal-700 px-2 py-1 text-xs font-semibold text-white hover:bg-teal-800"
                             >
                               <Sparkles className="h-3 w-3" /> +500
                             </button>
                             <button
                               onClick={() => void issueLicense(t)}
-                              className="inline-flex items-center gap-1 rounded bg-teal-700 px-2 py-1 text-[11px] font-semibold text-white hover:bg-teal-800"
+                              className="inline-flex items-center gap-1 rounded bg-teal-700 px-2 py-1 text-xs font-semibold text-white hover:bg-teal-800"
                             >
                               <Key className="h-3 w-3" /> Issue License
                             </button>
@@ -497,9 +497,9 @@ export default function SuperAdminPage() {
                                   `${t.is_read_only ? "Reactivated" : "Suspended"} ${t.workspace_code}`
                                 )
                               }
-                              className={`rounded px-2 py-1 text-[11px] font-semibold ${
+                              className={`rounded px-2 py-1 text-xs font-semibold ${
                                 t.is_read_only
-                                  ? "bg-emerald-600 text-white"
+                                  ? "bg-teal-700 text-white"
                                   : "border border-rose-300 text-rose-700 hover:bg-rose-50"
                               }`}
                             >
@@ -518,7 +518,7 @@ export default function SuperAdminPage() {
       )}
 
       {toast && (
-        <div className="fixed right-5 bottom-5 z-50 rounded-xl border border-teal-400 bg-[#0f2744] px-4 py-2.5 text-xs font-semibold text-white shadow-lg">
+        <div className="fixed right-5 bottom-5 z-50 rounded-xl border border-teal-400 bg-brand-navy px-4 py-2.5 text-xs font-semibold text-white shadow-lg">
           {toast}
         </div>
       )}

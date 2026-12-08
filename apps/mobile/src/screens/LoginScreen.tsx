@@ -219,7 +219,7 @@ const styles = StyleSheet.create({
   btnText: { color: "#ffffff", fontWeight: "700", fontSize: 14 },
   outlineBtn: { borderWidth: 1, borderColor: "#cbd5e1", borderRadius: 12, paddingHorizontal: 16, justifyContent: "center" },
   outlineTxt: { fontWeight: "700", color: "#0f2744" },
-  link: { textAlign: "center", color: "#0d6e6e", fontSize: 12, fontWeight: "700" },
+  link: { textAlign: "center", color: "#0b6f53", fontSize: 12, fontWeight: "700" },
   devBox: { marginTop: 12, borderTopWidth: 1, borderTopColor: "#e2e8f0", paddingTop: 12, gap: 8 },
   devTitle: { fontSize: 11, fontWeight: "700", color: "#64748b" },
   presetRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },

@@ -81,7 +81,7 @@ export default function OpsExpensesPage() {
             }}
             className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
           >
-            <h2 className="text-sm font-bold text-[#0f2744]">Submit Expense / Conveyance Claim</h2>
+            <h2 className="text-sm font-bold text-brand-navy">Submit Expense / Conveyance Claim</h2>
             <div className="mt-3 grid gap-3 sm:grid-cols-4">
               <select
                 value={category}
@@ -147,7 +147,7 @@ export default function OpsExpensesPage() {
             <div className="mt-3 flex justify-end">
               <button
                 type="submit"
-                className="rounded-xl bg-[#0f2744] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                className="rounded-xl bg-brand-navy px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
               >
                 + Submit Claim
               </button>
@@ -155,14 +155,14 @@ export default function OpsExpensesPage() {
           </form>
 
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-            <h2 className="mb-3 text-sm font-bold text-[#0f2744]">Expense &amp; Conveyance Queue ({items.length})</h2>
+            <h2 className="mb-3 text-sm font-bold text-brand-navy">Expense &amp; Conveyance Queue ({items.length})</h2>
             {items.length === 0 ? (
               <p className="text-xs text-slate-400">No expense claims yet.</p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead>
-                    <tr className="border-b border-slate-200 text-[11px] uppercase text-slate-500">
+                    <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
                       <th className="py-2 pr-3">Employee</th>
                       <th className="py-2 pr-3">Date &amp; Category</th>
                       <th className="py-2 pr-3">Travel / Odometer</th>
@@ -174,7 +174,7 @@ export default function OpsExpensesPage() {
                   <tbody>
                     {items.map((e) => (
                       <tr key={e.id} className="border-b border-slate-100">
-                        <td className="py-2.5 pr-3 font-semibold text-[#0f2744]">{e.employee_name}</td>
+                        <td className="py-2.5 pr-3 font-semibold text-brand-navy">{e.employee_name}</td>
                         <td className="py-2.5 pr-3">
                           <span className="font-mono text-slate-500">{String(e.expense_date).slice(0, 10)}</span> · {e.category}
                         </td>
@@ -185,10 +185,10 @@ export default function OpsExpensesPage() {
                             ? ` (Odo ${e.odometer_start_km}→${e.odometer_end_km})`
                             : ""}
                         </td>
-                        <td className="py-2.5 pr-3 font-mono font-bold text-[#0f2744]">{fmtINR(e.amount)}</td>
+                        <td className="py-2.5 pr-3 font-mono font-bold text-brand-navy">{fmtINR(e.amount)}</td>
                         <td className="py-2.5 pr-3">
                           <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            className={`rounded-full px-2 py-0.5 text-[12px] font-bold ${
                               e.approval_state === "APPROVED"
                                 ? "bg-emerald-100 text-emerald-800"
                                 : e.approval_state === "REJECTED"
@@ -209,7 +209,7 @@ export default function OpsExpensesPage() {
                                   showToast("Expense approved");
                                   void load();
                                 }}
-                                className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                                className="rounded-lg bg-teal-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-teal-800"
                               >
                                 Approve
                               </button>
@@ -220,13 +220,13 @@ export default function OpsExpensesPage() {
                                   showToast("Expense rejected");
                                   void load();
                                 }}
-                                className="rounded-lg border border-rose-300 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
+                                className="rounded-lg border border-rose-300 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50"
                               >
                                 Reject
                               </button>
                             </div>
                           ) : (
-                            <span className="text-[11px] text-slate-400">{e.notes || "—"}</span>
+                            <span className="text-xs text-slate-400">{e.notes || "—"}</span>
                           )}
                         </td>
                       </tr>
@@ -239,7 +239,7 @@ export default function OpsExpensesPage() {
         </div>
       )}
       {toast && (
-        <div className="fixed right-5 bottom-5 z-50 rounded-xl border border-teal-400 bg-[#0f2744] px-4 py-2.5 text-xs font-semibold text-white shadow-lg">
+        <div className="fixed right-5 bottom-5 z-50 rounded-xl border border-teal-400 bg-brand-navy px-4 py-2.5 text-xs font-semibold text-white shadow-lg">
           {toast}
         </div>
       )}

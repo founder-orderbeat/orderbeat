@@ -892,7 +892,7 @@ export function FieldRepScreen({
                 </View>
               ))}
               {preview.schemeHints.map((h) => (
-                <Text key={h} style={{ fontSize: 11, color: "#0d6e6e", fontWeight: "700" }}>{h}</Text>
+                <Text key={h} style={{ fontSize: 11, color: "#0b6f53", fontWeight: "700" }}>{h}</Text>
               ))}
               {preview.nudges.map((h) => (
                 <Text key={h} style={{ fontSize: 11, color: "#7c3aed" }}>💡 {h}</Text>
@@ -1038,7 +1038,7 @@ const styles = StyleSheet.create({
   wrap: { flex: 1, backgroundColor: "#f8fafc" },
   header: { backgroundColor: "#0f2744", padding: 14, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   hTitle: { color: "#ffffff", fontWeight: "800", fontSize: 15 },
-  hSub: { color: "#99f6e4", fontSize: 11 },
+  hSub: { color: "#a2e6cc", fontSize: 11 },
   smallBtn: { backgroundColor: "#1e3a5f", paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 },
   smallBtnText: { color: "#ffffff", fontSize: 11, fontWeight: "700" },
   offlineBar: { backgroundColor: "#b45309", paddingHorizontal: 12, paddingVertical: 6 },
@@ -1056,7 +1056,7 @@ const styles = StyleSheet.create({
   rowGap: { flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center", justifyContent: "space-between" },
   outlineBtn: { borderWidth: 1, borderColor: "#cbd5e1", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, backgroundColor: "#ffffff" },
   btnLbl: { fontSize: 11, fontWeight: "700", color: "#0f2744" },
-  primaryBtn: { backgroundColor: "#0d6e6e", borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, alignItems: "center" },
+  primaryBtn: { backgroundColor: "#0b6f53", borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, alignItems: "center" },
   primaryTxt: { color: "#ffffff", fontWeight: "700", fontSize: 12 },
   walEmpty: { fontSize: 14, color: "#64748b" },
   walRow: { flexDirection: "row", alignItems: "center", gap: 10, padding: 12, borderRadius: 10, backgroundColor: "#f8fafc", borderWidth: 1, borderColor: "#e2e8f0" },
@@ -1064,6 +1064,6 @@ const styles = StyleSheet.create({
   walSummary: { fontSize: 15, fontWeight: "600", color: "#0f172a" },
   walMeta: { fontSize: 13, color: "#475569", marginTop: 2 },
   partyRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", padding: 10, borderRadius: 8, backgroundColor: "#f8fafc", borderWidth: 1, borderColor: "#e2e8f0" },
-  partyRowActive: { borderColor: "#0d6e6e", backgroundColor: "#f0fdfa" },
+  partyRowActive: { borderColor: "#0b6f53", backgroundColor: "#ebfaf4" },
   input: { borderWidth: 1, borderColor: "#cbd5e1", borderRadius: 8, padding: 9, backgroundColor: "#ffffff" },
 });

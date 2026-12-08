@@ -7,7 +7,7 @@ export function Section({ title, hint, children, actions }: { title: string; hin
     <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-sm font-bold text-[#0f2744]">{title}</h2>
+          <h2 className="text-sm font-bold text-brand-navy">{title}</h2>
           {hint && <p className="text-xs text-slate-500">{hint}</p>}
         </div>
         {actions}
@@ -54,7 +54,7 @@ export function Table({ head, rows, empty }: { head: string[]; rows: React.React
   );
 }
 
-export const btn = "rounded-lg bg-[#0f2744] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50";
+export const btn = "rounded-lg bg-brand-navy px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50";
 export const btnOutline = "rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50";
 export const input = "rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs";
 

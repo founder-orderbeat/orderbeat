@@ -23,6 +23,7 @@ import {
   ClipboardList,
   MessageSquare,
 } from "lucide-react";
+import { brandFill } from "@/lib/brand";
 import { useAuth } from "@/lib/auth-context";
 import { apiFetch, ApiError } from "@/lib/api";
 
@@ -201,7 +202,7 @@ export function AppShell({
 
       {/* Sticky Sidebar (100vh pinned on desktop) */}
       <aside
-        className={`no-print fixed inset-y-0 left-0 z-40 flex h-screen w-64 shrink-0 flex-col overflow-y-auto bg-[#0f2744] text-white transition-transform lg:sticky lg:top-0 lg:translate-x-0 ${
+        className={`no-print fixed inset-y-0 left-0 z-40 flex h-screen w-64 shrink-0 flex-col overflow-y-auto bg-brand-navy text-white transition-transform lg:sticky lg:top-0 lg:translate-x-0 ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
@@ -212,13 +213,13 @@ export function AppShell({
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src="/brand-icon.png"
+              src="/brand-icon.svg"
               alt="OrderBeat"
               className="h-8 w-8 rounded-lg border border-white/10 object-cover"
             />
             <div>
               <div className="text-sm font-bold leading-none">OrderBeat</div>
-              <div className="mt-0.5 text-[11px] text-teal-300">AI Distribution for Tally</div>
+              <div className="mt-0.5 text-xs text-teal-300">AI Distribution for Tally</div>
             </div>
           </Link>
           <button
@@ -245,9 +246,9 @@ export function AppShell({
             <div className="min-w-0">
               <div className="truncate font-semibold">{branding?.legal_name || session.legal_name}</div>
               {branding?.brand_tagline && (
-                <div className="truncate text-[10px] text-teal-300">{branding.brand_tagline}</div>
+                <div className="truncate text-[12px] text-teal-300">{branding.brand_tagline}</div>
               )}
-              <div className="font-mono text-[10px] text-slate-300">
+              <div className="font-mono text-[12px] text-slate-300">
                 {session.workspace_code} · {session.role}
               </div>
             </div>
@@ -269,10 +270,10 @@ export function AppShell({
                 key={item.href}
                 href={item.href}
                 onClick={() => setSidebarOpen(false)}
-                style={active && branding?.brand_color ? { backgroundColor: branding.brand_color } : undefined}
+                style={active ? brandFill(branding?.brand_color) : undefined}
                 className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-semibold transition ${
                   active
-                    ? "bg-teal-600 text-white shadow-sm"
+                    ? "bg-teal-700 text-white shadow-sm"
                     : "text-slate-300 hover:bg-white/10 hover:text-white"
                 }`}
               >
@@ -290,7 +291,7 @@ export function AppShell({
               <button
                 onClick={() => void handleToggleShift()}
                 disabled={shiftBusy}
-                className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                className={`shrink-0 rounded-full px-2 py-0.5 text-[12px] font-bold ${
                   shiftActive
                     ? "bg-emerald-500/20 text-emerald-300"
                     : "bg-slate-700 text-slate-300"
@@ -301,7 +302,7 @@ export function AppShell({
             )}
           </div>
           {logoutError && (
-            <div className="mb-2 rounded bg-amber-500/20 p-2 text-[11px] text-amber-200">
+            <div className="mb-2 rounded bg-amber-500/20 p-2 text-xs text-amber-200">
               {logoutError}
             </div>
           )}
@@ -348,7 +349,7 @@ export function AppShell({
               <Menu className="h-4 w-4" />
             </button>
             <div>
-              <h1 className="text-lg font-bold text-[#0f2744]">{title}</h1>
+              <h1 className="text-lg font-bold text-brand-navy">{title}</h1>
               {subtitle && <p className="text-xs text-slate-500">{subtitle}</p>}
             </div>
           </div>
@@ -356,10 +357,10 @@ export function AppShell({
           <div className="flex flex-wrap items-center gap-2">
             {actions}
             <div className="hidden items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs sm:flex">
-              <span className="max-w-[140px] truncate font-semibold text-[#0f2744]">
+              <span className="max-w-[140px] truncate font-semibold text-brand-navy">
                 {session.full_name}
               </span>
-              <span className="rounded bg-slate-200 px-1.5 py-0.5 font-mono text-[10px] text-slate-700">
+              <span className="rounded bg-slate-200 px-1.5 py-0.5 font-mono text-[12px] text-slate-700">
                 {session.role}
               </span>
             </div>

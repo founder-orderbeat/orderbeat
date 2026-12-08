@@ -1,9 +1,34 @@
 @import "tailwindcss";
 
+/*
+ * OrderBeat brand. One navy, one green family built from the logo's green
+ * (#11a57b = 500), and status colours (red, amber, emerald, sky) for meaning only.
+ * The teal scale is mapped onto the brand green, so every teal-* class is brand.
+ * 700 is the darkest shade used for buttons and links: 6.2:1 on white.
+ */
+@theme {
+  --color-brand-navy: #0f2744;
+  --color-brand-green: #11a57b;
+  --color-teal-50: #ebfaf4;
+  --color-teal-100: #cff3e4;
+  --color-teal-200: #a2e6cc;
+  --color-teal-300: #68d3ad;
+  --color-teal-400: #30bd8f;
+  --color-teal-500: #11a57b;
+  --color-teal-600: #0a8462;
+  --color-teal-700: #0b6f53;
+  --color-teal-800: #0b5845;
+  --color-teal-900: #0a483a;
+  --color-teal-950: #042820;
+  /* Small text is 13px, not 12px: most labels and tables use text-xs. */
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.125rem;
+}
+
 :root {
   --bg: #f8fafc;
   --navy: #0f2744;
-  --teal: #0d6e6e;
+  --teal: #0b6f53;
 }
 
 body {

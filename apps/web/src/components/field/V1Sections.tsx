@@ -140,11 +140,11 @@ export function PlanViewer({ token }: Props) {
           </div>
           {[...plan.shops, ...(plan.worth_a_visit_off_beat || [])].map((s) => (
             <details key={s.party_id} className="rounded-lg border border-slate-200 p-2">
-              <summary className="cursor-pointer font-semibold text-[#0f2744]">
+              <summary className="cursor-pointer font-semibold text-brand-navy">
                 {s.sequence ? `${s.sequence}. ` : ""}
                 {s.name} <span className="font-normal text-slate-500">· {s.area}</span>
                 {s.flags?.includes("REORDER_DUE") && <span className="ml-2 rounded bg-amber-100 px-1.5 text-amber-800">reorder due</span>}
-                {s.flags?.includes("OFF_BEAT") && <span className="ml-2 rounded bg-violet-100 px-1.5 text-violet-800">off beat</span>}
+                {s.flags?.includes("OFF_BEAT") && <span className="ml-2 rounded bg-teal-100 px-1.5 text-teal-800">off beat</span>}
               </summary>
               <ul className="mt-1 list-disc pl-5 text-slate-700">
                 {(s.brief || []).map((b) => (
