@@ -119,7 +119,7 @@ export default function OpsOverviewPage() {
 
   return (
     <AppShell
-      title="Operations Overview"
+      title="Overview"
       subtitle={
         summary?.scope === "own"
           ? "Your orders, collections and customers"

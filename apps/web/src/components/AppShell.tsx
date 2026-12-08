@@ -28,8 +28,8 @@ import { useAuth } from "@/lib/auth-context";
 import { apiFetch, ApiError } from "@/lib/api";
 
 const PLATFORM_NAV_ITEMS = [
-  { href: "/super-admin", label: "Tenants & Onboarding", icon: Crown },
-  { href: "/admin", label: "Health, Usage, Renewals, Flags & OTA", icon: Key },
+  { href: "/super-admin", label: "Onboard tenants", icon: Crown },
+  { href: "/admin", label: "Platform admin", icon: Key },
 ];
 
 const PLATFORM_ADMIN_NAV_ITEMS = [
@@ -63,17 +63,17 @@ interface OpsNavItem {
 
 const OPS_NAV_ITEMS: OpsNavItem[] = [
   { href: "/ops", label: "Overview", icon: LayoutDashboard, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"] },
-  { href: "/ops/directory", label: "Directory & Vouchers", icon: BookOpen, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"] },
+  { href: "/ops/directory", label: "Customers & orders", icon: BookOpen, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"] },
   { href: "/ops/field", label: "Field sales", icon: Target, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT"] },
   { href: "/ops/routes", label: "Routes, vans & territories", icon: MapPin, roles: ["ADMIN", "SALES_MGR", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"] },
-  { href: "/ops/sync", label: "Tally Sync & Conflicts", icon: RefreshCw, roles: ["ADMIN", "ACCOUNTANT"], requireSyncPerm: true, featureFlag: "tally_sync" },
+  { href: "/ops/sync", label: "Tally sync", icon: RefreshCw, roles: ["ADMIN", "ACCOUNTANT"], requireSyncPerm: true, featureFlag: "tally_sync" },
   { href: "/ops/ai", label: "AI assistant", icon: Sparkles, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP"], featureFlag: "ai_copilot" },
-  { href: "/ops/presence", label: "Presence & Live Map", icon: Users, roles: ["ADMIN", "SALES_MGR"] },
-  { href: "/ops/expenses", label: "Expenses & Conveyance", icon: Receipt, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC"], featureFlag: "expenses_conveyance" },
-  { href: "/ops/forms", label: "Forms & Surveys", icon: ClipboardList, roles: ["ADMIN", "SALES_MGR", "FIELD_REP", "DELIVERY_EXEC"], featureFlag: "custom_forms" },
-  { href: "/ops/chat", label: "Team Chat", icon: MessageSquare, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"], featureFlag: "team_chat" },
-  { href: "/admin", label: "Admin & Licensing", icon: ShieldCheck, roles: ["ADMIN"] },
-  { href: "/admin?tab=sync", label: "Tally Mapping & Sync", icon: Sliders, roles: [], requireSyncPerm: true, hideForRoles: ["ADMIN"], featureFlag: "tally_sync" },
+  { href: "/ops/presence", label: "Presence & live map", icon: Users, roles: ["ADMIN", "SALES_MGR"] },
+  { href: "/ops/expenses", label: "Expenses", icon: Receipt, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC"], featureFlag: "expenses_conveyance" },
+  { href: "/ops/forms", label: "Forms & surveys", icon: ClipboardList, roles: ["ADMIN", "SALES_MGR", "FIELD_REP", "DELIVERY_EXEC"], featureFlag: "custom_forms" },
+  { href: "/ops/chat", label: "Team chat", icon: MessageSquare, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"], featureFlag: "team_chat" },
+  { href: "/admin", label: "Settings", icon: ShieldCheck, roles: ["ADMIN"] },
+  { href: "/admin?tab=sync", label: "Tally settings", icon: Sliders, roles: [], requireSyncPerm: true, hideForRoles: ["ADMIN"], featureFlag: "tally_sync" },
 ];
 
 export function AppShell({
@@ -339,7 +339,7 @@ export function AppShell({
 
       {/* Main Content */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="no-print sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-6 py-3.5">
+        <header className="no-print sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 sm:px-6 sm:py-3.5">
           <div className="flex items-center gap-3">
             <button
               onClick={() => setSidebarOpen(true)}
@@ -350,7 +350,7 @@ export function AppShell({
             </button>
             <div>
               <h1 className="text-lg font-bold text-brand-navy">{title}</h1>
-              {subtitle && <p className="text-xs text-slate-500">{subtitle}</p>}
+              {subtitle && <p className="hidden text-xs text-slate-500 sm:block">{subtitle}</p>}
             </div>
           </div>
 
@@ -364,18 +364,10 @@ export function AppShell({
                 {session.role}
               </span>
             </div>
-            <button
-              onClick={() => void handleLogout(Boolean(logoutError))}
-              title="Sign out of session"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span>{logoutError ? "Confirm Sign Out" : "Sign Out"}</span>
-            </button>
           </div>
         </header>
 
-        <main className="flex-1 p-6">{children}</main>
+        <main className="min-w-0 flex-1 p-3 sm:p-6">{children}</main>
       </div>
     </div>
   );

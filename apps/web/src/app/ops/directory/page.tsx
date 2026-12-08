@@ -124,7 +124,7 @@ export default function OpsDirectoryPage() {
 
   return (
     <AppShell
-      title="Directory & Transactions"
+      title="Customers & orders"
       subtitle="Customers, items, orders, invoices and payments"
     >
       {session && (

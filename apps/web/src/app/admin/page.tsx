@@ -959,12 +959,12 @@ function AdminConsolePageInner() {
     <AppShell
       title={
         isSuper
-          ? "OrderBeat Platform Super-Admin"
+          ? "Platform admin"
           : isSupport
           ? "OrderBeat Platform Support"
           : canSyncDelegated
-          ? "Tally Sync Mapping & Conflict Rules"
-          : "Organization Admin"
+          ? "Tally settings"
+          : "Settings"
       }
       subtitle={
         isSuper

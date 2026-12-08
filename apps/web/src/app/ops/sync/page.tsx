@@ -64,7 +64,7 @@ export default function OpsSyncPage() {
 
   return (
     <AppShell
-      title="Tally Sync Center"
+      title="Tally sync"
       subtitle="Resolve mismatches with Tally, retry failed syncs, and pause or resume syncing"
     >
       <LoadErrorBanner message={loadError} onRetry={() => void load()} />

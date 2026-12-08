@@ -57,7 +57,7 @@ export default function OpsFormsPage() {
 
   return (
     <AppShell
-      title="Custom Forms & Merchandising Surveys"
+      title="Forms & surveys"
       subtitle="Build custom outlet checklists, competitor price surveys, and audit field submissions"
     >
       {session && (

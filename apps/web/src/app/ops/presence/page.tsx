@@ -67,7 +67,7 @@ export default function OpsPresencePage() {
 
   return (
     <AppShell
-      title="Presence, Live Map & Compliance"
+      title="Presence & live map"
       subtitle="Live field locations, 150m geofence compliance alerts, device sessions, and audit trail"
       actions={
         <button

@@ -45,3 +45,21 @@ body {
     background: #ffffff !important;
   }
 }
+
+/* Phones: wide tables scroll sideways inside their box, never the whole page. */
+@media (max-width: 640px) {
+  main table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+}
+/* Code and settings previews scroll instead of stretching the layout. */
+main pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+main input,
+main select {
+  min-width: 0;
+}

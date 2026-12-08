@@ -42,7 +42,7 @@ export default function OpsExpensesPage() {
 
   return (
     <AppShell
-      title="Conveyance & Field Expense Claims"
+      title="Expenses"
       subtitle="Submit fuel, daily allowance, and odometer-backed conveyance claims with manager approval"
     >
       {session && (

@@ -198,7 +198,7 @@ export default function SuperAdminPage() {
 
   return (
     <AppShell
-      title="OrderBeat Platform Control Plane"
+      title="Onboard tenants"
       subtitle="Vendor Super-Admin console to onboard distributor tenants, toggle read-only freeze, top up AI credits & issue Ed25519 licenses"
       actions={
         <button

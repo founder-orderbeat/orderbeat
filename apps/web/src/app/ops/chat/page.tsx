@@ -39,7 +39,7 @@ export default function OpsChatPage() {
 
   return (
     <AppShell
-      title="Internal Team Chat"
+      title="Team chat"
       subtitle="Coordinate dispatch, beat updates, and stock availability with your field & warehouse teams"
     >
       {session && (
