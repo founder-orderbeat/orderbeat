@@ -45,6 +45,12 @@ The API refuses to start outside `APP_ENV=dev` unless these are set: `JWT_SECRET
 
 These steps are for the EC2 server (`~/orderbeat`, API in Docker, settings in `~/.orderbeat.env`).
 
+### Upgrade in one step
+```sh
+cd ~/orderbeat && git pull && ./scripts/upgrade-server.sh
+```
+It checks both database logins, pulls, builds the new image (the running API is untouched if the build fails), applies the migrations not yet recorded in `schema_migrations` as `orderbeat_owner`, swaps the container and waits for `/readyz`. If the new API does not come up it starts the previous image again. `--status` shows the commit and pending migrations without changing anything. The first run records 001–025 as already applied. The sections below are the same steps by hand.
+
 ### Three database logins
 | Login | Used by | Can do |
 |---|---|---|
