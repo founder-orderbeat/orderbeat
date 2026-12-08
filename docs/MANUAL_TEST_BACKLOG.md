@@ -58,3 +58,12 @@ an item with an alternate unit, a weight-based item, and at least two customers.
 - [ ] Parties/items show "Updating Tally", "Needs approval" (Approve), "Tally
       error" (Retry) and the buttons work.
 - [ ] Admin → Field policies: "Approve customers added by reps" saves and applies.
+
+## Two-way editing (roadmap 4)
+- [ ] Rename a customer in OrderBeat: Tally ledger is renamed (ALTER by old name), not duplicated.
+- [ ] Change credit limit in OrderBeat and in Tally before the next sync: record shows
+      "Needs review" and the Sync Center offers both values; both choices work.
+- [ ] Change phone in Tally only: OrderBeat picks it up; GPS/area in OrderBeat unchanged.
+- [ ] Change item GST rate in OrderBeat: Tally gets a new GST entry from today; old
+      invoices keep the old rate.
+- [ ] Rep cannot change GSTIN / credit limit (403); office can.
