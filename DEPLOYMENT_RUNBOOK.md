@@ -51,7 +51,7 @@ These steps are for the EC2 server (`~/orderbeat`, API in Docker, settings in `~
 | `orderbeat_app` | the running API (`DATABASE_URL` in `~/.orderbeat.env`) | read and write rows only; always held to row-level security |
 | `orderbeat_owner` | you, for migrations and admin SQL | owns every table: create, alter, drop |
 
-Never run migrations as `orderbeat_app`. A table's owner is exempt from row-level security unless it is forced, so tables created by the app's login would let the app see every company's data. (Production was moved to this two-login setup in Dec 2026, and `025_force_rls.sql` forces RLS as a second safety net.)
+Never run migrations as `orderbeat_app`. A table's owner is exempt from row-level security unless it is forced, so tables created by the app's login would let the app see every company's data. (Production was moved to this two-login setup in Dec 2026. `025_force_rls.sql` forces RLS on any table `orderbeat_app` still owns, as a safety net.)
 
 The owner password is in `~/.orderbeat-owner.env` (`OWNER_PW=...`, readable only by `ubuntu`). Keep a copy in a password manager; it is the only record. To reset it:
 ```sh
@@ -83,8 +83,7 @@ FROM (VALUES ('006','tcp_builds'),('008','support_access_requests'),('009','demo
 ORDER BY 1;
 SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='users' AND column_name='manager_user_id') AS "015_present",
        EXISTS (SELECT 1 FROM platform_feature_flags WHERE flag_key='team_chat') AS "014_present";
-SELECT count(*) FILTER (WHERE relrowsecurity) AS rls_on, count(*) FILTER (WHERE relforcerowsecurity) AS rls_forced
-FROM pg_class WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace;   -- 025: rls_forced = rls_on
+SELECT tableowner, count(*) FROM pg_tables WHERE schemaname = 'public' GROUP BY 1;   -- all should be orderbeat_owner
 SQL
 ```
 (020 and 021 only add columns; they go with 019 and 022.)
@@ -97,7 +96,7 @@ for f in db/migrations/0{16,17,18}_*.sql; do        # example: the ones that are
   echo "== $f"; psql "$OWNER_DB_URL" -v ON_ERROR_STOP=1 -q -f "$f" || break
 done
 ```
-New migrations must end with the usual RLS block (`ENABLE ROW LEVEL SECURITY`, policy on `app.current_company_id`, `GRANT ... TO orderbeat_app`), and should be added to `make migrate` in the `Makefile`. Re-run `025_force_rls.sql` after adding tables.
+New migrations must end with the usual RLS block (`ENABLE ROW LEVEL SECURITY`, policy on `app.current_company_id`, `GRANT ... TO orderbeat_app`), and should be added to `make migrate` in the `Makefile`. Check that new tables are owned by `orderbeat_owner`, not `orderbeat_app` (query above).
 
 ### Build and deploy the API
 The server has under 1 GB of RAM; a 4 GB swap file (in `/etc/fstab`) is needed for the Go build. Check with `free -h`; to add it again:
