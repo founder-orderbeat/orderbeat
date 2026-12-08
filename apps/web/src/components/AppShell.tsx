@@ -9,6 +9,7 @@ import {
   MapPin,
   RefreshCw,
   Sparkles,
+  Target,
   Users,
   ShieldCheck,
   LogOut,
@@ -62,6 +63,7 @@ interface OpsNavItem {
 const OPS_NAV_ITEMS: OpsNavItem[] = [
   { href: "/ops", label: "Overview", icon: LayoutDashboard, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"] },
   { href: "/ops/directory", label: "Directory & Vouchers", icon: BookOpen, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"] },
+  { href: "/ops/field", label: "Field sales", icon: Target, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT"] },
   { href: "/ops/routes", label: "Routes, Vans & Mind-Map", icon: MapPin, roles: ["ADMIN", "SALES_MGR", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"] },
   { href: "/ops/sync", label: "Tally Sync & Conflicts", icon: RefreshCw, roles: ["ADMIN", "ACCOUNTANT"], requireSyncPerm: true, featureFlag: "tally_sync" },
   { href: "/ops/ai", label: "AI Co-Pilot", icon: Sparkles, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP"], featureFlag: "ai_copilot" },

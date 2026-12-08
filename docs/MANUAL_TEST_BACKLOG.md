@@ -67,3 +67,27 @@ an item with an alternate unit, a weight-based item, and at least two customers.
 - [ ] Change item GST rate in OrderBeat: Tally gets a new GST entry from today; old
       invoices keep the old rate.
 - [ ] Rep cannot change GSTIN / credit limit (403); office can.
+
+## Field sales foundation (roadmap 5-18)
+- [ ] Price list: put a customer on "Wholesale" with a lower rate + discount; phone cart
+      total, order total and Tally voucher amount all match.
+- [ ] Scheme limited to a price list applies only to those customers.
+- [ ] Return recorded on the phone (online and offline) shows in the shop's brief and
+      lowers its usual quantity next day.
+- [ ] Partial delivery (POST /v1/vouchers/{id}/delivery) marks the order PARTIAL and the
+      next suggestion subtracts the undelivered quantity.
+- [ ] Substitute: set rep B to cover rep A today; B's plan includes A's shops, "covering
+      for" shows A, and B's orders on A's shops count in A's KPIs.
+- [ ] Tally history import (Field sales → Tally history): status moves REQUESTED →
+      RUNNING → DONE; lines map to customers/items; compound quantities convert right;
+      check against a real Tally company's sales register totals.
+- [ ] Overnight plan builds after 02:30 IST (check server log "[PLAN] built N rep plans").
+- [ ] Phone: Beat tab shows today's plan offline after a morning sync; "Use suggested
+      cart" fills sensible packs; "Not relevant" removes the line and is recorded.
+- [ ] Shop with no history shows "Popular nearby" with the area name.
+- [ ] Search "tata tea 500", "parle g", a misspelt name: right item first (web and phone).
+- [ ] Hindi switch on the phone; text fits on a small screen.
+- [ ] Bootstrap/plan responses are gzip-compressed (check size on a budget phone/network).
+- [ ] KPIs: admin picks KPIs; Field sales page and phone plan show them; targets shown
+      where set.
+- [ ] Suggestions report: pilot vs others numbers look right after a few days of use.

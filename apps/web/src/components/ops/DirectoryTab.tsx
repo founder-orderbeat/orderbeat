@@ -564,6 +564,8 @@ export function DirectoryTab({
                             { key: "credit_limit", label: "Credit limit", value: String(p.credit_limit), numeric: true },
                             { key: "city_name", label: "City (OrderBeat only)", value: p.city_name },
                             { key: "area_name", label: "Area / beat (OrderBeat only)", value: p.area_name },
+                            { key: "price_list", label: "Price list (OrderBeat only)", value: p.price_list || "" },
+                            { key: "shop_type", label: "Shop type (OrderBeat only)", value: p.shop_type || "" },
                           ],
                         },
                       })

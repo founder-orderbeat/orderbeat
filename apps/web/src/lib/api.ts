@@ -31,6 +31,8 @@ export interface Party {
   phone?: string;
   gstin?: string;
   state_code?: string;
+  price_list?: string;
+  shop_type?: string;
   tally_status?: TallyStatus;
   tally_error?: string;
 }

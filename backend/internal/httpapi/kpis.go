@@ -100,9 +100,10 @@ func (s *Server) handleKPIs(w http.ResponseWriter, r *http.Request, claims *auth
 		from = time.Date(to.Year(), to.Month(), 1, 0, 0, 0, 0, time.UTC) // month to date
 	}
 	type row struct {
-		UserID string             `json:"user_id"`
-		Name   string             `json:"name"`
-		Values map[string]float64 `json:"values"`
+		UserID  string             `json:"user_id"`
+		Name    string             `json:"name"`
+		InPilot bool               `json:"in_pilot"`
+		Values  map[string]float64 `json:"values"`
 	}
 	out := []row{}
 	var order []string
@@ -112,7 +113,7 @@ func (s *Server) handleKPIs(w http.ResponseWriter, r *http.Request, claims *auth
 			return err
 		}
 		ur, err := tx.Query(r.Context(), `
-			SELECT id::text, full_name FROM users
+			SELECT id::text, full_name, in_ai_pilot FROM users
 			WHERE status = 'ACTIVE' AND role IN ('FIELD_REP','SALES_MGR') AND ($1::text[] IS NULL OR id::text = ANY($1::text[]))
 			ORDER BY full_name
 		`, sc.Arg())
@@ -121,11 +122,14 @@ func (s *Server) handleKPIs(w http.ResponseWriter, r *http.Request, claims *auth
 		}
 		var ids []string
 		names := map[string]string{}
+		pilot := map[string]bool{}
 		for ur.Next() {
 			var id, n string
-			if ur.Scan(&id, &n) == nil {
+			var p bool
+			if ur.Scan(&id, &n, &p) == nil {
 				ids = append(ids, id)
 				names[id] = n
+				pilot[id] = p
 			}
 		}
 		ur.Close()
@@ -135,7 +139,7 @@ func (s *Server) handleKPIs(w http.ResponseWriter, r *http.Request, claims *auth
 		}
 		order = ord
 		for _, id := range ids {
-			out = append(out, row{UserID: id, Name: names[id], Values: vals[id]})
+			out = append(out, row{UserID: id, Name: names[id], InPilot: pilot[id], Values: vals[id]})
 		}
 		return nil
 	})
@@ -169,4 +173,26 @@ func (s *Server) handlePutKPIs(w http.ResponseWriter, r *http.Request, claims *a
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"kpis": k})
+}
+
+// handleSetPilot: PUT /v1/admin/users/{id}/pilot {in_pilot} — puts a rep in
+// the AI suggestions pilot group used by the measurement report.
+func (s *Server) handleSetPilot(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	var in struct {
+		InPilot bool `json:"in_pilot"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	id := r.PathValue("id")
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(), `UPDATE users SET in_ai_pilot = $2 WHERE id = $1`, id, in.InPilot)
+		return err
+	})
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "in_pilot": in.InPilot})
 }

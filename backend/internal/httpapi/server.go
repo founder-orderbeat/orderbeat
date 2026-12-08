@@ -223,6 +223,7 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("POST /v1/suggestions/feedback", s.requireAuth(s.handleSuggestionFeedback))
 	s.Mux.HandleFunc("GET /v1/reports/suggestions", s.requireAuth(requireRoles(rolesBackOffice, s.handleSuggestionReport)))
 	s.Mux.HandleFunc("GET /v1/kpis", s.requireAuth(s.handleKPIs))
+	s.Mux.HandleFunc("PUT /v1/admin/users/{id}/pilot", s.requireAuth(requireRoles(rolesAdminOnly, s.handleSetPilot)))
 	s.Mux.HandleFunc("PUT /v1/admin/kpis", s.requireAuth(requireRoles(rolesAdminOnly, s.handlePutKPIs)))
 	s.Mux.HandleFunc("PATCH /v1/parties/{id}", s.requireAuth(requireRoles(rolesCustomers, s.handleUpdateParty)))
 	s.Mux.HandleFunc("PATCH /v1/items/{id}", s.requireAuth(requireRoles(rolesMasters, s.handleUpdateItem)))
