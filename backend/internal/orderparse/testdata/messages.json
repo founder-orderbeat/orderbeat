@@ -1,0 +1,1106 @@
+[
+ {
+  "text": "2 box tata tea 500g",
+  "party": "",
+  "lines": [
+   [
+    "TT500",
+    24
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "tata tea 500 2 peti",
+  "party": "",
+  "lines": [
+   [
+    "TT500",
+    288
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "TT500 x 3 box",
+  "party": "",
+  "lines": [
+   [
+    "TT500",
+    36
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "tata tea premium 1kg 1 case",
+  "party": "",
+  "lines": [
+   [
+    "TT1K",
+    144
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "red label 500 gm 5 box",
+  "party": "",
+  "lines": [
+   [
+    "RL500",
+    60
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "redlabel 500g 10 pcs",
+  "party": "",
+  "lines": [
+   [
+    "RL500",
+    10
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "red lable tea 500g 2 box",
+  "party": "",
+  "lines": [
+   [
+    "RL500",
+    24
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "taj mahal 250g 3 dabba",
+  "party": "",
+  "lines": [
+   [
+    "TAJ250",
+    36
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "parle g 100g 5 peti",
+  "party": "",
+  "lines": [
+   [
+    "PG100",
+    720
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "parleg 100 g 4 box",
+  "party": "",
+  "lines": [
+   [
+    "PG100",
+    48
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "prale g 100g 2 box",
+  "party": "",
+  "lines": [
+   [
+    "PG100",
+    24
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "parle g 800g 6 pcs",
+  "party": "",
+  "lines": [
+   [
+    "PG800",
+    6
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "good day cashew 100g 3 box",
+  "party": "",
+  "lines": [
+   [
+    "GD100",
+    36
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "gud day kaju 100g 2 box",
+  "party": "",
+  "lines": [
+   [
+    "GD100",
+    24
+   ]
+  ],
+  "unclear": true
+ },
+ {
+  "text": "marie gold 250g ek peti",
+  "party": "",
+  "lines": [
+   [
+    "MG250",
+    144
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "maggi 70g 10 box",
+  "party": "",
+  "lines": [
+   [
+    "MAG70",
+    120
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "maggi noodles 70 g das dabba",
+  "party": "",
+  "lines": [
+   [
+    "MAG70",
+    120
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "maggi masala 280g 4 pcs",
+  "party": "",
+  "lines": [
+   [
+    "MAG280",
+    4
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "fortune sunflower oil 1l 2 case",
+  "party": "",
+  "lines": [
+   [
+    "FSO1L",
+    288
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "sunflwr oil fortune 1 ltr 1 box",
+  "party": "",
+  "lines": [
+   [
+    "FSO1L",
+    12
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "fortune mustard 1l 5 pcs",
+  "party": "",
+  "lines": [
+   [
+    "FMO1L",
+    5
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "saffola gold 1 ltr teen box",
+  "party": "",
+  "lines": [
+   [
+    "SAF1L",
+    36
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "aashirvaad atta 5kg 10 bag",
+  "party": "",
+  "lines": [
+   [
+    "AA5",
+    10
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "ashirwad atta 10 kg 4 bag",
+  "party": "",
+  "lines": [
+   [
+    "AA10",
+    4
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "tata salt 1kg 2 peti",
+  "party": "",
+  "lines": [
+   [
+    "TS1K",
+    288
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "surf excel 1kg 6 pcs",
+  "party": "",
+  "lines": [
+   [
+    "SE1K",
+    6
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "rin bar 250g 3 box",
+  "party": "",
+  "lines": [
+   [
+    "RIN250",
+    36
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "lux soap 100g 2 darjan",
+  "party": "",
+  "lines": [
+   [
+    "LUX100",
+    24
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "dettol soap 75g 1 case",
+  "party": "",
+  "lines": [
+   [
+    "DET75",
+    144
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "colgate strong teeth 200g 4 box",
+  "party": "",
+  "lines": [
+   [
+    "COL200",
+    48
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "clinic plus sachet 6ml 5 box",
+  "party": "",
+  "lines": [
+   [
+    "CP6",
+    60
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "amul butter 100g 20 pcs",
+  "party": "",
+  "lines": [
+   [
+    "AB100",
+    20
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "bru coffee 200g 2 box",
+  "party": "",
+  "lines": [
+   [
+    "BRU200",
+    24
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "nescafe classic 50g 1 box",
+  "party": "",
+  "lines": [
+   [
+    "NES50",
+    12
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "2 peti tata tea 500 aur 5 dabba parle g 100g",
+  "party": "",
+  "lines": [
+   [
+    "TT500",
+    288
+   ],
+   [
+    "PG100",
+    60
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "tata tea 500g 2 box, maggi 70g 5 box, lux 100g 1 darjan",
+  "party": "",
+  "lines": [
+   [
+    "TT500",
+    24
+   ],
+   [
+    "MAG70",
+    60
+   ],
+   [
+    "LUX100",
+    12
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "red label 500g 3 box and bru 200g 1 box",
+  "party": "",
+  "lines": [
+   [
+    "RL500",
+    36
+   ],
+   [
+    "BRU200",
+    12
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "1 case fortune sunflower 1l + 2 box saffola gold 1l",
+  "party": "",
+  "lines": [
+   [
+    "FSO1L",
+    144
+   ],
+   [
+    "SAF1L",
+    24
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "surf excel 1kg 12 pcs; rin bar 250g 2 box",
+  "party": "",
+  "lines": [
+   [
+    "SE1K",
+    12
+   ],
+   [
+    "RIN250",
+    24
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "atta 5kg aashirvaad 5 bag aur tata salt 1kg 1 box",
+  "party": "",
+  "lines": [
+   [
+    "AA5",
+    5
+   ],
+   [
+    "TS1K",
+    12
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "parle g 800g 2 pcs, good day 100g 1 box, marie gold 250g 1 box",
+  "party": "",
+  "lines": [
+   [
+    "PG800",
+    2
+   ],
+   [
+    "GD100",
+    12
+   ],
+   [
+    "MG250",
+    12
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "maggi masala 280g 6 pcs aur maggi 70g 2 box",
+  "party": "",
+  "lines": [
+   [
+    "MAG280",
+    6
+   ],
+   [
+    "MAG70",
+    24
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "dettol 75g 2 box, lux 100g 2 box",
+  "party": "",
+  "lines": [
+   [
+    "DET75",
+    24
+   ],
+   [
+    "LUX100",
+    24
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "nescafe 50g 2 pcs and bru coffee 200g 3 pcs",
+  "party": "",
+  "lines": [
+   [
+    "NES50",
+    2
+   ],
+   [
+    "BRU200",
+    3
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "Sharma General Stores ko 2 box tata tea 500g bhejo",
+  "party": "P-SHARMA",
+  "lines": [
+   [
+    "TT500",
+    24
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "sharma general: 5 box maggi 70g",
+  "party": "P-SHARMA",
+  "lines": [
+   [
+    "MAG70",
+    60
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "lakshmi super market 1 case parle g 100g",
+  "party": "P-LAKSHMI",
+  "lines": [
+   [
+    "PG100",
+    144
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "lakshmi ke liye red label 500g 2 box",
+  "party": "P-LAKSHMI",
+  "lines": [
+   [
+    "RL500",
+    24
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "gupta kirana 3 bag aashirvaad atta 10kg",
+  "party": "P-GUPTA",
+  "lines": [
+   [
+    "AA10",
+    3
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "for patel provision 4 box rin bar 250g",
+  "party": "P-PATEL",
+  "lines": [
+   [
+    "RIN250",
+    48
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "new balaji 2 box colgate 200g",
+  "party": "P-BALAJI",
+  "lines": [
+   [
+    "COL200",
+    24
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "sharma ko 2 box tata tea 500g",
+  "party": "",
+  "lines": [
+   [
+    "TT500",
+    24
+   ]
+  ],
+  "unclear": true
+ },
+ {
+  "text": "balaji stores 1 case tata salt 1kg",
+  "party": "P-BALAJI",
+  "lines": [
+   [
+    "TS1K",
+    144
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "patel 6 pcs surf excel 1kg",
+  "party": "P-PATEL",
+  "lines": [
+   [
+    "SE1K",
+    6
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "tata tea 500g paanch box",
+  "party": "",
+  "lines": [
+   [
+    "TT500",
+    60
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "parle g 100g dedh peti",
+  "party": "",
+  "lines": [
+   [
+    "PG100",
+    216
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "lux 100g do darjan",
+  "party": "",
+  "lines": [
+   [
+    "LUX100",
+    24
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "maggi 70g bees pcs",
+  "party": "",
+  "lines": [
+   [
+    "MAG70",
+    20
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "tata salt 1kg chaar box",
+  "party": "",
+  "lines": [
+   [
+    "TS1K",
+    48
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "amul butter 100g das pcs",
+  "party": "",
+  "lines": [
+   [
+    "AB100",
+    10
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "red label 500g ek case",
+  "party": "",
+  "lines": [
+   [
+    "RL500",
+    144
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "bru 200g teen pcs",
+  "party": "",
+  "lines": [
+   [
+    "BRU200",
+    3
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "saffola gold 1l aadha case",
+  "party": "",
+  "lines": [
+   [
+    "SAF1L",
+    72
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "good day 100g dhai box",
+  "party": "",
+  "lines": [
+   [
+    "GD100",
+    30
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "टाटा टी 500g 2 box",
+  "party": "",
+  "lines": [],
+  "unclear": true
+ },
+ {
+  "text": "tata tea 500g २ box",
+  "party": "",
+  "lines": [
+   [
+    "TT500",
+    24
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "tata tea 500g 4",
+  "party": "",
+  "lines": [
+   [
+    "TT500",
+    48
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "parle g 100g 10",
+  "party": "",
+  "lines": [
+   [
+    "PG100",
+    120
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "maggi 70g 3",
+  "party": "",
+  "lines": [
+   [
+    "MAG70",
+    36
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "fortune sunflower oil 1l 2",
+  "party": "",
+  "lines": [
+   [
+    "FSO1L",
+    24
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "lux 100g 6",
+  "party": "",
+  "lines": [
+   [
+    "LUX100",
+    72
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "tata tea 2 box",
+  "party": "",
+  "lines": [],
+  "unclear": true
+ },
+ {
+  "text": "fortune oil 1l 2 box",
+  "party": "",
+  "lines": [],
+  "unclear": true
+ },
+ {
+  "text": "aashirvaad atta 3 bag",
+  "party": "",
+  "lines": [],
+  "unclear": true
+ },
+ {
+  "text": "parle g 3 box",
+  "party": "",
+  "lines": [],
+  "unclear": true
+ },
+ {
+  "text": "maggi 2 box",
+  "party": "",
+  "lines": [],
+  "unclear": true
+ },
+ {
+  "text": "soap 2 box",
+  "party": "",
+  "lines": [],
+  "unclear": true
+ },
+ {
+  "text": "tata tea 500g",
+  "party": "",
+  "lines": [],
+  "unclear": true
+ },
+ {
+  "text": "xyz biscuit 3 box",
+  "party": "",
+  "lines": [],
+  "unclear": true
+ },
+ {
+  "text": "oil 5 box",
+  "party": "",
+  "lines": [],
+  "unclear": true
+ },
+ {
+  "text": "chai patti 2 box",
+  "party": "",
+  "lines": [],
+  "unclear": true
+ },
+ {
+  "text": "tata tee 500g 2 box",
+  "party": "",
+  "lines": [
+   [
+    "TT500",
+    24
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "tatatea 500g 2 box",
+  "party": "",
+  "lines": [
+   [
+    "TT500",
+    24
+   ]
+  ],
+  "unclear": true
+ },
+ {
+  "text": "clinicplus 6ml 2 box",
+  "party": "",
+  "lines": [
+   [
+    "CP6",
+    24
+   ]
+  ],
+  "unclear": true
+ },
+ {
+  "text": "colgat 200g 1 box",
+  "party": "",
+  "lines": [
+   [
+    "COL200",
+    12
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "detol 75g 1 box",
+  "party": "",
+  "lines": [
+   [
+    "DET75",
+    12
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "surfexcel 1kg 2 pcs",
+  "party": "",
+  "lines": [
+   [
+    "SE1K",
+    2
+   ]
+  ],
+  "unclear": true
+ },
+ {
+  "text": "nescafe classic 50 g 2 box",
+  "party": "",
+  "lines": [
+   [
+    "NES50",
+    24
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "aashirvad atta 5 kg 2 bag",
+  "party": "",
+  "lines": [
+   [
+    "AA5",
+    2
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "marie 250g 1 box",
+  "party": "",
+  "lines": [
+   [
+    "MG250",
+    12
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "goodday cashew 100g 1 box",
+  "party": "",
+  "lines": [
+   [
+    "GD100",
+    12
+   ]
+  ],
+  "unclear": true
+ },
+ {
+  "text": "namaste bhai, tata tea 500g 2 box bhej dena",
+  "party": "",
+  "lines": [
+   [
+    "TT500",
+    24
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "bhai aaj 3 box maggi 70g chahiye",
+  "party": "",
+  "lines": [
+   [
+    "MAG70",
+    36
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "please send 2 box red label 500g",
+  "party": "",
+  "lines": [
+   [
+    "RL500",
+    24
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "kal tak 1 case parle g 100g",
+  "party": "",
+  "lines": [
+   [
+    "PG100",
+    144
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "order: tata salt 1kg 2 box",
+  "party": "",
+  "lines": [
+   [
+    "TS1K",
+    24
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "ji 5 pcs amul butter 100g",
+  "party": "",
+  "lines": [
+   [
+    "AB100",
+    5
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "sir 2 box bru coffee 200g please",
+  "party": "",
+  "lines": [
+   [
+    "BRU200",
+    24
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "tata tea 500g 1 case 2 box",
+  "party": "",
+  "lines": [
+   [
+    "TT500",
+    168
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "parle g 100g 1 peti 3 dabba",
+  "party": "",
+  "lines": [
+   [
+    "PG100",
+    180
+   ]
+  ],
+  "unclear": false
+ },
+ {
+  "text": "lux 100g 2 box 6 pcs",
+  "party": "",
+  "lines": [
+   [
+    "LUX100",
+    30
+   ]
+  ],
+  "unclear": false
+ }
+]

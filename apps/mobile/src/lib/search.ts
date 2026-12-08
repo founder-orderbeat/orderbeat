@@ -49,13 +49,32 @@ const allowedTypos = (t: string) => {
 };
 const isNumber = (s: string) => s !== "" && /^\p{N}+$/u.test(s);
 
+/** Rough phonetic key for Indian spellings: "ashirwad" ~ "aashirvaad". */
+export function fold(s: string): string {
+  for (const [a, b] of [["aa", "a"], ["ee", "i"], ["oo", "u"], ["ph", "f"], ["w", "v"], ["z", "j"]]) s = s.split(a).join(b);
+  let out = "";
+  let prev = "";
+  for (const ch of s) {
+    if (ch === "h" && prev !== "" && !"aeiou".includes(prev)) continue;
+    if (ch === prev) continue;
+    out += ch;
+    prev = ch;
+  }
+  return out;
+}
+
 function tokenScore(q: string, c: string): number {
   if (q === c) return 3;
   if (isNumber(q) || isNumber(c)) return isNumber(q) && isNumber(c) && c.startsWith(q) ? 2 : 0;
   if ([...q].length >= 2 && c.startsWith(q)) return 2;
   const k = allowedTypos(q);
-  if (k === 0) return 0;
+  if (k === 0) {
+    const rq = [...q];
+    const rcc = [...c];
+    return rq.length === 3 && rcc.length === 3 && rq[0] === rcc[0] && distance(q, c) === 1 ? 1.2 : 0;
+  }
   if (distance(q, c) <= k) return 1.5;
+  if ([...q].length >= 5 && fold(q) === fold(c)) return 1.4;
   const rc = [...c];
   const lq = [...q].length;
   if (rc.length > lq && distance(q, rc.slice(0, lq).join("")) <= k) return 1.2;
@@ -70,6 +89,11 @@ export function score(query: string, ...names: string[]): number {
   for (const name of names) {
     const ct = normalize(name);
     if (ct.length === 0) continue;
+    // Words often typed together: "redlabel", "parleg", "surfexcel".
+    const n0 = ct.length;
+    for (let i = 0; i + 1 < n0 && i < 6; i++) {
+      if (!isNumber(ct[i]) && !isNumber(ct[i + 1])) ct.push(ct[i] + ct[i + 1]);
+    }
     let total = 0;
     let ok = true;
     for (const q of qt) {

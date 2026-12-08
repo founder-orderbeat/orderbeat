@@ -189,7 +189,7 @@ type AnthropicProvider struct {
 
 func NewAnthropicProvider(apiKey, model string) *AnthropicProvider {
 	if model == "" {
-		model = "claude-3-5-sonnet-latest"
+		model = "claude-sonnet-4-5"
 	}
 	return &AnthropicProvider{
 		APIKey:  apiKey,
@@ -209,7 +209,7 @@ func (a *AnthropicProvider) CompleteJSON(ctx context.Context, systemPrompt, user
 	}
 	payload := map[string]any{
 		"model":      a.Model,
-		"max_tokens": 512,
+		"max_tokens": 1024,
 		"system":     systemPrompt + " Respond strictly with valid JSON.",
 		"messages": []map[string]string{
 			{"role": "user", "content": userPrompt},
@@ -338,6 +338,21 @@ func parseOrderFallback(prompt string) llmParsedOrder {
 		Ambiguous:  partyHint == "",
 	}
 }
+
+// ChargeModelUse takes AI credits for a call that actually ran a model.
+func ChargeModelUse(ctx context.Context, tx pgx.Tx, companyID, userID, opType, modelID string, cost int) (int, error) {
+	return consumeCreditTx(ctx, tx, companyID, userID, opType, modelID, cost)
+}
+
+// CreditBalance is the company's remaining AI credits (nothing is charged).
+func CreditBalance(ctx context.Context, tx pgx.Tx, companyID string) int {
+	var bal int
+	_ = tx.QueryRow(ctx, `SELECT ai_credit_balance FROM companies WHERE id = $1`, companyID).Scan(&bal)
+	return bal
+}
+
+// RuleBased names features that run rules, not a model: they are free.
+const RuleBased = "rules"
 
 func consumeCreditTx(ctx context.Context, tx pgx.Tx, companyID, userID, opType, modelID string, cost int) (int, error) {
 	if userID != "" {
@@ -567,10 +582,8 @@ func (s *Service) DraftReceiptProposal(ctx context.Context, companyID, userID, p
 
 	var out *ReceiptKnockOffProposal
 	err := s.Store.WithTenantTx(ctx, companyID, func(tx pgx.Tx) error {
-		bal, err := consumeCreditTx(ctx, tx, companyID, userID, "AI_DRAFT_RECEIPT", "deterministic-fallback", 1)
-		if err != nil {
-			return err
-		}
+		bal := CreditBalance(ctx, tx, companyID) // rule-based: no credits
+		var err error
 
 		var pID, pName string
 		hint := "Sharma"
@@ -701,7 +714,7 @@ func (s *Service) TriageSyncIssues(ctx context.Context, companyID, userID string
 	var bal int
 	err := s.Store.WithTenantTx(ctx, companyID, func(tx pgx.Tx) error {
 		var err error
-		bal, err = consumeCreditTx(ctx, tx, companyID, userID, "AI_SYNC_TRIAGE", "deterministic-fallback", 1)
+		bal, err = CreditBalance(ctx, tx, companyID), nil // rule-based: no credits
 		if err != nil {
 			return err
 		}
@@ -772,7 +785,7 @@ func (s *Service) QueryAnalyticsChart(ctx context.Context, companyID, userID, pr
 
 	var out *AnalyticsChartResponse
 	err := s.Store.WithTenantTx(ctx, companyID, func(tx pgx.Tx) error {
-		bal, err := consumeCreditTx(ctx, tx, companyID, userID, "AI_ANALYTICS_QUERY", "deterministic-fallback", 1)
+		bal, err := CreditBalance(ctx, tx, companyID), error(nil) // rule-based: no credits
 		if err != nil {
 			return err
 		}

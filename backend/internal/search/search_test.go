@@ -28,6 +28,8 @@ func TestRank(t *testing.T) {
 		"fortu":        "oil",    // half typed
 		"tt500":        "tata500",
 		"red lable":    "redlabel",
+		"redlabel 500":  "redlabel",
+		"tata tee 500":  "tata500",
 	}
 	for q, want := range cases {
 		got := Rank(q, docs, 3)
@@ -40,5 +42,14 @@ func TestRank(t *testing.T) {
 	}
 	if got := Rank("xyz", docs, 3); len(got) != 0 {
 		t.Errorf("no match expected, got %v", got)
+	}
+}
+
+func TestFold(t *testing.T) {
+	if fold("ashirwad") != fold("aashirvaad") {
+		t.Fatalf("%s vs %s", fold("ashirwad"), fold("aashirvaad"))
+	}
+	if Score("ashirwad atta", "Aashirvaad Atta 5kg") == 0 {
+		t.Fatal("spelling variant should match")
 	}
 }

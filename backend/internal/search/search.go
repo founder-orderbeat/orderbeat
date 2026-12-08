@@ -77,8 +77,30 @@ func isNumber(s string) bool {
 	return s != ""
 }
 
-// tokenScore: 3 exact, 2 prefix, 1.5 within typo allowance (also against a
-// prefix of the same length, for half-typed words), 0 no match.
+// fold is a rough phonetic key for Indian spellings of the same word:
+// "ashirwad" and "aashirvaad" both become "asirvad".
+func fold(s string) string {
+	for _, p := range [][2]string{{"aa", "a"}, {"ee", "i"}, {"oo", "u"}, {"ph", "f"}, {"w", "v"}, {"z", "j"}} {
+		s = strings.ReplaceAll(s, p[0], p[1])
+	}
+	var b []rune
+	var prev rune
+	for _, r := range s {
+		if r == 'h' && prev != 0 && !strings.ContainsRune("aeiou", prev) {
+			continue // bh, dh, kh, sh... -> b, d, k, s
+		}
+		if r == prev {
+			continue
+		}
+		b = append(b, r)
+		prev = r
+	}
+	return string(b)
+}
+
+// tokenScore: 3 exact, 2 prefix, 1.5 within typo allowance, 1.4 same
+// phonetic key, 1.2 typo against a same-length prefix (half-typed words) or a
+// one-letter slip in a three-letter word ("tee" for "tea"), 0 no match.
 func tokenScore(q, c string) float64 {
 	switch {
 	case q == c:
@@ -93,10 +115,17 @@ func tokenScore(q, c string) float64 {
 	}
 	k := allowedTypos(q)
 	if k == 0 {
+		rq, rc := []rune(q), []rune(c)
+		if len(rq) == 3 && len(rc) == 3 && rq[0] == rc[0] && distance(q, c) == 1 {
+			return 1.2
+		}
 		return 0
 	}
 	if distance(q, c) <= k {
 		return 1.5
+	}
+	if len([]rune(q)) >= 5 && fold(q) == fold(c) {
+		return 1.4
 	}
 	if rc := []rune(c); len(rc) > len([]rune(q)) && distance(q, string(rc[:len([]rune(q))])) <= k {
 		return 1.2
@@ -116,6 +145,13 @@ func Score(query string, names ...string) float64 {
 		ct := Normalize(name)
 		if len(ct) == 0 {
 			continue
+		}
+		// Words often typed together: "redlabel", "parleg", "surfexcel".
+		n0 := len(ct)
+		for i := 0; i+1 < n0 && i < 6; i++ {
+			if !isNumber(ct[i]) && !isNumber(ct[i+1]) {
+				ct = append(ct, ct[i]+ct[i+1])
+			}
 		}
 		total := 0.0
 		ok := true

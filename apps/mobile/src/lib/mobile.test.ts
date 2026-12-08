@@ -215,6 +215,8 @@ describe("Offline search, cart fill and Hindi", () => {
     expect(first("fortu")).toBe("oil");
     expect(first("red lable")).toBe("redlabel");
     expect(first("tea 1kg")).toBe("tata1k");
+    expect(first("redlabel 500")).toBe("redlabel");
+    expect(first("tata tee 500")).toBe("tata500");
     expect(rank("xyz", docs, (d) => d.names)).toHaveLength(0);
   });
 

@@ -214,6 +214,10 @@ type PartyPlan struct {
 	Brief       []string          `json:"brief"` // one line each, most important first
 	Priority    float64           `json:"priority"`
 	Flags       []string          `json:"flags,omitempty"`
+	AskAmount   float64           `json:"ask_amount"`             // item 23
+	CollectNote string            `json:"collection_note"`        // item 23
+	OpenBills   []openBill        `json:"open_bills,omitempty"`   // item 23
+	RiskNote    string            `json:"payment_risk,omitempty"` // item 20
 }
 
 // buildPartyPlan works out one shop's brief and cart. items may be shared
@@ -273,6 +277,13 @@ func buildPartyPlan(ctx context.Context, tx pgx.Tx, partyID string, today time.T
 		}
 	}
 	sort.Strings(p.Pending)
+	if p.OpenBills, err = openBills(ctx, tx, partyID); err != nil {
+		return p, err
+	}
+	p.AskAmount, p.CollectNote = collectionAdvice(p.OpenBills, p.OpenDue)
+	if p.RiskNote, _ = paymentRisk(ctx, tx, partyID); p.RiskNote != "" {
+		p.Flags = append(p.Flags, "SLOW_PAYER")
+	}
 	for _, id := range p.Stats.MissedRegular {
 		if it, ok := items[id]; ok {
 			p.Missed = append(p.Missed, it.Name)
@@ -314,12 +325,16 @@ func groupIndian(n int64) string {
 
 func briefLines(p PartyPlan) []string {
 	var b []string
-	if p.OpenDue > 0 {
-		line := "Due " + inr(p.OpenDue)
-		if p.CreditLimit > 0 && p.OpenDue > p.CreditLimit {
-			line += " (over credit limit " + inr(p.CreditLimit) + ")"
-		}
-		b = append(b, line)
+	if p.RiskNote != "" {
+		b = append(b, p.RiskNote)
+	}
+	if p.CollectNote != "" {
+		b = append(b, p.CollectNote)
+	} else if p.OpenDue > 0 {
+		b = append(b, "Due "+inr(p.OpenDue))
+	}
+	if p.CreditLimit > 0 && p.OpenDue > p.CreditLimit {
+		b = append(b, "Over credit limit "+inr(p.CreditLimit)+": orders will need approval")
 	}
 	st := p.Stats
 	switch {
