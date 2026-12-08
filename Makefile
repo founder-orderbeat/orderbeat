@@ -29,7 +29,8 @@ migrate:
 		-f db/migrations/021_two_way_masters.sql \
 		-f db/migrations/022_field_sales_foundation.sql \
 		-f db/migrations/023_growth_and_controls.sql \
-		-f db/migrations/024_tdl_sync.sql
+		-f db/migrations/024_tdl_sync.sql \
+		-f db/migrations/025_force_rls_new_tables.sql
 
 seed:
 	$(PSQL) -h 127.0.0.1 -d $(DB_NAME) -v ON_ERROR_STOP=1 -f db/seeds/001_dev_seed.sql
