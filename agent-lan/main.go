@@ -238,6 +238,7 @@ type agentSyncConfig struct {
 		Stock      []string `json:"stock"`
 		Godown     []string `json:"godown"`
 	} `json:"included_groups"`
+	HistoryImport *historyImportReq `json:"history_import"`
 }
 
 func fetchSyncConfig(cfg Config) agentSyncConfig {
@@ -561,6 +562,11 @@ func pullTallyDeltas(cfg Config, watermarks map[string]int64, alterID *int64, ma
 
 	if mastersOnly {
 		return
+	}
+
+	// Onboarding: past sales invoices, one month per cycle, when requested.
+	if syncCfg.HistoryImport != nil {
+		importSalesHistoryChunk(cfg, syncCfg.HistoryImport)
 	}
 
 	// 3. VCH_SALES_ORDER / voucher deltas

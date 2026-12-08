@@ -184,7 +184,9 @@ func (s *Server) handleAgentSyncConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	var legalName, wsCode, tallyGUID, compGSTIN, stateCode, preset string
 	var rulesRaw, ledgerRaw json.RawMessage
+	var historyImport map[string]string
 	err := s.Store.WithTenantTx(r.Context(), companyID, func(tx pgx.Tx) error {
+		historyImport = historyImportRequest(r.Context(), tx, companyID)
 		_ = tx.QueryRow(r.Context(), `
 			SELECT legal_name, COALESCE(workspace_code, code), COALESCE(tally_company_guid, ''),
 			       COALESCE(company_gstin, ''), COALESCE(state_code, '29')
@@ -246,6 +248,8 @@ func (s *Server) handleAgentSyncConfig(w http.ResponseWriter, r *http.Request) {
 		"included_ledger_groups_csv":  strings.Join(includedGroups["ledger"], ","),
 		"included_stock_groups_csv":   strings.Join(includedGroups["stock"], ","),
 		"included_godowns_csv":        strings.Join(includedGroups["godown"], ","),
+		// Set when an admin asked for past sales invoices to be read from Tally.
+		"history_import": historyImport,
 	})
 }
 

@@ -204,6 +204,19 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("POST /v1/parties", s.requireAuth(requireRoles(rolesCustomers, s.handleCreateParty)))
 	s.Mux.HandleFunc("GET /v1/items", s.requireAuth(s.handleListItems))
 	s.Mux.HandleFunc("POST /v1/items", s.requireAuth(requireRoles(rolesMasters, s.handleCreateItem)))
+	s.Mux.HandleFunc("GET /v1/price-lists", s.requireAuth(s.handlePriceLists))
+	s.Mux.HandleFunc("GET /v1/price-lists/{name}/rates", s.requireAuth(s.handlePriceListRates))
+	s.Mux.HandleFunc("PUT /v1/price-lists/{name}", s.requireAuth(requireRoles(rolesBackOffice, s.handlePutPriceList)))
+	s.Mux.HandleFunc("DELETE /v1/price-lists/{name}", s.requireAuth(requireRoles(rolesBackOffice, s.handleDeletePriceList)))
+	s.Mux.HandleFunc("POST /v1/returns", s.requireAuth(requireRoles(rolesAnyTenant, s.handleCreateReturn)))
+	s.Mux.HandleFunc("GET /v1/parties/{id}/returns", s.requireAuth(s.handleListReturns))
+	s.Mux.HandleFunc("POST /v1/vouchers/{id}/delivery", s.requireAuth(requireRoles(rolesDelivery, s.handleRecordDelivery)))
+	s.Mux.HandleFunc("GET /v1/substitutions", s.requireAuth(s.handleListSubstitutions))
+	s.Mux.HandleFunc("POST /v1/substitutions", s.requireAuth(requireRoles(rolesManagers, s.handleCreateSubstitution)))
+	s.Mux.HandleFunc("DELETE /v1/substitutions/{id}", s.requireAuth(requireRoles(rolesManagers, s.handleDeleteSubstitution)))
+	s.Mux.HandleFunc("POST /v1/sync/history-import", s.requireAuth(requireSyncManager(s.handleRequestHistoryImport)))
+	s.Mux.HandleFunc("GET /v1/sync/history-import", s.requireAuth(requireSyncManager(s.handleHistoryImportStatus)))
+	s.Mux.HandleFunc("POST /v1/sync/history", s.handleIngestHistory)
 	s.Mux.HandleFunc("PATCH /v1/parties/{id}", s.requireAuth(requireRoles(rolesCustomers, s.handleUpdateParty)))
 	s.Mux.HandleFunc("PATCH /v1/items/{id}", s.requireAuth(requireRoles(rolesMasters, s.handleUpdateItem)))
 	s.Mux.HandleFunc("POST /v1/parties/{id}/tally", s.requireAuth(requireRoles(rolesBackOffice, s.handleMasterTallyAction("parties"))))
@@ -560,6 +573,8 @@ func (s *Server) handleListParties(w http.ResponseWriter, r *http.Request, claim
 		Phone          string   `json:"phone"`
 		GSTIN          string   `json:"gstin"`
 		StateCode      string   `json:"state_code"`
+		PriceList      string   `json:"price_list"`
+		ShopType       string   `json:"shop_type"`
 	}
 	items := make([]partyDTO, 0)
 	var total int
@@ -573,7 +588,8 @@ func (s *Server) handleListParties(w http.ResponseWriter, r *http.Request, claim
 		}
 		rows, err := tx.Query(r.Context(), `
 			SELECT id::text, party_code, name, city_name, area_name, credit_limit, open_due, days_since_order, geo_lat, geo_lng, geo_radius_m,
-			       tally_status, COALESCE(tally_error,''), COALESCE(phone,''), COALESCE(gstin,''), state_code
+			       tally_status, COALESCE(tally_error,''), COALESCE(phone,''), COALESCE(gstin,''), state_code,
+			       COALESCE(price_list,''), COALESCE(shop_type,'')
 			FROM parties
 			WHERE ($1 = '' OR LOWER(name) LIKE '%' || LOWER($1) || '%' OR LOWER(party_code) LIKE '%' || LOWER($1) || '%' OR LOWER(city_name) LIKE '%' || LOWER($1) || '%')
 			ORDER BY name ASC
@@ -585,7 +601,7 @@ func (s *Server) handleListParties(w http.ResponseWriter, r *http.Request, claim
 		defer rows.Close()
 		for rows.Next() {
 			var p partyDTO
-			if err := rows.Scan(&p.ID, &p.PartyCode, &p.Name, &p.CityName, &p.AreaName, &p.CreditLimit, &p.OpenDue, &p.DaysSinceOrder, &p.GeoLat, &p.GeoLng, &p.GeoRadiusM, &p.TallyStatus, &p.TallyError, &p.Phone, &p.GSTIN, &p.StateCode); err != nil {
+			if err := rows.Scan(&p.ID, &p.PartyCode, &p.Name, &p.CityName, &p.AreaName, &p.CreditLimit, &p.OpenDue, &p.DaysSinceOrder, &p.GeoLat, &p.GeoLng, &p.GeoRadiusM, &p.TallyStatus, &p.TallyError, &p.Phone, &p.GSTIN, &p.StateCode, &p.PriceList, &p.ShopType); err != nil {
 				return err
 			}
 			items = append(items, p)

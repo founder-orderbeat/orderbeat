@@ -113,11 +113,13 @@ func (s *Server) handleUpdateParty(w http.ResponseWriter, r *http.Request, claim
 		GeoLat     *float64 `json:"geo_lat"`
 		GeoLng     *float64 `json:"geo_lng"`
 		GeoRadiusM *int     `json:"geo_radius_m"`
+		PriceList  *string  `json:"price_list"`
+		ShopType   *string  `json:"shop_type"`
 	}
 	raw, _ := json.Marshal(in)
 	_ = json.Unmarshal(raw, &local)
-	if local.StateCode != nil && !backOffice {
-		writeError(w, http.StatusForbidden, "only the office can change the GST state")
+	if (local.StateCode != nil || local.PriceList != nil) && !backOffice {
+		writeError(w, http.StatusForbidden, "only the office can change the GST state or price list")
 		return
 	}
 	var status string
@@ -130,9 +132,11 @@ func (s *Server) handleUpdateParty(w http.ResponseWriter, r *http.Request, claim
 			UPDATE parties SET
 				city_name = COALESCE($2, city_name), area_name = COALESCE($3, area_name),
 				state_code = COALESCE($4, state_code), geo_lat = COALESCE($5, geo_lat),
-				geo_lng = COALESCE($6, geo_lng), geo_radius_m = COALESCE($7, geo_radius_m)
+				geo_lng = COALESCE($6, geo_lng), geo_radius_m = COALESCE($7, geo_radius_m),
+				price_list = CASE WHEN $8::text IS NULL THEN price_list ELSE NULLIF($8::text,'') END,
+				shop_type = CASE WHEN $9::text IS NULL THEN shop_type ELSE NULLIF($9::text,'') END
 			WHERE id = $1
-		`, id, local.CityName, local.AreaName, local.StateCode, local.GeoLat, local.GeoLng, local.GeoRadiusM); err != nil {
+		`, id, local.CityName, local.AreaName, local.StateCode, local.GeoLat, local.GeoLng, local.GeoRadiusM, local.PriceList, local.ShopType); err != nil {
 			return err
 		}
 		if _, err := editMaster(r.Context(), tx, "parties", id, changes); err != nil {

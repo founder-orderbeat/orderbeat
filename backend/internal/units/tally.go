@@ -2,6 +2,8 @@ package units
 
 import (
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 )
 
@@ -105,4 +107,28 @@ func TallyRateUnit(tallyBaseUnits string, masters map[string]TallyUnit, fallback
 	}
 	chain, _ := expand(name, masters, 0)
 	return chain[0].Name
+}
+
+// ParseQtyText turns Tally quantity text ("12 Box", "2.5 Case", "2 Case 3 Box",
+// "1,200 Pcs") into base units. A number without a known unit counts as base units.
+func (l Ladder) ParseQtyText(text string) float64 {
+	fields := strings.Fields(strings.ReplaceAll(text, ",", ""))
+	total := 0.0
+	for i := 0; i < len(fields); i++ {
+		n, err := strconv.ParseFloat(fields[i], 64)
+		if err != nil {
+			continue
+		}
+		factor := 1.0
+		if i+1 < len(fields) {
+			if _, numErr := strconv.ParseFloat(fields[i+1], 64); numErr != nil {
+				if u, ok := l.Find(fields[i+1]); ok {
+					factor = u.Factor
+				}
+				i++
+			}
+		}
+		total += n * factor
+	}
+	return round4(math.Abs(total))
 }

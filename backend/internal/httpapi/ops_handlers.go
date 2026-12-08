@@ -49,6 +49,8 @@ func (s *Server) handleCreateParty(w http.ResponseWriter, r *http.Request, claim
 		CreditLimit float64  `json:"credit_limit"`
 		GeoLat      *float64 `json:"geo_lat"`
 		GeoLng      *float64 `json:"geo_lng"`
+		PriceList   string   `json:"price_list"`
+		ShopType    string   `json:"shop_type"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || strings.TrimSpace(in.Name) == "" {
 		writeError(w, http.StatusBadRequest, "name and valid json required")
@@ -88,9 +90,9 @@ func (s *Server) handleCreateParty(w http.ResponseWriter, r *http.Request, claim
 		}
 		tallyStatus = newCustomerStatus(r.Context(), tx, claims.CompanyID, claims.Role)
 		_, err = tx.Exec(r.Context(), `
-			INSERT INTO parties (id, company_id, party_code, name, ledger_group, city_name, area_name, phone, gstin, state_code, credit_limit, geo_lat, geo_lng, tally_status, created_by)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),NULLIF($9,''),$10,$11,$12,$13,$14,$15)
-		`, id, claims.CompanyID, in.PartyCode, in.Name, in.LedgerGroup, in.CityName, in.AreaName, in.Phone, in.GSTIN, in.StateCode, in.CreditLimit, in.GeoLat, in.GeoLng, tallyStatus, claims.UserID)
+			INSERT INTO parties (id, company_id, party_code, name, ledger_group, city_name, area_name, phone, gstin, state_code, credit_limit, geo_lat, geo_lng, tally_status, created_by, price_list, shop_type)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),NULLIF($9,''),$10,$11,$12,$13,$14,$15,NULLIF($16,''),NULLIF($17,''))
+		`, id, claims.CompanyID, in.PartyCode, in.Name, in.LedgerGroup, in.CityName, in.AreaName, in.Phone, in.GSTIN, in.StateCode, in.CreditLimit, in.GeoLat, in.GeoLng, tallyStatus, claims.UserID, in.PriceList, in.ShopType)
 		if err != nil {
 			return err
 		}
@@ -406,14 +408,14 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 			SELECT geofence_radius_m, enforce_geofence_block FROM company_policies WHERE company_id = $1
 		`, claims.CompanyID).Scan(&policyRadius, &enforceGeo)
 
-		var partyStateCode string
+		var partyStateCode, priceList string
 		var creditLimit, openDue float64
 		var shopLat, shopLng *float64
 		var partyRadius int
 		if err := tx.QueryRow(r.Context(), `
-			SELECT state_code, credit_limit, open_due, geo_lat, geo_lng, geo_radius_m
+			SELECT state_code, credit_limit, open_due, geo_lat, geo_lng, geo_radius_m, COALESCE(price_list,'')
 			FROM parties WHERE id = $1
-		`, in.PartyID).Scan(&partyStateCode, &creditLimit, &openDue, &shopLat, &shopLng, &partyRadius); err != nil {
+		`, in.PartyID).Scan(&partyStateCode, &creditLimit, &openDue, &shopLat, &shopLng, &partyRadius, &priceList); err != nil {
 			httpStatus = http.StatusBadRequest
 			return fmt.Errorf("party not found")
 		}
@@ -457,6 +459,8 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 			FreeQtyBase float64
 			QtyEntered  []byte
 			RateUnit    string
+			PriceList   string
+			DiscountPct float64
 		}
 		var prepLines []preparedLine
 		unitAliases, err := loadUnitAliases(r.Context(), tx, claims.CompanyID)
@@ -481,6 +485,9 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 			if err != nil {
 				return err
 			}
+			// The customer's price list, when the item is on it, sets the rate and discount.
+			price := priceFor(r.Context(), tx, priceList, itemID, rate)
+			rate = price.Rate
 			// "Box" below means the item's rate unit (box_qty base units), which is
 			// what schemes and batch stock are counted in.
 			boxFactor := float64(boxQty)
@@ -522,6 +529,7 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 				httpStatus = http.StatusBadRequest
 				return fmt.Errorf("%s: quantity must be more than zero", ln.SKU)
 			}
+			taxable = applyDiscount(taxable, price.DiscountPct)
 			// Legacy columns, kept filled for older screens and reports.
 			lineBoxes := int(math.Floor(qtyBase/boxFactor + 1e-9))
 			lineLoose := int(math.Round(qtyBase - float64(lineBoxes)*boxFactor))
@@ -533,7 +541,8 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 			sRows, err := tx.Query(r.Context(), `
 				SELECT scheme_code, min_boxes, free_boxes, discount_pct
 				FROM scheme_slabs WHERE item_id = $1 AND is_active = TRUE
-			`, itemID)
+				  AND (price_list IS NULL OR price_list = NULLIF($2,''))
+			`, itemID, priceList)
 			if err == nil {
 				for sRows.Next() {
 					var sc rules.SchemeSlab
@@ -595,6 +604,8 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 				FreeQtyBase: float64(sch.FreeBoxes) * boxFactor,
 				QtyEntered:  mustJSON(entered),
 				RateUnit:    uinfo.RateUnit,
+				PriceList:   price.PriceList,
+				DiscountPct: price.DiscountPct,
 			})
 		}
 
@@ -613,11 +624,12 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 			INSERT INTO vouchers (
 				id, company_id, app_sync_txn_id, voucher_type, voucher_number, voucher_date, party_id,
 				workflow_state, sync_status, origin_mode, rule_reason_codes,
-				gross_amount, tax_amount, net_amount, created_by, source_prompt, request_hash
-			) VALUES ($1,$2,$3,'SALES_ORDER',$4,$5::date,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14,NULLIF($15,''),$16)
+				gross_amount, tax_amount, net_amount, created_by, source_prompt, request_hash, credited_user_id
+			) VALUES ($1,$2,$3,'SALES_ORDER',$4,$5::date,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14,NULLIF($15,''),$16,$17)
 		`, voucherID, claims.CompanyID, in.AppSyncTxnID, voucherNum, in.VoucherDate, in.PartyID,
 			workflowState, syncStatus, in.OriginMode, string(rcJSON),
-			totalGross, totalTax, totalNet, claims.UserID, in.SourcePrompt, reqHash)
+			totalGross, totalTax, totalNet, claims.UserID, in.SourcePrompt, reqHash,
+			creditedRep(r.Context(), tx, claims.UserID, in.PartyID, time.Now()))
 		if err != nil {
 			return err
 		}
@@ -627,11 +639,11 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 				INSERT INTO voucher_lines (
 					company_id, voucher_id, line_no, item_id, batch_id, boxes, loose_pcs, free_boxes,
 					unit_rate, gst_rate, cgst_amount, sgst_amount, igst_amount, scheme_hint, line_total,
-					qty_base, free_qty_base, qty_entered, rate_unit
-				) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19)
+					qty_base, free_qty_base, qty_entered, rate_unit, price_list, discount_pct
+				) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19,NULLIF($20,''),$21)
 			`, claims.CompanyID, voucherID, i+1, pl.ItemID, pl.BatchID, pl.Boxes, pl.LoosePcs, pl.FreeBoxes,
 				pl.UnitRate, pl.GSTRate, pl.GST.CGST, pl.GST.SGST, pl.GST.IGST, pl.Hint, pl.GST.GrossTotal,
-				pl.QtyBase, pl.FreeQtyBase, string(pl.QtyEntered), pl.RateUnit)
+				pl.QtyBase, pl.FreeQtyBase, string(pl.QtyEntered), pl.RateUnit, pl.PriceList, pl.DiscountPct)
 			if err != nil {
 				return err
 			}

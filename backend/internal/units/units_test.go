@@ -93,3 +93,13 @@ func TestResolveAliases(t *testing.T) {
 		t.Fatalf("company alias = %q", got)
 	}
 }
+
+func TestParseQtyText(t *testing.T) {
+	l := New("Pcs", Unit{Name: "Box", Factor: 12}, Unit{Name: "Case", Factor: 144})
+	cases := map[string]float64{"12 Box": 144, " 2.5 Case": 360, "2 Case 3 Box": 324, "1,200 Pcs": 1200, "7": 7, "3 Nos": 3, "-2 Box": 24}
+	for in, want := range cases {
+		if got := l.ParseQtyText(in); got != want {
+			t.Errorf("ParseQtyText(%q) = %v, want %v", in, got, want)
+		}
+	}
+}
