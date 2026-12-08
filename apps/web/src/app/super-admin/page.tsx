@@ -291,7 +291,7 @@ export default function SuperAdminPage() {
                   onChange={(e) => setWsCode(e.target.value.toUpperCase())}
                   placeholder="e.g. METRO26"
                   required
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono uppercase"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono uppercase placeholder:normal-case"
                 />
               </label>
               <label className="block font-semibold">

@@ -791,6 +791,8 @@ func (s *Server) handleSuperAdminTenants(w http.ResponseWriter, r *http.Request,
 		TrialEndsAt            string `json:"trial_ends_at,omitempty"`
 		OTAChannel             string `json:"ota_channel"`
 		AgentLastSeenAt        string `json:"agent_last_seen_at,omitempty"`
+		TDLVersion             string `json:"tdl_version,omitempty"`      // Tally add-on, when it has called in
+		TDLLastSeenAt          string `json:"tdl_last_seen_at,omitempty"`
 		SyncHalted             bool   `json:"sync_halted"`
 	}
 	rows, err := s.Store.Pool.Query(r.Context(), `
@@ -822,6 +824,7 @@ func (s *Server) handleSuperAdminTenants(w http.ResponseWriter, r *http.Request,
 				FROM tenant_licenses WHERE company_id = $1 ORDER BY created_at DESC LIMIT 1
 			`, out[i].ID).Scan(&out[i].PlanTier, &out[i].DeploymentMode, &out[i].MaxActiveUsers, &out[i].LicenseExpiresAt, &out[i].OTAChannel)
 			_ = tx.QueryRow(r.Context(), `SELECT COALESCE(max(last_seen_at)::text, '') FROM agent_credentials WHERE company_id = $1 AND status = 'ACTIVE'`, out[i].ID).Scan(&out[i].AgentLastSeenAt)
+			_ = tx.QueryRow(r.Context(), `SELECT tdl_version, last_seen_at::text FROM tdl_clients WHERE company_id = $1`, out[i].ID).Scan(&out[i].TDLVersion, &out[i].TDLLastSeenAt)
 			return nil
 		})
 	}

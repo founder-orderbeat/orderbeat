@@ -319,6 +319,8 @@ interface PlatformTenantRow {
   trial_ends_at?: string;
   ota_channel?: string;
   agent_last_seen_at?: string;
+  tdl_version?: string;
+  tdl_last_seen_at?: string;
   sync_halted?: boolean;
 }
 
@@ -3201,7 +3203,7 @@ function AdminConsolePageInner() {
                     <th className="pb-2 pr-4">Plan</th>
                     <th className="pb-2 pr-4">Seats</th>
                     <th className="pb-2 pr-4">Transport</th>
-                    <th className="pb-2 pr-4">Tally Agent</th>
+                    <th className="pb-2 pr-4">Tally connection</th>
                     <th className="pb-2 pr-4 text-right">AI / WA Credits</th>
                     <th className="pb-2 pr-4">Status</th>
                     <th className="pb-2">Break-Glass</th>
@@ -3209,7 +3211,9 @@ function AdminConsolePageInner() {
                 </thead>
                 <tbody>
                   {tenants.map((t) => {
-                    const seenH = t.agent_last_seen_at ? (Date.now() - Date.parse(t.agent_last_seen_at)) / 3600000 : null;
+                    // Any agent-token call counts: the LAN connector and the Tally add-on both use one.
+                    const seenH = t.agent_last_seen_at ? (Date.now() - Date.parse(t.agent_last_seen_at.replace(" ", "T"))) / 3600000 : null;
+                    const viaAddon = Boolean(t.tdl_last_seen_at);
                     return (
                       <tr key={t.id} className="border-b border-slate-100">
                         <td className="py-2 pr-4 font-medium">
@@ -3222,9 +3226,14 @@ function AdminConsolePageInner() {
                         <td className="py-2 pr-4">{transportLabel(t.deployment_mode)}</td>
                         <td className="py-2 pr-4">
                           <span className={`rounded px-1.5 py-0.5 text-[12px] font-semibold ${seenH === null ? "bg-slate-100 text-slate-500" : seenH < 1 ? "bg-green-100 text-green-700" : seenH < 24 ? "bg-amber-100 text-amber-700" : "bg-rose-100 text-rose-700"}`}>
-                            {seenH === null ? "NEVER SEEN" : seenH < 1 ? "ONLINE" : `${Math.round(seenH)}h ago`}
+                            {seenH === null ? "Not connected" : seenH < 1 ? "Online" : `${Math.round(seenH)}h ago`}
                           </span>
-                          {t.sync_halted && <span className="ml-1 rounded bg-rose-100 px-1.5 py-0.5 text-[12px] font-semibold text-rose-700">SYNC HALTED</span>}
+                          {seenH !== null && (
+                            <div className="mt-0.5 text-[12px] text-slate-500">
+                              {viaAddon ? `Tally add-on${t.tdl_version ? ` v${t.tdl_version}` : ""}` : "LAN connector"}
+                            </div>
+                          )}
+                          {t.sync_halted && <span className="ml-1 rounded bg-rose-100 px-1.5 py-0.5 text-[12px] font-semibold text-rose-700">Sync paused</span>}
                         </td>
                         <td className="py-2 pr-4 text-right font-mono">{t.ai_credit_balance} / {t.wa_credit_balance ?? 0}</td>
                         <td className="py-2 pr-4">
@@ -3281,7 +3290,8 @@ function AdminConsolePageInner() {
                   ["Revenue", inr(usage?.totals.revenue_inr ?? 0)],
                   ["Variable Cost", inr(usage?.totals.variable_cost_inr ?? 0)],
                   ["Gross Margin", inr(usage?.totals.gross_margin_inr ?? 0)],
-                  ["Margin %", `${(usage?.totals.gross_margin_pct ?? 0).toFixed(1)}%`],
+                  // No AI, WhatsApp or storage use recorded means no cost yet, not a 100% margin.
+                  ["Margin %", (usage?.totals.variable_cost_inr ?? 0) === 0 ? "No usage recorded" : `${(usage?.totals.gross_margin_pct ?? 0).toFixed(1)}%`],
                 ].map(([lbl, val]) => (
                   <div key={lbl} className="rounded-xl bg-slate-50 p-3">
                     <div className="text-xs text-slate-500">{lbl}</div>
