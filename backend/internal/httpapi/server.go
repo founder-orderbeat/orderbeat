@@ -599,6 +599,7 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, claims 
 		GSTRate       float64 `json:"gst_rate"`
 		BoxQty        int     `json:"box_qty"`
 		WholesaleRate float64 `json:"wholesale_rate"`
+		itemUnitsView
 	}
 	items := make([]itemDTO, 0)
 	var total int
@@ -611,10 +612,10 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, claims 
 			return err
 		}
 		rows, err := tx.Query(r.Context(), `
-			SELECT id::text, sku, name, stock_group, gst_rate, box_qty, wholesale_rate
-			FROM stock_items
-			WHERE ($1 = '' OR LOWER(name) LIKE '%' || LOWER($1) || '%' OR LOWER(sku) LIKE '%' || LOWER($1) || '%' OR LOWER(stock_group) LIKE '%' || LOWER($1) || '%')
-			ORDER BY name ASC
+			SELECT si.id::text, si.sku, si.name, si.stock_group, si.gst_rate, si.box_qty, si.wholesale_rate, `+itemUnitColumnsSQL+`
+			FROM stock_items si
+			WHERE ($1 = '' OR LOWER(si.name) LIKE '%' || LOWER($1) || '%' OR LOWER(si.sku) LIKE '%' || LOWER($1) || '%' OR LOWER(si.stock_group) LIKE '%' || LOWER($1) || '%')
+			ORDER BY si.name ASC
 			LIMIT $2 OFFSET $3
 		`, searchQ, limit, offset)
 		if err != nil {
@@ -623,9 +624,11 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, claims 
 		defer rows.Close()
 		for rows.Next() {
 			var it itemDTO
-			if err := rows.Scan(&it.ID, &it.SKU, &it.Name, &it.StockGroup, &it.GSTRate, &it.BoxQty, &it.WholesaleRate); err != nil {
+			var su scannedItemUnits
+			if err := rows.Scan(append([]any{&it.ID, &it.SKU, &it.Name, &it.StockGroup, &it.GSTRate, &it.BoxQty, &it.WholesaleRate}, su.dest()...)...); err != nil {
 				return err
 			}
+			it.itemUnitsView = su.view(it.BoxQty)
 			items = append(items, it)
 		}
 		return rows.Err()

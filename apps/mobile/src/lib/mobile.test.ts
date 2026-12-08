@@ -147,3 +147,48 @@ describe("Order preview money", () => {
     expect(many.grandTotal).toBe(many.subtotal + many.totalTax);
   });
 });
+
+import { formatQty, resolveUnit, toBase, toQuantities, unitInfoOf } from "./units";
+
+describe("Mobile item units", () => {
+  const item = {
+    box_qty: 12,
+    base_unit: "Pcs",
+    rate_unit: "Box",
+    units: [
+      { name: "Pcs", factor: 1 },
+      { name: "Case", factor: 144 },
+      { name: "Box", factor: 12 },
+    ],
+  };
+
+  it("adds mixed units in base units and formats largest first", () => {
+    const info = unitInfoOf(item);
+    expect(info.units.map((u) => u.name)).toEqual(["Case", "Box", "Pcs"]);
+    const qty = { Box: 3, Case: 2, Pcs: 5 };
+    expect(toBase(info, qty)).toBe(2 * 144 + 36 + 5);
+    expect(formatQty(info, qty)).toBe("2 Case 3 Box 5 Pcs");
+    expect(toQuantities({ Box: 0, Case: 1 })).toEqual([{ unit: "Case", qty: 1 }]);
+  });
+
+  it("falls back to Pcs/Box for older servers and resolves trade words", () => {
+    const legacy = unitInfoOf({ box_qty: 24 });
+    expect(legacy.rateUnit).toBe("Box");
+    expect(legacy.baseUnit).toBe("Pcs");
+    expect(resolveUnit(legacy, "dabba", { dabba: "Box" })).toBe("Box");
+    expect(resolveUnit(legacy, "peti", { peti: "Case" })).toBe("");
+  });
+
+  it("prices loose pieces by base units, same as the server", () => {
+    const res = computeOrderPreview({
+      lines: [{ sku: "T", name: "Tea", boxes: 0, unitRate: 1200, gstRate: 18, qtyBase: 18, rateFactor: 12 }],
+      slabs: [{ sku: "T", scheme_code: "B1G1", min_boxes: 2, free_boxes: 1 }],
+      companyStateCode: "29",
+      partyStateCode: "29",
+      creditLimit: 0,
+      openDue: 0,
+    });
+    expect(res.subtotal).toBe(1800); // 1.5 Box
+    expect(res.freeBoxesTotal).toBe(0); // only 1 whole Box
+  });
+});

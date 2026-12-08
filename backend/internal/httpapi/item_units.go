@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"strings"
 
@@ -175,4 +176,90 @@ func fillLineUnits(ctx context.Context, q dbQuerier, companyID string, masters *
 	// Re-express the rate per Tally's rate unit (e.g. ₹1416/Box -> ₹118/Pcs).
 	lu.TallyRate = math.Round(unitRate*tallyU.Factor/rateU.Factor*10000) / 10000
 	return nil
+}
+
+// mustJSON marshals values that cannot fail (plain structs and slices).
+func mustJSON(v any) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return []byte("null")
+	}
+	return b
+}
+
+// itemUnitColumnsSQL selects an item's unit fields; it expects stock_items
+// aliased as si and pairs with scanItemUnits.
+const itemUnitColumnsSQL = `COALESCE(si.base_unit,''), COALESCE(si.rate_unit,''), COALESCE(si.sale_unit,''),
+	COALESCE((SELECT json_agg(json_build_object('name', iu.unit_name, 'factor', iu.factor::float8) ORDER BY iu.factor DESC)
+	          FROM item_units iu WHERE iu.item_id = si.id), '[]')::text`
+
+// itemUnitsView is what clients get for each item: the ladder plus which unit
+// prices are quoted in and the smallest unit reps may sell.
+type itemUnitsView struct {
+	BaseUnit string       `json:"base_unit"`
+	RateUnit string       `json:"rate_unit"`
+	SaleUnit string       `json:"sale_unit"`
+	Units    []units.Unit `json:"units"`
+}
+
+// scannedItemUnits holds the raw columns from itemUnitColumnsSQL.
+type scannedItemUnits struct {
+	base, rate, sale, unitsJSON string
+}
+
+func (s *scannedItemUnits) dest() []any { return []any{&s.base, &s.rate, &s.sale, &s.unitsJSON} }
+
+// view builds the client view, falling back to the legacy Pcs/Box ladder.
+func (s scannedItemUnits) view(boxQty int) itemUnitsView {
+	var us []units.Unit
+	_ = json.Unmarshal([]byte(s.unitsJSON), &us)
+	var l units.Ladder
+	if s.base == "" || len(us) == 0 {
+		l = units.Legacy(boxQty)
+	} else {
+		others := make([]units.Unit, 0, len(us))
+		for _, u := range us {
+			if !strings.EqualFold(u.Name, s.base) {
+				others = append(others, u)
+			}
+		}
+		l = units.New(s.base, others...)
+	}
+	v := itemUnitsView{BaseUnit: l.Base, RateUnit: s.rate, SaleUnit: s.sale, Units: l.Units}
+	if _, ok := l.Find(v.RateUnit); !ok {
+		v.RateUnit = l.Units[0].Name
+	}
+	if _, ok := l.Find(v.SaleUnit); !ok {
+		v.SaleUnit = l.Base
+	}
+	return v
+}
+
+// loadUnitAliases returns the company's own unit words (alias -> unit), lower-case.
+func loadUnitAliases(ctx context.Context, q dbQuerier, companyID string) (map[string]string, error) {
+	rows, err := q.Query(ctx, `SELECT lower(alias), unit_name FROM unit_aliases WHERE company_id = $1`, companyID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var a, u string
+		if err := rows.Scan(&a, &u); err != nil {
+			return nil, err
+		}
+		out[a] = u
+	}
+	return out, rows.Err()
+}
+
+func mergeAliases(base, over map[string]string) map[string]string {
+	out := make(map[string]string, len(base)+len(over))
+	for k, v := range base {
+		out[k] = v
+	}
+	for k, v := range over {
+		out[k] = v
+	}
+	return out
 }

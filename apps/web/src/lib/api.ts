@@ -38,6 +38,10 @@ export interface StockItem {
   gst_rate: number;
   box_qty: number;
   wholesale_rate: number;
+  base_unit?: string;
+  rate_unit?: string;
+  sale_unit?: string;
+  units?: { name: string; factor: number }[];
 }
 
 export interface StockBatch {

@@ -15,6 +15,7 @@ import { fmtINR, mobileFetch, MobileSession, uploadPhotoBinary } from "../lib/ap
 import { checkPerimeter } from "../lib/geofence";
 import { BootstrapBundle, CachedItem, CachedParty, CachedSlab, SQLiteMasterCache } from "../lib/masterCache";
 import { computeOrderPreview } from "../lib/pricing";
+import { factorOf, formatQty, toBase, toQuantities, UnitInfo, unitInfoOf } from "../lib/units";
 import { TokenSource, WAL_TTL_MS, WalEntry, WalQueue } from "../lib/wal";
 
 const IS_DEV = typeof __DEV__ !== "undefined" ? __DEV__ : process.env.NODE_ENV !== "production";
@@ -40,9 +41,10 @@ function friendlyError(raw: string): string {
 interface CartLine {
   sku: string;
   name: string;
-  rate: number;
+  rate: number; // per info.rateUnit
   gstRate: number;
-  boxes: number;
+  info: UnitInfo;
+  qty: Record<string, number>; // per unit, e.g. { Case: 2, Box: 3 }
 }
 
 const ZERO_REASONS: { key: "" | "SHOP_CLOSED" | "STOCK_AVAILABLE" | "OVERDUE_BLOCK"; label: string }[] = [
@@ -176,16 +178,27 @@ export function FieldRepScreen({
     }
   }
 
-  function addCartBoxes(sku: string, name: string, rate: number, gstRate: number, delta: number) {
+  /** Adds delta of one unit (rate unit when omitted) to an item's cart line. */
+  function addCartQty(
+    item: { sku: string; name: string; rate: number; gstRate: number; info: UnitInfo },
+    delta: number,
+    unit?: string
+  ) {
+    const u = unit || item.info.rateUnit;
     setCart((prev) => {
-      const idx = prev.findIndex((c) => c.sku === sku);
+      const idx = prev.findIndex((c) => c.sku === item.sku);
       if (idx === -1) {
-        return delta > 0 ? [...prev, { sku, name, rate, gstRate, boxes: delta }] : prev;
+        return delta > 0 ? [...prev, { ...item, qty: { [u]: delta } }] : prev;
       }
-      const nextBoxes = prev[idx].boxes + delta;
-      if (nextBoxes <= 0) return prev.filter((c) => c.sku !== sku);
-      return prev.map((c) => (c.sku === sku ? { ...c, boxes: nextBoxes } : c));
+      const line = prev[idx];
+      const nextQty = { ...line.qty, [u]: Math.max(0, (line.qty[u] || 0) + delta) };
+      if (toBase(line.info, nextQty) <= 0) return prev.filter((c) => c.sku !== item.sku);
+      return prev.map((c) => (c.sku === item.sku ? { ...c, qty: nextQty } : c));
     });
+  }
+
+  function cartItemFor(it: CachedItem) {
+    return { sku: it.sku, name: it.name, rate: it.wholesale_rate, gstRate: it.gst_rate, info: unitInfoOf(it) };
   }
 
   async function submitZeroOrderVisit() {
@@ -267,13 +280,13 @@ export function FieldRepScreen({
       rep_lat: effectiveCoords.lat,
       rep_lng: effectiveCoords.lng,
       origin_mode: "MANUAL",
-      lines: cart.map((c) => ({ sku: c.sku, boxes: c.boxes })),
+      lines: cart.map((c) => ({ sku: c.sku, quantities: toQuantities(c.qty) })),
     };
     if (offline) {
       await wal.enqueue({
         opType: "ORDER",
         endpoint: "/v1/orders",
-        summary: `Order (${cart.map((c) => `${c.sku}x${c.boxes}`).join(", ")})`,
+        summary: `Order (${cart.map((c) => `${c.sku} ${formatQty(c.info, c.qty)}`).join(", ")})`,
         payload,
       });
       await refreshWal();
@@ -320,7 +333,15 @@ export function FieldRepScreen({
       it.sku.toLowerCase().includes(itemSearch.toLowerCase())
   );
   const preview = computeOrderPreview({
-    lines: cart.map((c) => ({ sku: c.sku, name: c.name, boxes: c.boxes, unitRate: c.rate, gstRate: c.gstRate })),
+    lines: cart.map((c) => ({
+      sku: c.sku,
+      name: c.name,
+      boxes: 0,
+      unitRate: c.rate,
+      gstRate: c.gstRate,
+      qtyBase: toBase(c.info, c.qty),
+      rateFactor: factorOf(c.info, c.info.rateUnit),
+    })),
     slabs,
     companyStateCode,
     partyStateCode: activeParty?.state_code || companyStateCode,
@@ -504,7 +525,9 @@ export function FieldRepScreen({
                     }>(session.serverUrl, "/v1/ai/drafts/sales-order", { method: "POST", body: JSON.stringify({ prompt_text: aiPrompt, persist_draft: false }) }, session.accessToken);
                     if (res.lines?.[0]) {
                       const l = res.lines[0];
-                      addCartBoxes(l.sku, l.item_name, l.unit_rate, l.gst_rate, l.boxes);
+                      const known = items.find((i) => i.sku === l.sku);
+                      const info = known ? unitInfoOf(known) : unitInfoOf({ box_qty: 1 });
+                      addCartQty({ sku: l.sku, name: l.item_name, rate: l.unit_rate, gstRate: l.gst_rate, info }, l.boxes);
                       setAiPrompt("");
                     }
                   } catch (err) {
@@ -521,10 +544,12 @@ export function FieldRepScreen({
               <View key={it.id} style={styles.partyRow}>
                 <View>
                   <Text style={{ fontWeight: "700" }}>{it.name}</Text>
-                  <Text style={{ fontSize: 11, color: "#64748b" }}>{it.sku} · {fmtINR(it.wholesale_rate)}/Bx · {it.gst_rate}% GST</Text>
+                  <Text style={{ fontSize: 11, color: "#64748b" }}>
+                    {it.sku} · {fmtINR(it.wholesale_rate)}/{unitInfoOf(it).rateUnit} · {it.gst_rate}% GST
+                  </Text>
                 </View>
-                <TouchableOpacity style={styles.outlineBtn} onPress={() => addCartBoxes(it.sku, it.name, it.wholesale_rate, it.gst_rate, 2)}>
-                  <Text style={styles.btnLbl}>+2 Bx</Text>
+                <TouchableOpacity style={styles.outlineBtn} onPress={() => addCartQty(cartItemFor(it), 1)}>
+                  <Text style={styles.btnLbl}>+1 {unitInfoOf(it).rateUnit}</Text>
                 </TouchableOpacity>
               </View>
             ))}
@@ -532,11 +557,33 @@ export function FieldRepScreen({
             <View style={styles.subBox}>
               <Text style={styles.cardTitle}>Order Checkout ({cart.length} items)</Text>
               {cart.map((c) => (
-                <View key={c.sku} style={styles.partyRow}>
-                  <Text style={{ fontWeight: "700", flex: 1 }}>{c.name} ({c.boxes} Bx)</Text>
-                  <View style={{ flexDirection: "row", gap: 6 }}>
-                    <TouchableOpacity style={styles.outlineBtn} onPress={() => addCartBoxes(c.sku, c.name, c.rate, c.gstRate, -1)}><Text>-1</Text></TouchableOpacity>
-                    <TouchableOpacity style={styles.outlineBtn} onPress={() => addCartBoxes(c.sku, c.name, c.rate, c.gstRate, 2)}><Text>+2</Text></TouchableOpacity>
+                <View key={c.sku} style={{ gap: 4, paddingVertical: 4 }}>
+                  <Text style={{ fontWeight: "700" }}>
+                    {c.name} · {formatQty(c.info, c.qty)}
+                  </Text>
+                  {/* One stepper per unit the item can be sold in, largest first. */}
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                    {c.info.units.map((u) => (
+                      <View key={u.name} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                        <TouchableOpacity
+                          style={styles.outlineBtn}
+                          accessibilityLabel={`Remove one ${u.name}`}
+                          onPress={() => addCartQty(c, -1, u.name)}
+                        >
+                          <Text>−</Text>
+                        </TouchableOpacity>
+                        <Text style={{ minWidth: 48, textAlign: "center" }}>
+                          {c.qty[u.name] || 0} {u.name}
+                        </Text>
+                        <TouchableOpacity
+                          style={styles.outlineBtn}
+                          accessibilityLabel={`Add one ${u.name}`}
+                          onPress={() => addCartQty(c, 1, u.name)}
+                        >
+                          <Text>+</Text>
+                        </TouchableOpacity>
+                      </View>
+                    ))}
                   </View>
                 </View>
               ))}

@@ -17,6 +17,7 @@ import (
 	"github.com/orderbeat/backend-api/backend/internal/auth"
 	"github.com/orderbeat/backend-api/backend/internal/db"
 	"github.com/orderbeat/backend-api/backend/internal/media"
+	"github.com/orderbeat/backend-api/backend/internal/units"
 )
 
 func (s *Server) handleAuthRefresh(w http.ResponseWriter, r *http.Request) {
@@ -363,21 +364,29 @@ func (s *Server) handleSyncBootstrap(w http.ResponseWriter, r *http.Request, cla
 			GSTRate       float64 `json:"gst_rate"`
 			BoxQty        int     `json:"box_qty"`
 			WholesaleRate float64 `json:"wholesale_rate"`
+			itemUnitsView
 		}
 		var items []itemRow
 		iRows, err := tx.Query(r.Context(), `
-			SELECT id::text, sku, name, stock_group, gst_rate, box_qty, wholesale_rate FROM stock_items ORDER BY name
+			SELECT si.id::text, si.sku, si.name, si.stock_group, si.gst_rate, si.box_qty, si.wholesale_rate, `+itemUnitColumnsSQL+`
+			FROM stock_items si ORDER BY si.name
 		`)
 		if err != nil {
 			return err
 		}
 		for iRows.Next() {
 			var it itemRow
-			if iRows.Scan(&it.ID, &it.SKU, &it.Name, &it.StockGroup, &it.GSTRate, &it.BoxQty, &it.WholesaleRate) == nil {
+			var su scannedItemUnits
+			if iRows.Scan(append([]any{&it.ID, &it.SKU, &it.Name, &it.StockGroup, &it.GSTRate, &it.BoxQty, &it.WholesaleRate}, su.dest()...)...) == nil {
+				it.itemUnitsView = su.view(it.BoxQty)
 				items = append(items, it)
 			}
 		}
 		iRows.Close()
+		unitAliases, err := loadUnitAliases(r.Context(), tx, claims.CompanyID)
+		if err != nil {
+			return err
+		}
 
 		type slabRow struct {
 			SKU       string `json:"sku"`
@@ -408,6 +417,8 @@ func (s *Server) handleSyncBootstrap(w http.ResponseWriter, r *http.Request, cla
 			"parties":                   parties,
 			"items":                     items,
 			"scheme_slabs":              slabs,
+			// Trade words for units: built-in defaults overlaid with the company's own.
+			"unit_aliases": mergeAliases(units.DefaultAliases, unitAliases),
 		}
 		return nil
 	})

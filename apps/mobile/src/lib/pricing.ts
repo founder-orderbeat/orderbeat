@@ -3,9 +3,13 @@ import { CachedSlab } from "./masterCache";
 export interface CartPreviewLine {
   sku: string;
   name: string;
+  /** Quantity in the rate unit. Ignored when qtyBase and rateFactor are given. */
   boxes: number;
-  unitRate: number;
+  unitRate: number; // per rate unit
   gstRate: number;
+  /** Quantity in base units and the rate unit's size in base units. */
+  qtyBase?: number;
+  rateFactor?: number;
 }
 
 export interface OrderPreview {
@@ -49,7 +53,13 @@ export function computeOrderPreview(params: {
     params.companyStateCode === params.partyStateCode;
 
   for (const l of params.lines) {
-    const lineSubP = toPaise(l.unitRate) * l.boxes;
+    // Same as the server: rate × base qty ÷ rate-unit size, rounded once.
+    const byUnits = l.qtyBase !== undefined && !!l.rateFactor && l.rateFactor > 0;
+    const lineSubP = byUnits
+      ? Math.round((toPaise(l.unitRate) * l.qtyBase!) / l.rateFactor!)
+      : toPaise(l.unitRate) * l.boxes;
+    // Schemes count whole rate units ("boxes").
+    const schemeBoxes = byUnits ? Math.floor(l.qtyBase! / l.rateFactor! + 1e-9) : l.boxes;
     const lineTaxP = percentOf(lineSubP, l.gstRate);
     subtotalP += lineSubP;
     if (isIntra) {
@@ -61,7 +71,7 @@ export function computeOrderPreview(params: {
     }
 
     const matching = params.slabs
-      .filter((s) => s.sku === l.sku && l.boxes >= s.min_boxes)
+      .filter((s) => s.sku === l.sku && schemeBoxes >= s.min_boxes)
       .sort((a, b) => b.min_boxes - a.min_boxes)[0];
     if (matching) {
       freeBoxesTotal += matching.free_boxes;

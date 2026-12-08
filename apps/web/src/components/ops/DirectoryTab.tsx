@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Plus, CheckCircle2, PauseCircle, X, Printer } from "lucide-react";
 import { apiFetch, fmtINR, Party, StockBatch, StockItem, Voucher } from "@/lib/api";
+import { formatQty, toQuantities, unitInfoOf } from "@/lib/units";
 
 interface Props {
   token: string;
@@ -51,7 +52,8 @@ export function DirectoryTab({
   const [showOrderForm, setShowOrderForm] = useState(false);
   const [orderPartyId, setOrderPartyId] = useState(parties[0]?.id || "");
   const [orderSku, setOrderSku] = useState(items[0]?.sku || "SKU-TEA-500");
-  const [orderBoxes, setOrderBoxes] = useState(10);
+  // Quantity per unit of the selected item, e.g. { Case: 2, Box: 3 }.
+  const [orderQty, setOrderQty] = useState<Record<string, number>>({});
 
   const [showReceiptForm, setShowReceiptForm] = useState(false);
   const [rcpPartyId, setRcpPartyId] = useState(parties[0]?.id || "");
@@ -69,6 +71,11 @@ export function DirectoryTab({
       setOrderSku(items[0].sku);
     }
   }, [orderSku, items]);
+
+  const orderItem = items.find((i) => i.sku === orderSku);
+  const orderUnits = unitInfoOf(orderItem || { box_qty: 1 });
+  // A different item has different units: start its quantities fresh.
+  useEffect(() => setOrderQty({}), [orderSku]);
 
   const [showPartyForm, setShowPartyForm] = useState(false);
   const [newPartyName, setNewPartyName] = useState("");
@@ -118,7 +125,7 @@ export function DirectoryTab({
           method: "POST",
           body: JSON.stringify({
             party_id: orderPartyId || parties[0]?.id,
-            lines: [{ sku: orderSku, boxes: Number(orderBoxes) }],
+            lines: [{ sku: orderSku, quantities: toQuantities(orderQty) }],
           }),
         },
         token
@@ -325,11 +332,32 @@ export function DirectoryTab({
           </select>
           <select value={orderSku} onChange={(e) => setOrderSku(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
             {items.map((it) => (
-              <option key={it.id} value={it.sku}>{it.name} ({fmtINR(it.wholesale_rate)})</option>
+              <option key={it.id} value={it.sku}>{it.name} ({fmtINR(it.wholesale_rate)}/{unitInfoOf(it).rateUnit})</option>
             ))}
           </select>
-          <input type="number" min={1} value={orderBoxes} onChange={(e) => setOrderBoxes(Number(e.target.value))} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs" />
-          <button type="submit" className="rounded-lg bg-[#0f2744] px-3 py-1.5 text-xs font-semibold text-white">Confirm &amp; Queue Order</button>
+          <div className="flex flex-wrap items-center gap-2">
+            {orderUnits.units.map((u) => (
+              <label key={u.name} className="flex items-center gap-1 text-xs text-slate-600">
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={orderQty[u.name] ?? ""}
+                  onChange={(e) => setOrderQty((q) => ({ ...q, [u.name]: Math.max(0, Number(e.target.value) || 0) }))}
+                  className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                  aria-label={`Quantity in ${u.name}`}
+                />
+                {u.name}
+              </label>
+            ))}
+          </div>
+          <button
+            type="submit"
+            disabled={toQuantities(orderQty).length === 0}
+            className="rounded-lg bg-[#0f2744] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+          >
+            Confirm &amp; Queue Order{toQuantities(orderQty).length ? ` · ${formatQty(orderUnits, orderQty)}` : ""}
+          </button>
         </form>
       )}
 
@@ -504,7 +532,7 @@ export function DirectoryTab({
           <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 text-slate-500">
-                <tr><th className="px-3 py-2">SKU</th><th className="px-3 py-2">Item</th><th className="px-3 py-2">GST</th><th className="px-3 py-2 text-right">Rate/Bx</th></tr>
+                <tr><th className="px-3 py-2">SKU</th><th className="px-3 py-2">Item</th><th className="px-3 py-2">GST</th><th className="px-3 py-2 text-right">Rate</th></tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {items.filter((it) => !q || it.name.toLowerCase().includes(q) || it.sku.toLowerCase().includes(q)).map((it) => (
@@ -516,7 +544,7 @@ export function DirectoryTab({
                         rows: [
                           ["Stock Group", it.stock_group],
                           ["GST Rate", `${it.gst_rate}%`],
-                          ["Box Qty", `${it.box_qty} pcs`],
+                          ["Units", describeUnits(it)],
                           ["Wholesale Rate", fmtINR(it.wholesale_rate)],
                         ],
                       })
@@ -526,7 +554,7 @@ export function DirectoryTab({
                     <td className="px-3 py-2 font-mono">{it.sku}</td>
                     <td className="px-3 py-2 font-semibold">{it.name}</td>
                     <td className="px-3 py-2 font-mono">{it.gst_rate}%</td>
-                    <td className="px-3 py-2 text-right font-mono">{fmtINR(it.wholesale_rate)}</td>
+                    <td className="px-3 py-2 text-right font-mono">{fmtINR(it.wholesale_rate)}/{unitInfoOf(it).rateUnit}</td>
                   </tr>
                 ))}
               </tbody>
@@ -574,4 +602,11 @@ export function DirectoryTab({
       )}
     </div>
   );
+}
+
+/** "1 Case = 144 Pcs · 1 Box = 12 Pcs" for an item's larger units. */
+function describeUnits(it: StockItem): string {
+  const info = unitInfoOf(it);
+  const big = info.units.filter((u) => u.factor !== 1);
+  return big.length ? big.map((u) => `1 ${u.name} = ${u.factor} ${info.baseUnit}`).join(" · ") : info.baseUnit;
 }

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"sort"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/orderbeat/backend-api/backend/internal/db"
 	"github.com/orderbeat/backend-api/backend/internal/money"
 	"github.com/orderbeat/backend-api/backend/internal/rules"
+	"github.com/orderbeat/backend-api/backend/internal/units"
 )
 
 func (s *Server) ensureWritableCompany(r *http.Request, tx pgx.Tx, companyID string) (string, error) {
@@ -102,6 +104,11 @@ func (s *Server) handleCreateItem(w http.ResponseWriter, r *http.Request, claims
 		WholesaleRate float64 `json:"wholesale_rate"`
 		OpeningBoxes  float64 `json:"opening_boxes"`
 		GodownName    string  `json:"godown_name"`
+		// Optional units. Without them the item gets Pcs plus a Box of box_qty,
+		// priced per Box, as before.
+		BaseUnit string       `json:"base_unit"`
+		RateUnit string       `json:"rate_unit"`
+		Units    []units.Unit `json:"units"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || strings.TrimSpace(in.Name) == "" {
 		writeError(w, http.StatusBadRequest, "name and valid json required")
@@ -132,6 +139,18 @@ func (s *Server) handleCreateItem(w http.ResponseWriter, r *http.Request, claims
 			VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),$7,$8,$9)
 		`, id, claims.CompanyID, in.SKU, in.Name, in.StockGroup, in.HSNCode, in.GSTRate, in.BoxQty, in.WholesaleRate)
 		if err != nil {
+			return err
+		}
+		ladder := units.Legacy(in.BoxQty)
+		rateUnit := ladder.Units[0].Name
+		if strings.TrimSpace(in.BaseUnit) != "" {
+			ladder = units.New(in.BaseUnit, in.Units...)
+			rateUnit = ladder.Units[0].Name
+		}
+		if u, ok := ladder.Find(in.RateUnit); ok {
+			rateUnit = u.Name
+		}
+		if err := saveItemLadder(r.Context(), tx, claims.CompanyID, id, ladder, rateUnit, ""); err != nil {
 			return err
 		}
 		if in.OpeningBoxes > 0 {
@@ -276,6 +295,9 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 			SKU      string `json:"sku"`
 			Boxes    int    `json:"boxes"`
 			LoosePcs int    `json:"loose_pcs"`
+			// Quantities in any of the item's units, e.g. [{"unit":"Case","qty":2},{"unit":"Box","qty":3}].
+			// When present they replace boxes/loose_pcs.
+			Quantities []units.Qty `json:"quantities,omitempty"`
 		} `json:"lines"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
@@ -384,17 +406,25 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 		// Totals are summed in integer paise so they match Tally to the paisa.
 		var grossPaise, taxPaise, netPaise money.Paise
 		type preparedLine struct {
-			ItemID    string
-			BatchID   *string
-			Boxes     int
-			LoosePcs  int
-			FreeBoxes int
-			UnitRate  float64
-			GSTRate   float64
-			GST       rules.GSTBreakdown
-			Hint      string
+			ItemID      string
+			BatchID     *string
+			Boxes       int
+			LoosePcs    int
+			FreeBoxes   int
+			UnitRate    float64
+			GSTRate     float64
+			GST         rules.GSTBreakdown
+			Hint        string
+			QtyBase     float64
+			FreeQtyBase float64
+			QtyEntered  []byte
+			RateUnit    string
 		}
 		var prepLines []preparedLine
+		unitAliases, err := loadUnitAliases(r.Context(), tx, claims.CompanyID)
+		if err != nil {
+			return err
+		}
 
 		for _, ln := range in.Lines {
 			var itemID string
@@ -409,8 +439,55 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 			if boxQty <= 0 {
 				boxQty = 12
 			}
-			equivBoxes := float64(ln.Boxes) + float64(ln.LoosePcs)/float64(boxQty)
-			taxable := money.LineAmount(money.FromRupees(rate), ln.Boxes, ln.LoosePcs, boxQty)
+			uinfo, err := loadItemUnits(r.Context(), tx, itemID)
+			if err != nil {
+				return err
+			}
+			// "Box" below means the item's rate unit (box_qty base units), which is
+			// what schemes and batch stock are counted in.
+			boxFactor := float64(boxQty)
+			if ru, ok := uinfo.Ladder.Find(uinfo.RateUnit); ok {
+				boxFactor = ru.Factor
+			}
+			var qtyBase float64
+			var taxable money.Paise
+			var entered []units.Qty
+			for _, q := range ln.Quantities {
+				// Accept trade words ("peti", "dabba") as well as the unit's own name.
+				if name := uinfo.Ladder.Resolve(q.Unit, unitAliases); name != "" {
+					q.Unit = name
+				}
+				entered = append(entered, q)
+			}
+			if len(entered) > 0 {
+				qtyBase, err = uinfo.Ladder.ToBase(entered)
+				if err == nil {
+					taxable, err = uinfo.Ladder.LinePrice(money.FromRupees(rate), uinfo.RateUnit, qtyBase)
+				}
+				if err != nil {
+					httpStatus = http.StatusBadRequest
+					return fmt.Errorf("%s: %v", ln.SKU, err)
+				}
+			} else {
+				if ln.Boxes < 0 || ln.LoosePcs < 0 {
+					httpStatus = http.StatusBadRequest
+					return fmt.Errorf("%s: negative quantity", ln.SKU)
+				}
+				qtyBase = float64(ln.Boxes*boxQty + ln.LoosePcs)
+				taxable = money.LineAmount(money.FromRupees(rate), ln.Boxes, ln.LoosePcs, boxQty)
+				entered = []units.Qty{{Unit: uinfo.RateUnit, Qty: float64(ln.Boxes)}}
+				if ln.LoosePcs > 0 {
+					entered = append(entered, units.Qty{Unit: uinfo.Ladder.Base, Qty: float64(ln.LoosePcs)})
+				}
+			}
+			if qtyBase <= 0 {
+				httpStatus = http.StatusBadRequest
+				return fmt.Errorf("%s: quantity must be more than zero", ln.SKU)
+			}
+			// Legacy columns, kept filled for older screens and reports.
+			lineBoxes := int(math.Floor(qtyBase/boxFactor + 1e-9))
+			lineLoose := int(math.Round(qtyBase - float64(lineBoxes)*boxFactor))
+			equivBoxes := qtyBase / boxFactor
 			gst := rules.ComputeGSTPaise(companyStateCode, partyStateCode, taxable, gstRate)
 
 			// Schemes
@@ -428,7 +505,7 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 				}
 				sRows.Close()
 			}
-			sch := rules.EvaluateScheme(ln.Boxes, slabs)
+			sch := rules.EvaluateScheme(lineBoxes, slabs)
 			reasonCodes = append(reasonCodes, sch.ReasonCodes...)
 
 			// FEFO batch reservation
@@ -469,13 +546,17 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 			prepLines = append(prepLines, preparedLine{
 				ItemID:    itemID,
 				BatchID:   firstBatchID,
-				Boxes:     ln.Boxes,
-				LoosePcs:  ln.LoosePcs,
-				FreeBoxes: sch.FreeBoxes,
-				UnitRate:  rate,
-				GSTRate:   gstRate,
-				GST:       gst,
-				Hint:      sch.Hint,
+				Boxes:       lineBoxes,
+				LoosePcs:    lineLoose,
+				FreeBoxes:   sch.FreeBoxes,
+				UnitRate:    rate,
+				GSTRate:     gstRate,
+				GST:         gst,
+				Hint:        sch.Hint,
+				QtyBase:     qtyBase,
+				FreeQtyBase: float64(sch.FreeBoxes) * boxFactor,
+				QtyEntered:  mustJSON(entered),
+				RateUnit:    uinfo.RateUnit,
 			})
 		}
 
@@ -507,10 +588,12 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 			_, err = tx.Exec(r.Context(), `
 				INSERT INTO voucher_lines (
 					company_id, voucher_id, line_no, item_id, batch_id, boxes, loose_pcs, free_boxes,
-					unit_rate, gst_rate, cgst_amount, sgst_amount, igst_amount, scheme_hint, line_total
-				) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+					unit_rate, gst_rate, cgst_amount, sgst_amount, igst_amount, scheme_hint, line_total,
+					qty_base, free_qty_base, qty_entered, rate_unit
+				) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19)
 			`, claims.CompanyID, voucherID, i+1, pl.ItemID, pl.BatchID, pl.Boxes, pl.LoosePcs, pl.FreeBoxes,
-				pl.UnitRate, pl.GSTRate, pl.GST.CGST, pl.GST.SGST, pl.GST.IGST, pl.Hint, pl.GST.GrossTotal)
+				pl.UnitRate, pl.GSTRate, pl.GST.CGST, pl.GST.SGST, pl.GST.IGST, pl.Hint, pl.GST.GrossTotal,
+				pl.QtyBase, pl.FreeQtyBase, string(pl.QtyEntered), pl.RateUnit)
 			if err != nil {
 				return err
 			}

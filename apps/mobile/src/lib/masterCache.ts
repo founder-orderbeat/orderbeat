@@ -22,6 +22,11 @@ export interface CachedItem {
   gst_rate: number;
   box_qty: number;
   wholesale_rate: number;
+  // Units (servers from v1-units on); unitInfoOf() falls back when missing.
+  base_unit?: string;
+  rate_unit?: string;
+  sale_unit?: string;
+  units?: { name: string; factor: number }[];
 }
 
 export interface CachedSlab {
@@ -38,6 +43,7 @@ export interface BootstrapBundle {
   parties: CachedParty[];
   items: CachedItem[];
   scheme_slabs: CachedSlab[];
+  unit_aliases?: Record<string, string>;
 }
 
 export class SQLiteMasterCache {
