@@ -73,3 +73,19 @@ export function resolveUnit(info: UnitInfo, word: string, aliases: Record<string
   const hit = canon ? info.units.find((u) => u.name.toLowerCase() === canon.toLowerCase()) : undefined;
   return hit ? hit.name : "";
 }
+
+/** Splits a base quantity into whole units, largest first (rest in the base unit). */
+export function breakdown(info: UnitInfo, base: number): Record<string, number> {
+  const out: Record<string, number> = {};
+  let rest = Math.round(base * 10000) / 10000;
+  for (const u of info.units) {
+    if (u.name === info.baseUnit) continue;
+    const n = Math.floor(rest / u.factor + 1e-9);
+    if (n > 0) {
+      out[u.name] = n;
+      rest = Math.round((rest - n * u.factor) * 10000) / 10000;
+    }
+  }
+  if (rest > 0) out[info.baseUnit] = rest;
+  return out;
+}

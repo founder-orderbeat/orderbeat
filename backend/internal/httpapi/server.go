@@ -140,7 +140,7 @@ func selectAIProvider(cfg config.Config) ai.Provider {
 }
 
 func (s *Server) Handler() http.Handler {
-	return s.withProductionMiddleware(s.Mux)
+	return s.withProductionMiddleware(withGzip(s.Mux))
 }
 
 func withCORS(next http.Handler) http.Handler {

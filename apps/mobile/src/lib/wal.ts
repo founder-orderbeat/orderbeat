@@ -2,7 +2,7 @@ export type WalStatus = "WAL_QUEUED" | "SYNCED" | "FAILED";
 
 export interface WalEntry {
   appSyncTxnId: string;
-  opType: "ORDER" | "VISIT" | "POD" | "VAN_EOD" | "EXPENSE" | "PARTY_KYC";
+  opType: "ORDER" | "VISIT" | "POD" | "VAN_EOD" | "EXPENSE" | "PARTY_KYC" | "RETURN" | "FEEDBACK";
   endpoint: string;
   summary: string;
   payloadJson: string;

@@ -15,12 +15,17 @@ import { fmtINR, mobileFetch, MobileSession, uploadPhotoBinary } from "../lib/ap
 import { checkPerimeter } from "../lib/geofence";
 import { BootstrapBundle, CachedItem, CachedParty, CachedSlab, SQLiteMasterCache } from "../lib/masterCache";
 import { computeOrderPreview } from "../lib/pricing";
-import { factorOf, formatQty, toBase, toQuantities, UnitInfo, unitInfoOf } from "../lib/units";
+import { breakdown, factorOf, formatQty, toBase, toQuantities, UnitInfo, unitInfoOf } from "../lib/units";
+import * as SecureStore from "expo-secure-store";
+import { Lang, t } from "../lib/i18n";
+import { PartyPlan, PlanLine, RepPlan } from "../lib/plan";
+import { rank } from "../lib/search";
+import { PlanPanel } from "../components/PlanPanel";
+import { ReturnForm } from "../components/ReturnForm";
 import { TokenSource, WAL_TTL_MS, WalEntry, WalQueue } from "../lib/wal";
 
 const IS_DEV = typeof __DEV__ !== "undefined" ? __DEV__ : process.env.NODE_ENV !== "production";
 
-const TAB_LABELS = { beat: "Beat", order: "Order", expense: "Expense", wal: "Pending" } as const;
 
 const WAL_STATUS_LABELS: Record<WalEntry["status"], string> = {
   WAL_QUEUED: "Waiting to send",
@@ -41,7 +46,8 @@ function friendlyError(raw: string): string {
 interface CartLine {
   sku: string;
   name: string;
-  rate: number; // per info.rateUnit
+  rate: number; // per info.rateUnit (from the shop's price list when on it)
+  discountPct?: number;
   gstRate: number;
   info: UnitInfo;
   qty: Record<string, number>; // per unit, e.g. { Case: 2, Box: 3 }
@@ -79,6 +85,20 @@ export function FieldRepScreen({
   const [parties, setParties] = useState<CachedParty[]>([]);
   const [items, setItems] = useState<CachedItem[]>([]);
   const [slabs, setSlabs] = useState<CachedSlab[]>([]);
+  const [plan, setPlan] = useState<RepPlan | null>(null);
+  const [priceLists, setPriceLists] = useState<BootstrapBundle["price_lists"]>({});
+  const [lang, setLang] = useState<Lang>("en");
+  const [showReturn, setShowReturn] = useState(false);
+  useEffect(() => {
+    SecureStore.getItemAsync("ob_lang")
+      .then((v) => v === "hi" && setLang("hi"))
+      .catch(() => undefined);
+  }, []);
+  function toggleLang() {
+    const next: Lang = lang === "en" ? "hi" : "en";
+    setLang(next);
+    void SecureStore.setItemAsync("ob_lang", next).catch(() => undefined);
+  }
   const [refreshing, setRefreshing] = useState(false);
 
   const [selectedPartyId, setSelectedPartyId] = useState("");
@@ -120,6 +140,8 @@ export function FieldRepScreen({
     setParties(b.parties || []);
     setItems(b.items || []);
     setSlabs(b.scheme_slabs || []);
+    setPlan(b.plan || null);
+    setPriceLists(b.price_lists || {});
     if (b.parties?.[0] && !selectedPartyId) {
       setSelectedPartyId(b.parties[0].id);
     }
@@ -197,8 +219,76 @@ export function FieldRepScreen({
     });
   }
 
+  /** Cart entry for an item at the selected shop's price (its price list when the item is on it). */
   function cartItemFor(it: CachedItem) {
-    return { sku: it.sku, name: it.name, rate: it.wholesale_rate, gstRate: it.gst_rate, info: unitInfoOf(it) };
+    const pl = activeParty?.price_list ? priceLists?.[activeParty.price_list]?.[it.sku] : undefined;
+    return {
+      sku: it.sku,
+      name: it.name,
+      rate: pl ? pl.rate : it.wholesale_rate,
+      discountPct: pl ? pl.discount_pct : 0,
+      gstRate: it.gst_rate,
+      info: unitInfoOf(it),
+    };
+  }
+
+  /** Fills the cart with a shop's suggested lines (rep can still +/- each). */
+  function applySuggestedCart(shop: PartyPlan) {
+    setSelectedPartyId(shop.party_id);
+    const lines: CartLine[] = [];
+    for (const l of shop.cart) {
+      const it = items.find((i) => i.id === l.item_id);
+      if (!it || !l.in_stock) continue;
+      const base = cartItemFor(it);
+      lines.push({ ...base, qty: breakdown(base.info, l.qty_base) });
+    }
+    setCart(lines);
+    setTab("order");
+    setStatusMsg(`${shop.name}: ${lines.length} suggested lines added. Adjust with + / −.`);
+  }
+
+  /** "Not relevant" on a suggestion; queued when offline (item 18). */
+  async function markNotRelevant(shop: PartyPlan, line: PlanLine) {
+    const payload = { party_id: shop.party_id, item_id: line.item_id, plan_date: plan?.plan_date, source: line.source, not_relevant: true };
+    if (offline) {
+      await wal.enqueue({ opType: "FEEDBACK", endpoint: "/v1/suggestions/feedback", summary: `Not relevant: ${line.item_name}`, payload });
+      await refreshWal();
+    } else {
+      try {
+        await mobileFetch(session.serverUrl, "/v1/suggestions/feedback", { method: "POST", body: JSON.stringify(payload) }, session.accessToken);
+      } catch {
+        // feedback is best-effort
+      }
+    }
+    setPlan((p) =>
+      p
+        ? {
+            ...p,
+            shops: p.shops.map((s) =>
+              s.party_id === shop.party_id ? { ...s, cart: s.cart.filter((c) => c.item_id !== line.item_id) } : s
+            ),
+          }
+        : p
+    );
+  }
+
+  async function submitReturn(r: { sku: string; quantities: { unit: string; qty: number }[]; reason: string }) {
+    if (!selectedPartyId) return;
+    const payload = { party_id: selectedPartyId, ...r };
+    if (offline) {
+      await wal.enqueue({ opType: "RETURN", endpoint: "/v1/returns", summary: `Return ${r.sku} (${r.reason})`, payload });
+      await refreshWal();
+      setStatusMsg("Return saved; it will send when online.");
+    } else {
+      try {
+        await mobileFetch(session.serverUrl, "/v1/returns", { method: "POST", body: JSON.stringify(payload) }, session.accessToken);
+        setStatusMsg("Return recorded.");
+      } catch (err) {
+        setStatusMsg(err instanceof Error ? err.message : "Return failed");
+        return;
+      }
+    }
+    setShowReturn(false);
   }
 
   async function submitZeroOrderVisit() {
@@ -272,7 +362,7 @@ export function FieldRepScreen({
       return;
     }
     if (cart.length === 0) {
-      setStatusMsg("Add at least one SKU to the order.");
+      setStatusMsg(t(lang, "cartEmpty"));
       return;
     }
     const payload = {
@@ -291,7 +381,7 @@ export function FieldRepScreen({
       });
       await refreshWal();
       setCart([]);
-      setStatusMsg("Offline: Order queued to 72h SQLite WAL.");
+      setStatusMsg(t(lang, "orderQueued"));
       return;
     }
     try {
@@ -326,12 +416,8 @@ export function FieldRepScreen({
   }
 
   const pendingCount = walRows.filter((w) => w.status === "WAL_QUEUED").length;
-  const filteredItems = items.filter(
-    (it) =>
-      !itemSearch.trim() ||
-      it.name.toLowerCase().includes(itemSearch.toLowerCase()) ||
-      it.sku.toLowerCase().includes(itemSearch.toLowerCase())
-  );
+  // Typo-tolerant search (item 15): "tata tea 500", "parle g".
+  const filteredItems = rank(itemSearch, items, (it) => [it.name, it.sku, it.stock_group]);
   const preview = computeOrderPreview({
     lines: cart.map((c) => ({
       sku: c.sku,
@@ -341,6 +427,7 @@ export function FieldRepScreen({
       gstRate: c.gstRate,
       qtyBase: toBase(c.info, c.qty),
       rateFactor: factorOf(c.info, c.info.rateUnit),
+      discountPct: c.discountPct,
     })),
     slabs,
     companyStateCode,
@@ -358,9 +445,14 @@ export function FieldRepScreen({
             {session.workspaceCode} · {offline ? "Offline" : "Online"} · {pendingCount} waiting to send
           </Text>
         </View>
-        <TouchableOpacity style={styles.smallBtn} onPress={() => void handleLogoutTap()}>
-          <Text style={styles.smallBtnText}>Sign Out</Text>
-        </TouchableOpacity>
+        <View style={{ flexDirection: "row", gap: 6 }}>
+          <TouchableOpacity style={styles.smallBtn} onPress={toggleLang} accessibilityLabel="Language">
+            <Text style={styles.smallBtnText}>{t(lang, "language")}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.smallBtn} onPress={() => void handleLogoutTap()}>
+            <Text style={styles.smallBtnText}>Sign Out</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       {offline && (
@@ -383,7 +475,7 @@ export function FieldRepScreen({
             style={[styles.navBtn, tab === k && styles.navBtnActive]}
           >
             <Text style={[styles.navTxt, tab === k && styles.navTxtActive]}>
-              {TAB_LABELS[k]}
+              {t(lang, ({ beat: "tabBeat", order: "tabOrder", expense: "tabExpense", wal: "tabPending" } as const)[k])}
               {k === "wal" && pendingCount > 0 ? ` (${pendingCount})` : ""}
             </Text>
           </TouchableOpacity>
@@ -396,6 +488,16 @@ export function FieldRepScreen({
         contentContainerStyle={styles.body}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void syncMasters()} />}
       >
+        {tab === "beat" && (
+          <PlanPanel
+            plan={plan}
+            lang={lang}
+            selectedPartyId={selectedPartyId}
+            onSelect={setSelectedPartyId}
+            onUseCart={applySuggestedCart}
+            onNotRelevant={(shop, line) => void markNotRelevant(shop, line)}
+          />
+        )}
         {tab === "beat" && (
           <View style={styles.card}>
             <View style={styles.rowGap}>
@@ -564,7 +666,7 @@ export function FieldRepScreen({
               </TouchableOpacity>
             </View>
 
-            <TextInput style={styles.input} value={itemSearch} onChangeText={setItemSearch} placeholder="Search SKU or Item..." />
+            <TextInput style={styles.input} value={itemSearch} onChangeText={setItemSearch} placeholder={t(lang, "searchItems")} />
             {filteredItems.map((it) => (
               <View key={it.id} style={styles.partyRow}>
                 <View>
@@ -624,12 +726,17 @@ export function FieldRepScreen({
                 Subtotal {fmtINR(preview.subtotal)} · GST {fmtINR(preview.totalTax)} · Free {preview.freeBoxesTotal} Bx
               </Text>
               <Text style={{ fontSize: 15, fontWeight: "800", color: "#0f2744" }}>
-                Total: {fmtINR(preview.grandTotal)}
+                {t(lang, "total")}: {fmtINR(preview.grandTotal)}
               </Text>
               <TouchableOpacity style={styles.primaryBtn} onPress={() => void confirmOrder()}>
-                <Text style={styles.primaryTxt}>Confirm Order</Text>
+                <Text style={styles.primaryTxt}>{t(lang, "confirmOrder")}</Text>
               </TouchableOpacity>
             </View>
+
+            <TouchableOpacity style={styles.outlineBtn} onPress={() => setShowReturn((v) => !v)}>
+              <Text style={styles.btnLbl}>{t(lang, "recordReturn")}</Text>
+            </TouchableOpacity>
+            {showReturn && <ReturnForm items={items} lang={lang} onSubmit={(r) => void submitReturn(r)} />}
           </View>
         )}
 

@@ -10,6 +10,8 @@ export interface CartPreviewLine {
   /** Quantity in base units and the rate unit's size in base units. */
   qtyBase?: number;
   rateFactor?: number;
+  /** Price-list discount, taken off the line before GST (as on the server). */
+  discountPct?: number;
 }
 
 export interface OrderPreview {
@@ -58,10 +60,11 @@ export function computeOrderPreview(params: {
     const lineSubP = byUnits
       ? Math.round((toPaise(l.unitRate) * l.qtyBase!) / l.rateFactor!)
       : toPaise(l.unitRate) * l.boxes;
+    const discountedP = l.discountPct ? lineSubP - percentOf(lineSubP, l.discountPct) : lineSubP;
     // Schemes count whole rate units ("boxes").
     const schemeBoxes = byUnits ? Math.floor(l.qtyBase! / l.rateFactor! + 1e-9) : l.boxes;
-    const lineTaxP = percentOf(lineSubP, l.gstRate);
-    subtotalP += lineSubP;
+    const lineTaxP = percentOf(discountedP, l.gstRate);
+    subtotalP += discountedP;
     if (isIntra) {
       const half = divRound(lineTaxP, 2);
       cgstP += half;

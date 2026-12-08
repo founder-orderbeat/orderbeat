@@ -1,3 +1,4 @@
+import type { RepPlan } from "./plan";
 import * as SQLite from "expo-sqlite";
 
 export interface CachedParty {
@@ -12,7 +13,9 @@ export interface CachedParty {
   geo_lat?: number | null;
   geo_lng?: number | null;
   geo_radius_m: number;
-  tally_status?: "IN_TALLY" | "PENDING_TALLY" | "NEEDS_APPROVAL" | "FAILED";
+  tally_status?: "IN_TALLY" | "PENDING_TALLY" | "NEEDS_APPROVAL" | "FAILED" | "NEEDS_REVIEW";
+  price_list?: string;
+  shop_type?: string;
 }
 
 export interface CachedItem {
@@ -45,6 +48,9 @@ export interface BootstrapBundle {
   items: CachedItem[];
   scheme_slabs: CachedSlab[];
   unit_aliases?: Record<string, string>;
+  /** price list -> sku -> rate (per rate unit) and discount. */
+  price_lists?: Record<string, Record<string, { rate: number; discount_pct: number }>>;
+  plan?: RepPlan | null;
 }
 
 export class SQLiteMasterCache {

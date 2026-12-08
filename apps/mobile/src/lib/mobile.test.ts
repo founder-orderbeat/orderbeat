@@ -192,3 +192,53 @@ describe("Mobile item units", () => {
     expect(res.freeBoxesTotal).toBe(0); // only 1 whole Box
   });
 });
+
+import { rank } from "./search";
+import { breakdown } from "./units";
+import { t } from "./i18n";
+
+describe("Offline search, cart fill and Hindi", () => {
+  const docs = [
+    { id: "tata500", names: ["Tata Tea Premium 500g", "TT500"] },
+    { id: "tata1k", names: ["Tata Tea Premium 1kg"] },
+    { id: "parleg", names: ["Parle-G Biscuit 100g", "parle g"] },
+    { id: "oil", names: ["Fortune Sunflower Oil 1L"] },
+    { id: "redlabel", names: ["Red Label Tea 500g"] },
+  ];
+  const first = (q: string) => rank(q, docs, (d) => d.names)[0]?.id;
+
+  it("matches the same queries as the server search", () => {
+    expect(first("tata tea 500")).toBe("tata500");
+    expect(first("parle g")).toBe("parleg");
+    expect(first("prale g")).toBe("parleg");
+    expect(first("sunflwr oil")).toBe("oil");
+    expect(first("fortu")).toBe("oil");
+    expect(first("red lable")).toBe("redlabel");
+    expect(first("tea 1kg")).toBe("tata1k");
+    expect(rank("xyz", docs, (d) => d.names)).toHaveLength(0);
+  });
+
+  it("splits a suggested quantity into whole units", () => {
+    const info = unitInfoOf({ box_qty: 12, base_unit: "Pcs", units: [{ name: "Pcs", factor: 1 }, { name: "Box", factor: 12 }, { name: "Case", factor: 144 }] });
+    expect(breakdown(info, 162)).toEqual({ Case: 1, Box: 1, Pcs: 6 });
+    expect(breakdown(info, 24)).toEqual({ Box: 2 });
+  });
+
+  it("applies the price-list discount before GST, like the server", () => {
+    const res = computeOrderPreview({
+      lines: [{ sku: "T", name: "Tea", boxes: 0, unitRate: 1000, gstRate: 18, qtyBase: 24, rateFactor: 12, discountPct: 5 }],
+      slabs: [],
+      companyStateCode: "29",
+      partyStateCode: "29",
+      creditLimit: 0,
+      openDue: 0,
+    });
+    expect(res.subtotal).toBe(1900);
+    expect(res.totalTax).toBe(342);
+  });
+
+  it("has Hindi text for rep screens", () => {
+    expect(t("hi", "todaysPlan")).toBe("आज का प्लान");
+    expect(t("en", "useSuggested")).toBe("Use suggested cart");
+  });
+});
