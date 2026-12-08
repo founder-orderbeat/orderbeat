@@ -397,13 +397,15 @@
     OBToken          : $OrderBeatAgentToken:Company:##SVCurrentCompany
     OBCompanyIDValue : $OrderBeatCompanyID:Company:##SVCurrentCompany
     OBAuthHeader     : "Authorization: Bearer " + @@OBToken
-    OBCompanyHeader  : "X-Company-ID: " + @@OBCompanyIDValue
+    OBWSCodeValue    : $OrderBeatWSCode:Company:##SVCurrentCompany
+    OBCompanyHeader  : "X-Workspace-Code: " + @@OBWSCodeValue
+    OBCompanyIDHdr   : "X-Company-ID: " + @@OBCompanyIDValue
     OBVersionHeader  : "X-OrderBeat-TDL-Version: " + @@OBTDLVersion
     OBTallyCoHeader  : "X-Tally-Company: " + ##SVCurrentCompany
     OBTallyIDHeader  : "X-Tally-Company-GUID: " + $GUID:Company:##SVCurrentCompany
     OBJSONHeader     : "Content-Type: application/json"
     OBRunURL         : @@OBBaseURL + "/v1/tdl/sync/runs/" + ##OBRunID
-    OBIsConfigured   : NOT $$IsEmpty:@@OBToken AND NOT $$IsEmpty:@@OBCompanyIDValue
+    OBIsConfigured   : NOT $$IsEmpty:@@OBToken AND (NOT $$IsEmpty:@@OBWSCodeValue OR NOT $$IsEmpty:@@OBCompanyIDValue)
     OBNowText        : $$String:$$MachineDate + " " + $$String:$$MachineTime
 
     ;; Kept for the LAN agent's XML queries
@@ -449,6 +451,7 @@
     Data Source  : HTTP JSON : @@OBBaseURL + "/v1/tdl/sync/start?trigger=" + ##OBTrigger + "&check_only=" + ##OBCheckOnly + "&config_version=" + ##OBCfgVersion + "&alter_id=" + $$String:$$AlterID
     ClientHeader : @@OBAuthHeader
     ClientHeader : @@OBCompanyHeader
+    ClientHeader : @@OBCompanyIDHdr
     ClientHeader : @@OBVersionHeader
     ClientHeader : @@OBTallyCoHeader
     ClientHeader : @@OBTallyIDHeader
@@ -506,7 +509,7 @@
     05 :    Return
     06 : End If
     07 : If : NOT @@OBIsConfigured
-    08 :    Set : OBLastStatus : "Not set up: enter the OrderBeat URL, company ID and token in OrderBeat Settings"
+    08 :    Set : OBLastStatus : "Not set up: enter the OrderBeat URL, workspace code and agent token in OrderBeat Settings"
     09 :    If : ##pTrigger = "MANUAL"
     10 :       Msg Box : "OrderBeat" : ##OBLastStatus
     11 :    End If
@@ -533,7 +536,7 @@
     32 :    Return
     33 : End If
     34 : If : $$IsEmpty:##OBRunID
-    35 :    Set : OBLastStatus : "OrderBeat did not open a sync run (check the token and company ID)."
+    35 :    Set : OBLastStatus : "OrderBeat did not open a sync run (check the workspace code and agent token)."
     36 :    Call : OrderBeatEndRun
     37 :    Return
     38 : End If
@@ -569,6 +572,7 @@
     RemoteRequest : OBResultPayload : UTF8
     ClientHeader  : @@OBAuthHeader
     ClientHeader  : @@OBCompanyHeader
+    ClientHeader  : @@OBCompanyIDHdr
     ClientHeader  : @@OBVersionHeader
     ClientHeader  : @@OBJSONHeader
 
@@ -645,6 +649,7 @@
     Data Source    : HTTP JSON : @@OBRunURL + "/units"
     ClientHeader   : @@OBAuthHeader
     ClientHeader   : @@OBCompanyHeader
+    ClientHeader   : @@OBCompanyIDHdr
     ClientHeader   : @@OBVersionHeader
     JSONObjectPath : "items:1"
 
@@ -679,6 +684,7 @@
     Data Source    : HTTP JSON : @@OBRunURL + "/groups"
     ClientHeader   : @@OBAuthHeader
     ClientHeader   : @@OBCompanyHeader
+    ClientHeader   : @@OBCompanyIDHdr
     ClientHeader   : @@OBVersionHeader
     JSONObjectPath : "items:1"
 
@@ -707,6 +713,7 @@
     Data Source    : HTTP JSON : @@OBRunURL + "/masters"
     ClientHeader   : @@OBAuthHeader
     ClientHeader   : @@OBCompanyHeader
+    ClientHeader   : @@OBCompanyIDHdr
     ClientHeader   : @@OBVersionHeader
     JSONObjectPath : "items:1"
 
@@ -759,58 +766,62 @@
     10 :       Return
     11 :    End If
     12 :    New Object : Ledger : ##OBMTallyName
-    13 : Else
-    14 :    If : NOT $$IsEmpty:$Name:Ledger:##OBMName
-    15 :       ;; Already in Tally (same as the agent's "already exists"): link it.
-    16 :       Set : OBResRemoteID : $GUID:Ledger:##OBMName
-    17 :       Return
-    18 :    End If
-    19 :    If : $$IsEmpty:$Name:Group:##OBMParent
-    20 :       Set : OBResStatus : "FAILED"
-    21 :       Set : OBResError  : "Group '" + ##OBMParent + "' does not exist in Tally"
-    22 :       Return
-    23 :    End If
-    24 :    New Object : Ledger
-    25 :    Set Value  : Parent       : ##OBMParent
-    26 :    Set Value  : IsBillWiseOn : Yes
-    27 :    If : NOT $$IsEmpty:##OBMAddr1
-    28 :       Insert Collection Object : Address
-    29 :       Set Value : Address : ##OBMAddr1
-    30 :       Set Target : ..
-    31 :    End If
-    32 :    If : NOT $$IsEmpty:##OBMAddr2
-    33 :       Insert Collection Object : Address
-    34 :       Set Value : Address : ##OBMAddr2
-    35 :       Set Target : ..
-    36 :    End If
-    37 :    If : NOT $$IsEmpty:##OBMAddr3
-    38 :       Insert Collection Object : Address
-    39 :       Set Value : Address : ##OBMAddr3
-    40 :       Set Target : ..
-    41 :    End If
-    42 : End If
-    43 : Set Value : Name : ##OBMName
-    44 : If : NOT $$IsEmpty:##OBMState
-    45 :    Set Value : LedStateName : ##OBMState
-    46 :    Set Value : CountryName  : "India"
-    47 : End If
-    48 : If : NOT $$IsEmpty:##OBMPhone
-    49 :    Set Value : LedgerMobile : ##OBMPhone
-    50 : End If
-    51 : Set Value : GSTRegistrationType : ##OBMGSTRegType
-    52 : If : NOT $$IsEmpty:##OBMGSTIN
-    53 :    Set Value : PartyGSTIN : ##OBMGSTIN
+    13 :    If : NOT $$IsEmpty:##OBMAddr1
+    14 :       ;; Replace the address with OrderBeat's lines (below).
+    15 :       Reset Value : Address
+    16 :    End If
+    17 : Else
+    18 :    If : NOT $$IsEmpty:$Name:Ledger:##OBMName
+    19 :       ;; Already in Tally (same as the agent's "already exists"): link it.
+    20 :       Set : OBResRemoteID : $GUID:Ledger:##OBMName
+    21 :       Return
+    22 :    End If
+    23 :    If : $$IsEmpty:$Name:Group:##OBMParent
+    24 :       Set : OBResStatus : "FAILED"
+    25 :       Set : OBResError  : "Group '" + ##OBMParent + "' does not exist in Tally"
+    26 :       Return
+    27 :    End If
+    28 :    New Object : Ledger
+    29 :    Set Value  : Parent       : ##OBMParent
+    30 :    Set Value  : IsBillWiseOn : Yes
+    31 : End If
+    32 : If : NOT $$IsEmpty:##OBMAddr1
+    33 :    Insert Collection Object : Address
+    34 :    Set Value : Address : ##OBMAddr1
+    35 :    Set Target : ..
+    36 : End If
+    37 : If : NOT $$IsEmpty:##OBMAddr2
+    38 :    Insert Collection Object : Address
+    39 :    Set Value : Address : ##OBMAddr2
+    40 :    Set Target : ..
+    41 : End If
+    42 : If : NOT $$IsEmpty:##OBMAddr3
+    43 :    Insert Collection Object : Address
+    44 :    Set Value : Address : ##OBMAddr3
+    45 :    Set Target : ..
+    46 : End If
+    47 : Set Value : Name : ##OBMName
+    48 : If : NOT $$IsEmpty:##OBMState
+    49 :    Set Value : LedStateName : ##OBMState
+    50 :    Set Value : CountryName  : "India"
+    51 : End If
+    52 : If : NOT $$IsEmpty:##OBMPhone
+    53 :    Set Value : LedgerMobile : ##OBMPhone
     54 : End If
-    55 : If : ##OBMCreditLimit <> 0
-    56 :    Set Value : CreditLimit : ##OBMCreditLimit
-    57 : End If
-    58 : Save Target
-    59 : If : $$IsEmpty:$Name:Ledger:##OBMName
-    60 :    Set : OBResStatus : "FAILED"
-    61 :    Set : OBResError  : "Tally did not save customer '" + ##OBMName + "'"
-    62 : Else
-    63 :    Set : OBResRemoteID : $GUID:Ledger:##OBMName
-    64 : End If
+    55 : Set Value : GSTRegistrationType : ##OBMGSTRegType
+    56 : If : NOT $$IsEmpty:##OBMGSTIN
+    57 :    Set Value : PartyGSTIN : ##OBMGSTIN
+    58 : End If
+    59 : If : ##OBMCreditLimit <> 0
+    60 :    Set Value : CreditLimit : ##OBMCreditLimit
+    61 : End If
+    62 : Save Target
+    63 : If : $$IsEmpty:$Name:Ledger:##OBMName
+    64 :    Set : OBResStatus : "FAILED"
+    65 :    Set : OBResError  : "Tally did not save customer '" + ##OBMName + "'"
+    66 : Else
+    67 :    Set : OBResRemoteID : $GUID:Ledger:##OBMName
+    68 : End If
 
 [Function: OBSaveItem]
     01 : If : ##OBMIsAlter = "Yes"
@@ -907,6 +918,7 @@
     Data Source    : HTTP JSON : @@OBRunURL + "/vouchers"
     ClientHeader   : @@OBAuthHeader
     ClientHeader   : @@OBCompanyHeader
+    ClientHeader   : @@OBCompanyIDHdr
     ClientHeader   : @@OBVersionHeader
     JSONObjectPath : "items:1"
 
@@ -914,6 +926,7 @@
     Data Source    : HTTP JSON : @@OBRunURL + "/vouchers/" + ##OBCurTxn + "/lines"
     ClientHeader   : @@OBAuthHeader
     ClientHeader   : @@OBCompanyHeader
+    ClientHeader   : @@OBCompanyIDHdr
     ClientHeader   : @@OBVersionHeader
     JSONObjectPath : "items:1"
 
@@ -921,6 +934,7 @@
     Data Source    : HTTP JSON : @@OBRunURL + "/vouchers/" + ##OBCurTxn + "/ledgers"
     ClientHeader   : @@OBAuthHeader
     ClientHeader   : @@OBCompanyHeader
+    ClientHeader   : @@OBCompanyIDHdr
     ClientHeader   : @@OBVersionHeader
     JSONObjectPath : "items:1"
 
@@ -1035,6 +1049,7 @@
     RemoteRequest : OBInboundPayload : UTF8
     ClientHeader  : @@OBAuthHeader
     ClientHeader  : @@OBCompanyHeader
+    ClientHeader  : @@OBCompanyIDHdr
     ClientHeader  : @@OBVersionHeader
     ClientHeader  : @@OBJSONHeader
 
@@ -1235,6 +1250,7 @@
     RemoteRequest : OBFinishPayload : UTF8
     ClientHeader  : @@OBAuthHeader
     ClientHeader  : @@OBCompanyHeader
+    ClientHeader  : @@OBCompanyIDHdr
     ClientHeader  : @@OBVersionHeader
     ClientHeader  : @@OBJSONHeader
 
@@ -1299,7 +1315,7 @@
 
 [Function: OrderBeatManualCheck]
     01 : If : NOT @@OBIsConfigured
-    02 :    Msg Box : "OrderBeat" : "Enter the OrderBeat URL, company ID and token in OrderBeat Settings first."
+    02 :    Msg Box : "OrderBeat" : "Enter the OrderBeat URL, workspace code and agent token in OrderBeat Settings first."
     03 :    Return
     04 : End If
     05 : Call : OrderBeatCheckOnly
@@ -1335,7 +1351,7 @@
     Full Width : Yes
 
 [Part: OrderBeat Sync Details]
-    Lines : OB Status Line, OB LastRun Line, OB Auto Line, OB Direction Line, OB VchTypes Line, OB Company GUID, OB Last AlterID, OB Cloud URL, OB CompanyID Line
+    Lines : OB Status Line, OB LastRun Line, OB Auto Line, OB Direction Line, OB VchTypes Line, OB Company GUID, OB Last AlterID, OB Cloud URL, OB WSCode Line
 
 [Line: OB Status Line]
     Fields : Medium Prompt, OB Val Status
@@ -1395,12 +1411,12 @@
 [Field: OB Val CloudURL]
     Set as : @@OBBaseURL
 
-[Line: OB CompanyID Line]
-    Fields : Medium Prompt, OB Val CompanyID
-    Local  : Field : Medium Prompt : Set as : "OrderBeat company ID :"
+[Line: OB WSCode Line]
+    Fields : Medium Prompt, OB Val WSCode
+    Local  : Field : Medium Prompt : Set as : "Workspace code :"
 
-[Field: OB Val CompanyID]
-    Set as : If $$IsEmpty:@@OBCompanyIDValue Then "Not set" Else @@OBCompanyIDValue
+[Field: OB Val WSCode]
+    Set as : If $$IsEmpty:@@OBWSCodeValue Then "Not set" Else @@OBWSCodeValue
 
 ;; ----------------------------------------------------------------------------
 ;; Voucher screen: show the OrderBeat reference (read-only)
@@ -1466,7 +1482,7 @@
     Filter  : OB AlterID Filter, OB Voucher Type Filter
 
 ;; ----------------------------------------------------------------------------
-;; Company-level OrderBeat settings (URL, company ID, token)
+;; Company-level OrderBeat settings (URL, workspace code, agent token)
 ;; ----------------------------------------------------------------------------
 [Report: OrderBeat Config Report]
     Title  : "OrderBeat Settings"
@@ -1482,7 +1498,7 @@
     Space Right : 2
 
 [Part: OrderBeat Config Part]
-    Lines : OB Cfg CloudURL, OB Cfg CompanyID, OB Cfg Token, OB Cfg WSCode, OB Cfg Hint
+    Lines : OB Cfg CloudURL, OB Cfg WSCode, OB Cfg Token, OB Cfg Hint
 
 [Line: OB Cfg CloudURL]
     Fields : Medium Prompt, OB Cfg Val URL
@@ -1492,15 +1508,6 @@
     Use     : Name Field
     Storage : OrderBeatCloudURL
     Width   : 45
-
-[Line: OB Cfg CompanyID]
-    Fields : Medium Prompt, OB Cfg Val CompanyID
-    Local  : Field : Medium Prompt : Set as : "OrderBeat company ID :"
-
-[Field: OB Cfg Val CompanyID]
-    Use     : Name Field
-    Storage : OrderBeatCompanyID
-    Width   : 40
 
 [Line: OB Cfg Token]
     Fields : Medium Prompt, OB Cfg Val Token
@@ -1524,6 +1531,6 @@
     Field : OB Cfg Hint Text
 
 [Field: OB Cfg Hint Text]
-    Set as : "Copy these from OrderBeat: Sync Center > Tally add-on. Everything else (how often to sync, voucher types, what to send) is set in OrderBeat."
+    Set as : "The workspace code is the one used to sign in to OrderBeat. Create the agent token in OrderBeat: Admin > Companies & FY > Generate Agent Key. Everything else (how often to sync, voucher types, what to send) is set in OrderBeat."
     Full Width : Yes
     Style : Small

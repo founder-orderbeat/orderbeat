@@ -69,7 +69,7 @@ function minutesAgo(ts: string) {
   return (Date.now() - d.getTime()) / 60000;
 }
 
-export function TallyAddonSection({ token, companyId, onToast }: { token: string; companyId: string; onToast: (m: string) => void }) {
+export function TallyAddonSection({ token, workspaceCode, onToast }: { token: string; workspaceCode: string; onToast: (m: string) => void }) {
   const [data, setData] = useState<Overview | null>(null);
   const [form, setForm] = useState<AddonSettings | null>(null);
   const [saving, setSaving] = useState(false);
@@ -173,7 +173,7 @@ export function TallyAddonSection({ token, companyId, onToast }: { token: string
               OrderBeat URL: <code className="rounded bg-white px-1">{API_BASE_URL}</code>
             </li>
             <li>
-              OrderBeat company ID: <code className="rounded bg-white px-1">{companyId}</code>
+              Workspace code: <code className="rounded bg-white px-1">{workspaceCode}</code>
             </li>
             <li>Agent token: Admin → Companies & FY → Generate Agent Key</li>
           </ul>

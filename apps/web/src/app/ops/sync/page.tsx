@@ -83,7 +83,7 @@ export default function OpsSyncPage() {
       )}
       {session && (
         <div className="mt-4">
-          <TallyAddonSection token={session.access_token} companyId={session.company_id} onToast={showToast} />
+          <TallyAddonSection token={session.access_token} workspaceCode={session.workspace_code} onToast={showToast} />
         </div>
       )}
       {toast && (

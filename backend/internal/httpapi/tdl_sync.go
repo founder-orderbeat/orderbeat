@@ -162,10 +162,25 @@ func (s *Server) latestTDLVersion(ctx context.Context, companyID string) string 
 	return ""
 }
 
+// tdlAgentCompany identifies the company from the workspace code people already
+// use to sign in (X-Workspace-Code), or an explicit X-Company-ID, and checks
+// the agent token against it.
 func tdlAgentCompany(s *Server, w http.ResponseWriter, r *http.Request) (string, bool) {
-	companyID, ok := s.resolveAgentCompany(r, r.Header.Get("X-Company-ID"))
+	companyID := strings.TrimSpace(r.Header.Get("X-Company-ID"))
+	if companyID == "" {
+		if code := strings.TrimSpace(r.Header.Get("X-Workspace-Code")); code != "" {
+			_ = s.Store.Pool.QueryRow(r.Context(), `
+				SELECT id::text FROM companies WHERE UPPER(workspace_code) = UPPER($1) OR UPPER(code) = UPPER($1) LIMIT 1
+			`, code).Scan(&companyID)
+		}
+	}
+	if companyID == "" {
+		writeError(w, http.StatusUnauthorized, "unknown workspace code")
+		return "", false
+	}
+	companyID, ok := s.resolveAgentCompany(r, companyID)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "invalid agent token or company id")
+		writeError(w, http.StatusUnauthorized, "invalid agent token for this workspace")
 	}
 	return companyID, ok
 }

@@ -138,8 +138,10 @@ has been compiled or run yet; first make it build, then go down this list.
 
 Setup and gate
 - [ ] `.tdl` compiles to `.tcp` in TallyPrime Developer without errors (fix syntax first).
-- [ ] Gateway of Tally shows **OrderBeat**; Settings (Alt+S) saves URL, company ID, token per company.
-- [ ] Sync Now with no token/company ID says what to fill in, and does not call OrderBeat.
+- [ ] Gateway of Tally shows **OrderBeat**; Settings (Alt+S) saves URL, workspace code and
+      agent token per company, and the add-on connects with just those three.
+- [ ] Wrong workspace code, or a token from another workspace, is refused (status says so).
+- [ ] Sync Now with no token/workspace code says what to fill in, and does not call OrderBeat.
 - [ ] Timer: with auto sync on, runs start by themselves every N minutes after opening the company;
       no message boxes pop up during automatic runs.
 - [ ] Upload a newer build in Super-Admin and promote it: within a minute the add-on shows
@@ -156,7 +158,10 @@ OrderBeat → Tally
       credit limit (shows as Dr limit), bill-wise on.
 - [ ] Customer that already exists in Tally is linked, not duplicated.
 - [ ] Customer edited in OrderBeat (incl. rename) is altered in Tally; rename to a taken
-      name fails with a clear reason. (Address edits are not sent on alter yet.)
+      name fails with a clear reason.
+- [ ] Customer's address edited in OrderBeat: Tally's address is replaced with the new
+      lines (not appended to the old ones). If `Reset Value : Address` does not compile or
+      does not clear the list, this is the line to fix in `OBSaveLedger`.
 - [ ] New item: base/alternate units, GST rate split CGST/SGST/IGST, HSN, selling price.
 - [ ] Item edit renames and updates GST/price from today, units untouched.
 - [ ] Order: voucher type from settings, date, number, party, every line's quantity text

@@ -23,7 +23,7 @@ Every *N* minutes (set in OrderBeat; default 5), or on **Sync Now**:
      *Case of 12 Box of 12 Pcs*) for items with three or more units.
    - Stock groups.
    - Customers and items: created, or altered by their current Tally name (renames
-     included). Items get units, HSN/GST rate and the standard selling price. Units
+     and address changes included). Items get units, HSN/GST rate and the standard selling price. Units
      are not changed on an existing item, because Tally refuses that once it has entries.
    - Orders and receipts with item lines (unit-aware quantities and rates), party,
      sales and GST ledgers, and the bill reference on receipts.
@@ -40,9 +40,10 @@ Every *N* minutes (set in OrderBeat; default 5), or on **Sync Now**:
 
 ## Setting up a company
 
-1. In OrderBeat, open **Sync Center → Tally add-on** and copy the URL, company ID and
-   agent token.
-2. In Tally: **Gateway of Tally → OrderBeat → OrderBeat Settings** (Alt+S), and paste them.
+1. In OrderBeat, create an agent token (**Admin → Companies & FY → Generate Agent Key**).
+   **Sync Center → Tally add-on** shows the OrderBeat URL to use.
+2. In Tally: **Gateway of Tally → OrderBeat → OrderBeat Settings** (Alt+S): enter the URL,
+   the workspace code (the one used to sign in to OrderBeat) and the token.
 3. Press **Sync Now** (Alt+O). After that it runs by itself.
 
 ## Building and releasing
@@ -58,7 +59,7 @@ Every *N* minutes (set in OrderBeat; default 5), or on **Sync Now**:
 The LAN agent can also download verified builds (`agent-lan` polls
 `/v1/agent/tdl/latest` and checks the SHA-256 and Ed25519 signature).
 
-## Server endpoints (agent token + `X-Company-ID` + `X-OrderBeat-TDL-Version`)
+## Server endpoints (agent token + `X-Workspace-Code` (or `X-Company-ID`) + `X-OrderBeat-TDL-Version`)
 
 | Call | Purpose |
 |---|---|
