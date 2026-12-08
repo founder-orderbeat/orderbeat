@@ -99,7 +99,7 @@ export default function AccountPage() {
             <button
               onClick={() => void add()}
               disabled={busy}
-              className="rounded-lg bg-brand-navy px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+              className="btn-primary rounded-lg px-4 py-2 text-sm"
             >
               {busy ? "Waiting for device…" : "Add a passkey"}
             </button>

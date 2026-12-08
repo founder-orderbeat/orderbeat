@@ -36,7 +36,7 @@ function ItemPicker({ token, value, onPick }: { token: string; value: StockItem 
   const rows = useSearch<StockItem>("/v1/items", token, q);
   if (value && !open) {
     return (
-      <button type="button" onClick={() => setOpen(true)} className="w-full truncate rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-left text-xs">
+      <button type="button" onClick={() => setOpen(true)} className="btn-secondary w-full truncate rounded-lg px-2.5 py-1.5 text-left text-xs">
         <span className="font-semibold text-brand-navy">{value.name}</span>
         <span className="ml-2 text-slate-500">
           {fmtINR(value.wholesale_rate)} / {unitInfoOf(value).rateUnit}
@@ -161,7 +161,7 @@ export function OrderForm({
       <div>
         <label className="mb-1 block text-xs font-semibold text-slate-600">Customer</label>
         {party && !partyOpen ? (
-          <button type="button" onClick={() => setPartyOpen(true)} className="flex w-full flex-wrap items-center gap-x-3 rounded-lg border border-slate-300 px-3 py-2 text-left text-xs">
+          <button type="button" onClick={() => setPartyOpen(true)} className="btn-secondary flex w-full flex-wrap items-center gap-x-3 rounded-lg px-3 py-2 text-left text-xs">
             <span className="font-semibold text-brand-navy">{party.name}</span>
             <span className="text-slate-500">{[party.area_name, party.city_name].filter(Boolean).join(", ")}</span>
             <span className="text-slate-500">Due {fmtINR(party.open_due)}{party.credit_limit > 0 ? ` of ${fmtINR(party.credit_limit)} limit` : ""}</span>
@@ -250,7 +250,7 @@ export function OrderForm({
             </div>
           );
         })}
-        <button type="button" onClick={addLine} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+        <button type="button" onClick={addLine} className="btn-secondary inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs">
           <Plus className="h-3.5 w-3.5" /> Add item
         </button>
       </div>
@@ -265,10 +265,10 @@ export function OrderForm({
         </div>
         <div className="flex items-center gap-2">
           {error && <span className="max-w-xs text-xs text-rose-700">{error}</span>}
-          <button type="button" onClick={onCancel} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700">
+          <button type="button" onClick={onCancel} className="btn-secondary rounded-lg px-3 py-2 text-xs">
             Cancel
           </button>
-          <button type="submit" disabled={!ready || busy} className="rounded-lg bg-brand-navy px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">
+          <button type="submit" disabled={!ready || busy} className="btn-primary rounded-lg px-4 py-2 text-xs">
             {busy ? "Placing…" : "Place order"}
           </button>
         </div>

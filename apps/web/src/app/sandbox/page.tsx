@@ -198,7 +198,7 @@ export default function SandboxDirectoryPage() {
             </h1>
             <p className="mt-1 text-xs text-slate-500">
               Select any pre-seeded role below to pre-fill the workspace sign-in screen. Local dev OTP is{" "}
-              <span className="rounded bg-slate-200 px-1.5 py-0.5 font-mono font-bold text-brand-navy">
+              <span className="rounded bg-slate-200 px-1.5 py-0.5 font-bold text-brand-navy">
                 849201
               </span>
               .
@@ -233,7 +233,7 @@ export default function SandboxDirectoryPage() {
                             <Icon className="h-4 w-4 text-teal-700" />
                             {acc.label}
                           </span>
-                          <span className="rounded bg-slate-200 px-2 py-0.5 font-mono text-[12px] font-bold text-slate-700">
+                          <span className="rounded bg-slate-200 px-2 py-0.5 text-[12px] font-bold text-slate-700">
                             {acc.role}
                           </span>
                         </div>

@@ -116,7 +116,7 @@ export default function OpsFormsPage() {
               <div className="mt-3 flex justify-end">
                 <button
                   type="submit"
-                  className="rounded-xl bg-brand-navy px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                  className="btn-primary rounded-xl px-4 py-2 text-xs"
                 >
                   + Create Form
                 </button>
@@ -149,7 +149,7 @@ export default function OpsFormsPage() {
                         setAnswers({});
                         void loadResponses(f.id);
                       }}
-                      className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
+                      className="btn-primary rounded-lg px-3 py-1.5 text-xs"
                     >
                       Open Form &amp; Responses
                     </button>
@@ -166,7 +166,7 @@ export default function OpsFormsPage() {
                 <button
                   type="button"
                   onClick={() => setActiveForm(null)}
-                  className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs text-slate-600"
+                  className="btn-secondary rounded-lg px-2.5 py-1 text-xs"
                 >
                   Close
                 </button>
@@ -217,7 +217,7 @@ export default function OpsFormsPage() {
                 </div>
                 <button
                   type="submit"
-                  className="rounded-lg bg-brand-navy px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                  className="btn-primary rounded-lg px-4 py-2 text-xs"
                 >
                   Submit Response
                 </button>
@@ -235,7 +235,7 @@ export default function OpsFormsPage() {
                           <span className="font-semibold text-brand-navy">
                             {r.user_name} {r.party_name ? `· ${r.party_name}` : ""}
                           </span>
-                          <span className="font-mono text-[12px] text-slate-400">
+                          <span className="tabular-nums  text-[12px] text-slate-400">
                             {String(r.submitted_at).slice(0, 19).replace("T", " ")}
                           </span>
                         </div>

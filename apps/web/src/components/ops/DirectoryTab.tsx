@@ -306,25 +306,25 @@ export function DirectoryTab({
         <div className="flex flex-wrap gap-2">
           {subTab === "parties" && <button
             onClick={() => setShowPartyForm((v) => !v)}
-            className="flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            className="btn-secondary flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs"
           >
             <Plus className="h-3.5 w-3.5" /> New customer
           </button>}
           {subTab === "items" && <button
             onClick={() => setShowItemForm((v) => !v)}
-            className="flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            className="btn-secondary flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs"
           >
             <Plus className="h-3.5 w-3.5" /> New item
           </button>}
           {(subTab === "orders" || subTab === "invoices") && <button
             onClick={() => setShowOrderForm((v) => !v)}
-            className="flex items-center gap-1 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
+            className="btn-primary flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs"
           >
             <Plus className="h-3.5 w-3.5" /> New order
           </button>}
           {subTab === "receipts" && <button
             onClick={() => setShowReceiptForm((v) => !v)}
-            className="flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            className="btn-secondary flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs"
           >
             <Plus className="h-3.5 w-3.5" /> Record payment
           </button>}
@@ -337,7 +337,7 @@ export function DirectoryTab({
           <input value={newPartyCity} onChange={(e) => setNewPartyCity(e.target.value)} placeholder="City" className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs" />
           <input value={newPartyArea} onChange={(e) => setNewPartyArea(e.target.value)} placeholder="Area" className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs" />
           <input value={newPartyGstin} onChange={(e) => setNewPartyGstin(e.target.value)} placeholder="GSTIN" className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs" />
-          <button type="submit" className="rounded-lg bg-brand-navy px-3 py-1.5 text-xs font-semibold text-white">Save Customer</button>
+          <button type="submit" className="btn-primary rounded-lg px-3 py-1.5 text-xs">Save Customer</button>
         </form>
       )}
 
@@ -346,7 +346,7 @@ export function DirectoryTab({
           <input value={newItemName} onChange={(e) => setNewItemName(e.target.value)} placeholder="Item Name *" required className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs sm:col-span-2" />
           <input value={newItemGroup} onChange={(e) => setNewItemGroup(e.target.value)} placeholder="Group" className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs" />
           <input type="number" value={newItemRate} onChange={(e) => setNewItemRate(Number(e.target.value))} placeholder="Rate" className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs" />
-          <button type="submit" className="rounded-lg bg-brand-navy px-3 py-1.5 text-xs font-semibold text-white">Save Stock Item</button>
+          <button type="submit" className="btn-primary rounded-lg px-3 py-1.5 text-xs">Save Stock Item</button>
         </form>
       )}
 
@@ -376,7 +376,7 @@ export function DirectoryTab({
             <option value="NEFT">NEFT</option>
           </select>
           <input value={rcpAgst} onChange={(e) => setRcpAgst(e.target.value)} placeholder="Pays off invoice no." className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs" />
-          <button type="submit" className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white">Post Receipt &amp; Knock Off</button>
+          <button type="submit" className="btn-primary rounded-lg px-3 py-1.5 text-xs">Post Receipt &amp; Knock Off</button>
         </form>
       )}
 
@@ -392,9 +392,9 @@ export function DirectoryTab({
             <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2 py-1" />
             <span className="text-slate-400">to</span>
             <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2 py-1" />
-            <button type="button" onClick={() => applyPreset("today")} className="rounded border border-slate-300 bg-white px-2 py-1 font-medium">Today</button>
-            <button type="button" onClick={() => applyPreset("7d")} className="rounded border border-slate-300 bg-white px-2 py-1 font-medium">7D</button>
-            <button type="button" onClick={() => applyPreset("all")} className="rounded border border-slate-300 bg-white px-2 py-1 font-medium">All</button>
+            <button type="button" onClick={() => applyPreset("today")} className="btn-secondary rounded px-2 py-1 font-medium">Today</button>
+            <button type="button" onClick={() => applyPreset("7d")} className="btn-secondary rounded px-2 py-1 font-medium">7D</button>
+            <button type="button" onClick={() => applyPreset("all")} className="btn-secondary rounded px-2 py-1 font-medium">All</button>
           </>
         )}
       </div>
@@ -439,7 +439,7 @@ export function DirectoryTab({
                     }
                     className="cursor-pointer hover:bg-slate-50/70"
                   >
-                    <td className="whitespace-nowrap px-3 py-2 font-mono">{v.voucher_date}</td>
+                    <td className="tabular-nums whitespace-nowrap px-3 py-2">{v.voucher_date}</td>
                     <td className="px-3 py-2 font-mono font-semibold text-brand-navy">{v.voucher_number}</td>
                     <td className="px-3 py-2 font-mono text-xs text-slate-500">{v.origin_mode}</td>
                     <td className="px-3 py-2">{v.party_name || "—"}</td>
@@ -449,7 +449,7 @@ export function DirectoryTab({
                       </span>
                     </td>
                     <td className="px-3 py-2 font-mono text-xs">{v.sync_status}</td>
-                    <td className="px-3 py-2 text-right font-mono font-semibold">{fmtINR(v.net_amount)}</td>
+                    <td className="tabular-nums px-3 py-2 text-right font-semibold">{fmtINR(v.net_amount)}</td>
                     <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
                       <div className="flex flex-wrap items-center gap-1">
                         {v.voucher_type === "SALES_ORDER" && v.sync_status !== "SYNCED" && v.workflow_state !== "CANCELLED" && (
@@ -465,17 +465,17 @@ export function DirectoryTab({
                           <button
                             onClick={() => onPrintVoucher(v.id)}
                             title="Print Voucher / PDF"
-                            className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-xs font-semibold text-brand-navy hover:bg-slate-50"
+                            className="btn-secondary inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs"
                           >
                             <Printer className="h-3 w-3" /> Print
                           </button>
                         )}
                         {(v.workflow_state === "DRAFT" || v.workflow_state === "PENDING_APPROVAL") && (
                           <>
-                            <button onClick={() => actVoucher(v.id, "approve")} className="inline-flex items-center gap-1 rounded bg-teal-700 px-2 py-0.5 text-xs font-semibold text-white">
+                            <button onClick={() => actVoucher(v.id, "approve")} className="btn-primary inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs">
                               <CheckCircle2 className="h-3 w-3" /> Approve
                             </button>
-                            <button onClick={() => actVoucher(v.id, "hold")} className="inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-0.5 text-xs">
+                            <button onClick={() => actVoucher(v.id, "hold")} className="btn-secondary inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs">
                               <PauseCircle className="h-3 w-3" /> Hold
                             </button>
                           </>
@@ -558,9 +558,9 @@ export function DirectoryTab({
                       />
                     </td>
                     <td className="px-3 py-2">{p.city_name} · {p.area_name}</td>
-                    <td className="px-3 py-2 font-mono">{p.days_since_order}d ago</td>
-                    <td className="px-3 py-2 text-right font-mono font-semibold text-amber-700">{fmtINR(p.open_due)}</td>
-                    <td className="px-3 py-2 text-right font-mono">{fmtINR(p.credit_limit)}</td>
+                    <td className="tabular-nums px-3 py-2">{p.days_since_order}d ago</td>
+                    <td className="tabular-nums px-3 py-2 text-right font-semibold text-amber-700">{fmtINR(p.open_due)}</td>
+                    <td className="tabular-nums px-3 py-2 text-right">{fmtINR(p.credit_limit)}</td>
                   </tr>
                 ))}
             </tbody>
@@ -616,8 +616,8 @@ export function DirectoryTab({
                         onAction={(a) => a === "retry" && void tallyAction("items", it.id, a)}
                       />
                     </td>
-                    <td className="px-3 py-2 font-mono">{it.gst_rate}%</td>
-                    <td className="px-3 py-2 text-right font-mono">{fmtINR(it.wholesale_rate)}/{unitInfoOf(it).rateUnit}</td>
+                    <td className="tabular-nums px-3 py-2">{it.gst_rate}%</td>
+                    <td className="tabular-nums px-3 py-2 text-right">{fmtINR(it.wholesale_rate)}/{unitInfoOf(it).rateUnit}</td>
                   </tr>
                 ))}
               </tbody>
@@ -633,8 +633,8 @@ export function DirectoryTab({
                   <tr key={b.id}>
                     <td className="px-3 py-2 font-mono">{b.batch_code}</td>
                     <td className="px-3 py-2">{b.item_name}</td>
-                    <td className="px-3 py-2 font-mono">{b.expiry_date || "—"}</td>
-                    <td className="px-3 py-2 text-right font-mono">{b.available_boxes} / {b.reserved_boxes} Bx</td>
+                    <td className="tabular-nums px-3 py-2">{b.expiry_date || "—"}</td>
+                    <td className="tabular-nums px-3 py-2 text-right">{b.available_boxes} / {b.reserved_boxes} Bx</td>
                   </tr>
                 ))}
               </tbody>
@@ -685,7 +685,7 @@ export function DirectoryTab({
                   Changes to name, phone, GSTIN, credit limit, group, HSN, GST and rate are sent to Tally on the next sync.
                   If Tally changed the same money or tax field meanwhile, it waits in the Sync Center for a decision.
                 </p>
-                <button type="submit" className="rounded-lg bg-brand-navy px-3 py-1.5 font-semibold text-white">
+                <button type="submit" className="btn-primary rounded-lg px-3 py-1.5">
                   Save
                 </button>
               </form>

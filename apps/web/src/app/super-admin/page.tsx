@@ -203,7 +203,7 @@ export default function SuperAdminPage() {
       actions={
         <button
           onClick={() => void loadTenants()}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          className="btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} /> Refresh
         </button>
@@ -224,7 +224,7 @@ export default function SuperAdminPage() {
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
               <div className="text-xs font-medium text-slate-500">Customer Tenants</div>
-              <div className="mt-2 font-mono text-2xl font-bold text-brand-navy">
+              <div className="tabular-nums mt-2 text-2xl font-bold text-brand-navy">
                 {customerTenants.length}
               </div>
               <div className="mt-1 text-xs text-slate-400">
@@ -234,21 +234,21 @@ export default function SuperAdminPage() {
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
               <div className="text-xs font-medium text-slate-500">Total Active Seats</div>
-              <div className="mt-2 font-mono text-2xl font-bold text-teal-700">
+              <div className="tabular-nums mt-2 text-2xl font-bold text-teal-700">
                 {customerTenants.reduce((acc, t) => acc + (t.active_users_count || 0), 0)}
               </div>
               <div className="mt-1 text-xs text-slate-400">Across distributor workspaces</div>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
               <div className="text-xs font-medium text-slate-500">Committed Vouchers</div>
-              <div className="mt-2 font-mono text-2xl font-bold text-teal-700">
+              <div className="tabular-nums mt-2 text-2xl font-bold text-teal-700">
                 {customerTenants.reduce((acc, t) => acc + (t.committed_vouchers_count || 0), 0)}
               </div>
               <div className="mt-1 text-xs text-slate-400">Platform-wide Tally sync ledger</div>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
               <div className="text-xs font-medium text-slate-500">Allocated AI Credits</div>
-              <div className="mt-2 font-mono text-2xl font-bold text-amber-700">
+              <div className="tabular-nums mt-2 text-2xl font-bold text-amber-700">
                 {customerTenants.reduce((acc, t) => acc + (t.ai_credit_balance || 0), 0)}
               </div>
               <div className="mt-1 text-xs text-slate-400">Managed multi-LLM quota</div>
@@ -381,7 +381,7 @@ export default function SuperAdminPage() {
             </div>
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-navy px-4 py-2 font-semibold text-white hover:bg-teal-700"
+              className="btn-primary inline-flex items-center gap-1.5 rounded-lg px-4 py-2"
             >
               <Plus className="h-3.5 w-3.5" /> Provision Tenant Workspace &amp; License
             </button>
@@ -430,16 +430,16 @@ export default function SuperAdminPage() {
                       </td>
                       <td className="px-3 py-2.5">
                         <div className="font-semibold text-slate-800">{t.legal_name}</div>
-                        <div className="font-mono text-xs text-slate-400">{t.fy_label}</div>
+                        <div className=" text-xs text-slate-400">{t.fy_label}</div>
                       </td>
                       <td className="px-3 py-2.5 font-mono text-xs">
                         {t.plan_tier || "STANDARD"} · {t.deployment_mode || "SAAS"}
                       </td>
-                      <td className="px-3 py-2.5 font-mono">
+                      <td className="tabular-nums px-3 py-2.5">
                         {t.active_users_count} / {t.max_active_users || "∞"}
                       </td>
-                      <td className="px-3 py-2.5 font-mono">{t.committed_vouchers_count}</td>
-                      <td className="px-3 py-2.5 font-mono font-semibold text-teal-700">
+                      <td className="tabular-nums px-3 py-2.5">{t.committed_vouchers_count}</td>
+                      <td className="tabular-nums px-3 py-2.5 font-semibold text-teal-700">
                         {t.ai_credit_balance}
                       </td>
                       <td className="px-3 py-2.5">
@@ -464,7 +464,7 @@ export default function SuperAdminPage() {
                                   `Updated retailer portal for ${t.workspace_code}`
                                 )
                               }
-                              className="rounded border border-slate-300 bg-white px-2 py-1 text-xs font-semibold hover:bg-slate-50"
+                              className="btn-secondary rounded px-2 py-1 text-xs"
                             >
                               Portal: {t.retailer_portal_enabled ? "ON" : "OFF"}
                             </button>
@@ -476,13 +476,13 @@ export default function SuperAdminPage() {
                                   `Added +500 AI credits to ${t.workspace_code}`
                                 )
                               }
-                              className="inline-flex items-center gap-1 rounded bg-teal-700 px-2 py-1 text-xs font-semibold text-white hover:bg-teal-800"
+                              className="btn-primary inline-flex items-center gap-1 rounded px-2 py-1 text-xs"
                             >
                               <Sparkles className="h-3 w-3" /> +500
                             </button>
                             <button
                               onClick={() => void issueLicense(t)}
-                              className="inline-flex items-center gap-1 rounded bg-teal-700 px-2 py-1 text-xs font-semibold text-white hover:bg-teal-800"
+                              className="btn-primary inline-flex items-center gap-1 rounded px-2 py-1 text-xs"
                             >
                               <Key className="h-3 w-3" /> Issue License
                             </button>

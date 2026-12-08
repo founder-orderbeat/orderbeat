@@ -360,7 +360,7 @@ export function AppShell({
             <button
               onClick={() => setSidebarOpen(true)}
               aria-label="Open navigation menu"
-              className="rounded-lg border border-slate-200 p-2 text-slate-600 lg:hidden"
+              className="btn-secondary rounded-lg p-2 lg:hidden"
             >
               <Menu className="h-4 w-4" />
             </button>
@@ -376,7 +376,7 @@ export function AppShell({
               <span className="max-w-[140px] truncate font-semibold text-brand-navy">
                 {session.full_name}
               </span>
-              <span className="rounded bg-slate-200 px-1.5 py-0.5 font-mono text-[12px] text-slate-700">
+              <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[12px] text-slate-700">
                 {session.role}
               </span>
             </div>

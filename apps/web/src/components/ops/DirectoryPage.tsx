@@ -174,12 +174,12 @@ export function DirectoryPage({
                 <button
                   disabled={orderOffset === 0}
                   onClick={() => setOrderOffset((o) => Math.max(0, o - PAGE_SIZE))}
-                  className="rounded border border-slate-200 px-2 py-0.5 disabled:opacity-40"
+                  className="btn-secondary rounded px-2 py-0.5"
                 >Prev</button>
                 <button
                   disabled={orderOffset + PAGE_SIZE >= orderTotal}
                   onClick={() => setOrderOffset((o) => o + PAGE_SIZE)}
-                  className="rounded border border-slate-200 px-2 py-0.5 disabled:opacity-40"
+                  className="btn-secondary rounded px-2 py-0.5"
                 >Next</button>
               </div>
               )}
@@ -190,12 +190,12 @@ export function DirectoryPage({
                 <button
                   disabled={partyOffset === 0}
                   onClick={() => setPartyOffset((o) => Math.max(0, o - PAGE_SIZE))}
-                  className="rounded border border-slate-200 px-2 py-0.5 disabled:opacity-40"
+                  className="btn-secondary rounded px-2 py-0.5"
                 >Prev</button>
                 <button
                   disabled={partyOffset + PAGE_SIZE >= partyTotal}
                   onClick={() => setPartyOffset((o) => o + PAGE_SIZE)}
-                  className="rounded border border-slate-200 px-2 py-0.5 disabled:opacity-40"
+                  className="btn-secondary rounded px-2 py-0.5"
                 >Next</button>
               </div>
               )}
@@ -206,12 +206,12 @@ export function DirectoryPage({
                 <button
                   disabled={itemOffset === 0}
                   onClick={() => setItemOffset((o) => Math.max(0, o - PAGE_SIZE))}
-                  className="rounded border border-slate-200 px-2 py-0.5 disabled:opacity-40"
+                  className="btn-secondary rounded px-2 py-0.5"
                 >Prev</button>
                 <button
                   disabled={itemOffset + PAGE_SIZE >= itemTotal}
                   onClick={() => setItemOffset((o) => o + PAGE_SIZE)}
-                  className="rounded border border-slate-200 px-2 py-0.5 disabled:opacity-40"
+                  className="btn-secondary rounded px-2 py-0.5"
                 >Next</button>
               </div>
               )}
@@ -256,7 +256,7 @@ export function DirectoryPage({
                     setPrintVoucher(drawerVoucher);
                     setDrawerVoucher(null);
                   }}
-                  className="inline-flex items-center gap-1 rounded-lg bg-brand-navy px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700"
+                  className="btn-primary inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs"
                 >
                   <Printer className="h-3.5 w-3.5" /> Print / PDF
                 </button>
@@ -270,9 +270,9 @@ export function DirectoryPage({
               <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-50 p-3">
                 <div>Party: <strong>{drawerVoucher.party_name || "—"}</strong></div>
                 <div>State: <strong className="font-mono">{drawerVoucher.workflow_state}</strong></div>
-                <div>Gross: <strong className="font-mono">{fmtINR(drawerVoucher.gross_amount)}</strong></div>
-                <div>Tax: <strong className="font-mono">{fmtINR(drawerVoucher.tax_amount)}</strong></div>
-                <div>Net: <strong className="font-mono text-teal-700">{fmtINR(drawerVoucher.net_amount)}</strong></div>
+                <div>Gross: <strong className="tabular-nums ">{fmtINR(drawerVoucher.gross_amount)}</strong></div>
+                <div>Tax: <strong className="tabular-nums ">{fmtINR(drawerVoucher.tax_amount)}</strong></div>
+                <div>Net: <strong className="tabular-nums  text-teal-700">{fmtINR(drawerVoucher.net_amount)}</strong></div>
                 <div>IRN: <strong className="font-mono">{drawerVoucher.irn_status || "N/A"}</strong></div>
               </div>
 
@@ -283,7 +283,7 @@ export function DirectoryPage({
                     {drawerVoucher.allocations.map((a, idx) => (
                       <div key={idx} className="flex items-center justify-between rounded-lg border border-slate-200 p-2.5">
                         <span className="font-mono">{a.payment_mode} · pays off invoice {a.agst_ref_number}</span>
-                        <strong className="font-mono text-emerald-700">{fmtINR(a.allocated_amount)}</strong>
+                        <strong className="tabular-nums  text-emerald-700">{fmtINR(a.allocated_amount)}</strong>
                       </div>
                     ))}
                   </div>
@@ -297,9 +297,9 @@ export function DirectoryPage({
                     <div key={l.line_no} className="rounded-lg border border-slate-200 p-2.5">
                       <div className="flex justify-between font-semibold">
                         <span>{l.item_name} ({l.sku})</span>
-                        <span className="font-mono">{fmtINR(l.line_total)}</span>
+                        <span className="tabular-nums ">{fmtINR(l.line_total)}</span>
                       </div>
-                      <div className="mt-1 font-mono text-xs text-slate-500">
+                      <div className="tabular-nums mt-1 text-xs text-slate-500">
                         {l.boxes} Bx (+{l.free_boxes} free) · CGST {fmtINR(l.cgst_amount)} · SGST {fmtINR(l.sgst_amount)} · IGST {fmtINR(l.igst_amount)}
                       </div>
                     </div>
@@ -312,7 +312,7 @@ export function DirectoryPage({
                   <h4 className="mb-1.5 font-bold text-brand-navy">Deterministic Rule Reason Codes</h4>
                   <div className="flex flex-wrap gap-1.5">
                     {drawerVoucher.rule_reason_codes.map((rc) => (
-                      <span key={rc} className="rounded bg-teal-50 px-2 py-0.5 font-mono text-[12px] text-teal-700">
+                      <span key={rc} className="rounded bg-teal-50 px-2 py-0.5 text-[12px] text-teal-700">
                         {rc}
                       </span>
                     ))}
@@ -334,13 +334,13 @@ export function DirectoryPage({
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => window.print()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-brand-navy px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700"
+                  className="btn-primary inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs"
                 >
                   <Printer className="h-3.5 w-3.5" /> Print / Save PDF
                 </button>
                 <button
                   onClick={() => setPrintVoucher(null)}
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  className="btn-secondary rounded-lg px-3 py-2 text-xs"
                 >
                   Close
                 </button>
@@ -392,7 +392,7 @@ export function DirectoryPage({
                   <div className="mt-2 font-mono text-sm font-bold text-brand-navy">
                     {printVoucher.voucher_number}
                   </div>
-                  <div className="font-mono text-xs text-slate-600">
+                  <div className="tabular-nums  text-xs text-slate-600">
                     Date: {printVoucher.voucher_date}
                   </div>
                 </div>
@@ -454,22 +454,22 @@ export function DirectoryPage({
                           <div className="font-semibold">{l.item_name}</div>
                           <div className="font-mono text-[12px] text-slate-500">{l.sku}</div>
                         </td>
-                        <td className="border border-slate-300 px-2.5 py-2 text-right font-mono">
+                        <td className="tabular-nums border border-slate-300 px-2.5 py-2 text-right">
                           {l.boxes} Bx{l.free_boxes > 0 ? ` (+${l.free_boxes})` : ""}
                         </td>
-                        <td className="border border-slate-300 px-2.5 py-2 text-right font-mono">
+                        <td className="tabular-nums border border-slate-300 px-2.5 py-2 text-right">
                           {fmtINR(l.unit_rate)}
                         </td>
-                        <td className="border border-slate-300 px-2.5 py-2 text-right font-mono">
+                        <td className="tabular-nums border border-slate-300 px-2.5 py-2 text-right">
                           {l.gst_rate}%
                         </td>
-                        <td className="border border-slate-300 px-2.5 py-2 text-right font-mono">
+                        <td className="tabular-nums border border-slate-300 px-2.5 py-2 text-right">
                           {fmtINR(l.cgst_amount)}
                         </td>
-                        <td className="border border-slate-300 px-2.5 py-2 text-right font-mono">
+                        <td className="tabular-nums border border-slate-300 px-2.5 py-2 text-right">
                           {fmtINR(l.sgst_amount)}
                         </td>
-                        <td className="border border-slate-300 px-2.5 py-2 text-right font-mono font-bold">
+                        <td className="tabular-nums border border-slate-300 px-2.5 py-2 text-right font-bold">
                           {fmtINR(l.line_total)}
                         </td>
                       </tr>
@@ -492,7 +492,7 @@ export function DirectoryPage({
                       <tr key={idx}>
                         <td className="border border-slate-300 px-3 py-2 font-mono">{a.payment_mode}</td>
                         <td className="border border-slate-300 px-3 py-2 font-mono">{a.agst_ref_number}</td>
-                        <td className="border border-slate-300 px-3 py-2 text-right font-mono font-bold">
+                        <td className="tabular-nums border border-slate-300 px-3 py-2 text-right font-bold">
                           {fmtINR(a.allocated_amount)}
                         </td>
                       </tr>

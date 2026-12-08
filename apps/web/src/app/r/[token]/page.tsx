@@ -105,7 +105,7 @@ export default function ReorderPage() {
               disabled={busy || total <= 0}
               onClick={() => void place()}
               style={brandFill(data.brand_color)}
-              className="w-full rounded-xl bg-brand-navy p-3 font-bold text-white disabled:opacity-50"
+              className="btn-primary w-full rounded-xl p-3 font-bold"
             >
               Place order · about {fmtINR(total)}
             </button>

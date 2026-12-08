@@ -121,7 +121,7 @@ export default function OpsRoutesPage() {
                         <td className="py-2 pr-3 font-mono">{a.planned_outlets}</td>
                         <td className="py-2 pr-3 font-mono text-emerald-700">{a.visited_outlets}</td>
                         <td className="py-2 pr-3 font-mono text-rose-700">{a.missed_outlets}</td>
-                        <td className="py-2 font-mono font-bold text-brand-navy">{a.adherence_pct}%</td>
+                        <td className="tabular-nums py-2 font-bold text-brand-navy">{a.adherence_pct}%</td>
                       </tr>
                     ))}
                   </tbody>
@@ -197,7 +197,7 @@ export default function OpsRoutesPage() {
               />
               <button
                 type="submit"
-                className="rounded-lg bg-brand-navy px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                className="btn-primary rounded-lg px-3 py-1.5 text-xs"
               >
                 + Request PJP
               </button>
@@ -222,7 +222,7 @@ export default function OpsRoutesPage() {
                       <tr key={p.id} className="border-b border-slate-100">
                         <td className="py-2 pr-3 font-semibold text-brand-navy">{p.employee_name}</td>
                         <td className="py-2 pr-3">
-                          <span className="font-mono text-slate-500">{String(p.journey_date).slice(0, 10)}</span> ·{" "}
+                          <span className="tabular-nums  text-slate-500">{String(p.journey_date).slice(0, 10)}</span> ·{" "}
                           {p.planned_area}
                         </td>
                         <td className="py-2 pr-3 text-slate-600">{p.reason || "—"}</td>

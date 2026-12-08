@@ -260,7 +260,7 @@ export default function LoginPage() {
               <button
                 type="submit"
                 disabled={busy}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand-navy py-3 text-sm font-semibold text-white transition hover:bg-teal-700 disabled:opacity-50"
+                className="btn-primary flex w-full items-center justify-center gap-2 rounded-xl py-3 text-sm"
               >
                 {busy ? "Sending OTP..." : "Continue with OTP"}
                 <ArrowRight className="h-4 w-4" />
@@ -302,14 +302,14 @@ export default function LoginPage() {
                 <button
                   type="button"
                   onClick={() => setStep("phone")}
-                  className="rounded-xl border border-slate-300 px-4 py-3 text-xs font-semibold text-slate-700"
+                  className="btn-secondary rounded-xl px-4 py-3 text-xs"
                 >
                   Back
                 </button>
                 <button
                   type="submit"
                   disabled={busy}
-                  className="flex-1 rounded-xl bg-brand-navy py-3 text-sm font-semibold text-white transition hover:bg-teal-700 disabled:opacity-50"
+                  className="btn-primary flex-1 rounded-xl py-3 text-sm"
                 >
                   {busy ? "Verifying..." : "Verify & Sign In"}
                 </button>
@@ -322,7 +322,7 @@ export default function LoginPage() {
               type="button"
               onClick={() => void handlePasskey()}
               disabled={busy}
-              className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+              className="btn-secondary mt-3 flex w-full items-center justify-center gap-2 rounded-xl py-3 text-sm"
             >
               <KeyRound className="h-4 w-4" /> Sign in with a passkey
             </button>

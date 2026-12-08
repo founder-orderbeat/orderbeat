@@ -147,7 +147,7 @@ export default function OpsExpensesPage() {
             <div className="mt-3 flex justify-end">
               <button
                 type="submit"
-                className="rounded-xl bg-brand-navy px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                className="btn-primary rounded-xl px-4 py-2 text-xs"
               >
                 + Submit Claim
               </button>
@@ -176,7 +176,7 @@ export default function OpsExpensesPage() {
                       <tr key={e.id} className="border-b border-slate-100">
                         <td className="py-2.5 pr-3 font-semibold text-brand-navy">{e.employee_name}</td>
                         <td className="py-2.5 pr-3">
-                          <span className="font-mono text-slate-500">{String(e.expense_date).slice(0, 10)}</span> · {e.category}
+                          <span className="tabular-nums  text-slate-500">{String(e.expense_date).slice(0, 10)}</span> · {e.category}
                         </td>
                         <td className="py-2.5 pr-3 text-slate-600">
                           {e.travel_mode}
@@ -185,7 +185,7 @@ export default function OpsExpensesPage() {
                             ? ` (Odo ${e.odometer_start_km}→${e.odometer_end_km})`
                             : ""}
                         </td>
-                        <td className="py-2.5 pr-3 font-mono font-bold text-brand-navy">{fmtINR(e.amount)}</td>
+                        <td className="tabular-nums py-2.5 pr-3 font-bold text-brand-navy">{fmtINR(e.amount)}</td>
                         <td className="py-2.5 pr-3">
                           <span
                             className={`rounded-full px-2 py-0.5 text-[12px] font-bold ${
@@ -209,7 +209,7 @@ export default function OpsExpensesPage() {
                                   showToast("Expense approved");
                                   void load();
                                 }}
-                                className="rounded-lg bg-teal-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-teal-800"
+                                className="btn-primary rounded-lg px-2.5 py-1 text-xs"
                               >
                                 Approve
                               </button>

@@ -170,7 +170,7 @@ export function TeamAndFleetTab({
               className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
             />
           </div>
-          <button type="submit" className="rounded-lg bg-brand-navy px-3 py-1.5 font-semibold text-white">
+          <button type="submit" className="btn-primary rounded-lg px-3 py-1.5">
             + Save Van &amp; Map Godown
           </button>
         </form>
@@ -187,7 +187,7 @@ export function TeamAndFleetTab({
               required
               className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
             />
-            <button type="submit" className="rounded-lg bg-teal-700 px-3 py-1.5 font-semibold text-white">
+            <button type="submit" className="btn-primary rounded-lg px-3 py-1.5">
               + Create Route
             </button>
           </div>
@@ -230,7 +230,7 @@ export function TeamAndFleetTab({
             </option>
           ))}
         </select>
-        <button type="submit" className="inline-flex items-center justify-center gap-1 rounded-lg bg-brand-navy px-3 py-1.5 font-semibold text-white">
+        <button type="submit" className="btn-primary inline-flex items-center justify-center gap-1 rounded-lg px-3 py-1.5">
           <ArrowRightLeft className="h-3.5 w-3.5" /> Reassign &amp; Push
         </button>
       </form>
@@ -247,7 +247,7 @@ export function TeamAndFleetTab({
                     Rep: {rt.rep_name} · Van: {rt.van_label}
                   </div>
                 </div>
-                <span className="font-mono text-xs text-teal-700">{rt.stop_count} {rt.stop_count === 1 ? "stop" : "stops"}</span>
+                <span className="tabular-nums  text-xs text-teal-700">{rt.stop_count} {rt.stop_count === 1 ? "stop" : "stops"}</span>
               </div>
             ))}
           </div>

@@ -146,7 +146,7 @@ export function SessionLifecycleTab({
               await startShift(city, area);
               onToast("Started active shift.");
             }}
-            className="inline-flex items-center gap-1 rounded-lg bg-teal-700 px-3 py-1.5 font-semibold text-white"
+            className="btn-primary inline-flex items-center gap-1 rounded-lg px-3 py-1.5"
           >
             <Play className="h-3.5 w-3.5" /> Start Shift
           </button>
@@ -155,7 +155,7 @@ export function SessionLifecycleTab({
               await endShift();
               onToast("Ended active shift.");
             }}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 font-semibold"
+            className="btn-secondary inline-flex items-center gap-1 rounded-lg px-3 py-1.5"
           >
             <Square className="h-3.5 w-3.5" /> End Shift
           </button>

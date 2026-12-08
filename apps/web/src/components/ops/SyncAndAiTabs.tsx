@@ -107,7 +107,7 @@ export function SyncCenterTab({
               <p className="text-rose-900">
                 {haltState.halt_reason || "Sync is frozen to protect accounting integrity until conflicts/Tally errors are fixed."}
               </p>
-              <div className="font-mono text-xs text-rose-700">
+              <div className="tabular-nums  text-xs text-rose-700">
                 Remaining blockers: {haltState.open_conflicts_count ?? 0} mismatch(es) to check · {haltState.failed_dlq_count ?? 0} failed sync(s)
               </div>
             </div>
@@ -162,13 +162,13 @@ export function SyncCenterTab({
                 <div className="mt-2 flex gap-2">
                   <button
                     onClick={() => resolve(c.id, "KEPT_APP")}
-                    className="rounded bg-brand-navy px-2.5 py-1 text-xs font-semibold text-white"
+                    className="btn-primary rounded px-2.5 py-1 text-xs"
                   >
                     Keep App Version
                   </button>
                   <button
                     onClick={() => resolve(c.id, "KEPT_TALLY")}
-                    className="rounded border border-slate-300 px-2.5 py-1 text-xs font-semibold"
+                    className="btn-secondary rounded px-2.5 py-1 text-xs"
                   >
                     Keep Tally Version
                   </button>
@@ -199,7 +199,7 @@ export function SyncCenterTab({
                 {d.status === "FAILED_DLQ" ? (
                   <button
                     onClick={() => retryDlq(d.id)}
-                    className="flex items-center gap-1 rounded bg-teal-700 px-2.5 py-1 text-xs font-semibold text-white"
+                    className="btn-primary flex items-center gap-1 rounded px-2.5 py-1 text-xs"
                   >
                     <RefreshCw className="h-3 w-3" /> Mark Fixed / Retry
                   </button>
@@ -414,7 +414,7 @@ export function AiCopilotTab({
             <h4 className="text-xs font-bold text-brand-navy">
               Order reader: catalogue rules, AI only when needed
             </h4>
-            <span className="rounded bg-teal-50 px-2 py-0.5 font-mono text-[12px] font-semibold text-teal-700">
+            <span className="rounded bg-teal-50 px-2 py-0.5 text-[12px] font-semibold text-teal-700">
               Draft
             </span>
           </div>
@@ -427,7 +427,7 @@ export function AiCopilotTab({
             />
             <button
               onClick={draftOrder}
-              className="rounded-lg bg-brand-navy px-3 py-1.5 text-xs font-semibold text-white"
+              className="btn-primary rounded-lg px-3 py-1.5 text-xs"
             >
               Draft Order
             </button>
@@ -449,7 +449,7 @@ export function AiCopilotTab({
                 ))}
               {(draftResult.priced_lines || []).map((l, i) => (
                 <div key={i} className="mt-1.5">
-                  <strong>{l.item_name}</strong> · {l.qty_text} · <span className="font-mono">{fmtINR(l.est_total_incl_gst)}</span>
+                  <strong>{l.item_name}</strong> · {l.qty_text} · <span className="tabular-nums ">{fmtINR(l.est_total_incl_gst)}</span>
                 </div>
               ))}
               {draftResult.lines
@@ -459,7 +459,7 @@ export function AiCopilotTab({
                     <span className="font-semibold">“{l.text}”</span> — {l.why}
                     <div className="mt-1 flex flex-wrap gap-1">
                       {(l.candidates || []).map((c) => (
-                        <button key={c.id} className="rounded border border-slate-300 bg-white px-2 py-0.5" onClick={() => void learn(l.text, { item_id: c.id })}>
+                        <button key={c.id} className="btn-secondary rounded px-2 py-0.5" onClick={() => void learn(l.text, { item_id: c.id })}>
                           {c.name}
                         </button>
                       ))}
@@ -472,7 +472,7 @@ export function AiCopilotTab({
               {draftResult.voucher_id && (
                 <button
                   onClick={approveDraft}
-                  className="mt-2 inline-flex items-center gap-1 rounded bg-teal-700 px-2.5 py-1 text-xs font-semibold text-white"
+                  className="btn-primary mt-2 inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs"
                 >
                   <Check className="h-3 w-3" /> Confirm &amp; Commit to Tally Outbox
                 </button>
@@ -494,7 +494,7 @@ export function AiCopilotTab({
             />
             <button
               onClick={runAnalytics}
-              className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white"
+              className="btn-primary rounded-lg px-3 py-1.5 text-xs"
             >
               Query
             </button>
@@ -513,7 +513,7 @@ export function AiCopilotTab({
                         style={{ width: s.value > 0 ? "75%" : "4%" }}
                       />
                     </div>
-                    <span className="font-mono text-xs">{fmtINR(s.value)}</span>
+                    <span className="tabular-nums  text-xs">{fmtINR(s.value)}</span>
                   </div>
                 ))}
               </div>
@@ -555,7 +555,7 @@ export function AiCopilotTab({
               placeholder="Paste a payment message, e.g. Sharma General Stores se 25000 UPI mila"
               className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5"
             />
-            <button onClick={draftReceipt} className="rounded-lg bg-teal-700 px-3 py-1.5 font-semibold text-white">
+            <button onClick={draftReceipt} className="btn-primary rounded-lg px-3 py-1.5">
               Draft Receipt
             </button>
           </div>
@@ -563,7 +563,7 @@ export function AiCopilotTab({
             <div className="space-y-1 rounded-lg bg-slate-50 p-2.5 text-xs">
               {rcpDraft.party_id ? (
                 <>
-                  <div className="font-mono">
+                  <div className="tabular-nums ">
                     {rcpDraft.party_name} · {fmtINR(rcpDraft.amount)} ({rcpDraft.payment_mode})
                   </div>
                   {(rcpDraft.matched_bills || []).map((b) => (
@@ -573,7 +573,7 @@ export function AiCopilotTab({
                     </div>
                   ))}
                   {!rcpDraft.matched_bills?.length && <div>No open bills found: will be recorded on account.</div>}
-                  <button onClick={() => void recordReceipt()} className="rounded bg-teal-700 px-2.5 py-1 font-semibold text-white">
+                  <button onClick={() => void recordReceipt()} className="btn-primary rounded px-2.5 py-1">
                     Record receipt
                   </button>
                 </>
@@ -603,7 +603,7 @@ export function AiCopilotTab({
                 {p.workflow_state !== "COMMITTED" ? (
                   <button
                     onClick={() => commitProposal(p.id)}
-                    className="rounded bg-brand-navy px-2 py-0.5 text-xs font-semibold text-white"
+                    className="btn-primary rounded px-2 py-0.5 text-xs"
                   >
                     Commit
                   </button>

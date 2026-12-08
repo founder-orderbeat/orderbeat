@@ -1002,7 +1002,7 @@ function AdminConsolePageInner() {
                   <Users className="h-4 w-4 text-teal-700" /> Tally companies ({companies.length})
                 </div>
                 {tallySyncLic && (
-                  <span className={`rounded-full px-2.5 py-0.5 font-mono text-xs font-semibold ${
+                  <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
                     !tallySyncLic.enabled || tallySyncLic.expired
                       ? "bg-rose-50 text-rose-700"
                       : "bg-teal-50 text-teal-800"
@@ -1039,23 +1039,23 @@ function AdminConsolePageInner() {
                         </td>
                         <td className="py-2 pr-3 font-mono text-slate-600">{c.tally_company_guid || "—"}</td>
                         <td className="py-2 pr-3 font-mono">{c.company_gstin || "—"}</td>
-                        <td className="py-2 pr-3 font-mono">{c.fy_label || "—"}</td>
+                        <td className="py-2 pr-3">{c.fy_label || "—"}</td>
                         <td className="py-2 pr-3 font-mono text-xs">{c.transport_mode || "AGENT_LAN"}</td>
                         <td className="py-2 pr-3">
                           {c.tally_sync_locked ? (
-                            <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-mono text-[12px] font-bold text-emerald-700">
+                            <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[12px] font-bold text-emerald-700">
                               LOCKED ✓
                             </span>
                           ) : !tallySyncLic?.enabled ? (
-                            <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[12px] text-slate-500">
+                            <span className="rounded bg-slate-100 px-2 py-0.5 text-[12px] text-slate-500">
                               DISABLED
                             </span>
                           ) : tallySyncLic.expired ? (
-                            <span className="rounded bg-rose-50 px-2 py-0.5 font-mono text-[12px] text-rose-700">
+                            <span className="rounded bg-rose-50 px-2 py-0.5 text-[12px] text-rose-700">
                               EXPIRED
                             </span>
                           ) : tallySyncLic.used_companies >= tallySyncLic.max_companies ? (
-                            <span className="rounded bg-amber-50 px-2 py-0.5 font-mono text-[12px] font-semibold text-amber-800">
+                            <span className="rounded bg-amber-50 px-2 py-0.5 text-[12px] font-semibold text-amber-800">
                               Quota Full ({tallySyncLic.used_companies}/{tallySyncLic.max_companies})
                             </span>
                           ) : (
@@ -1090,7 +1090,7 @@ function AdminConsolePageInner() {
                               });
                               showToast(`Connector settings now show ${c.legal_name}`);
                             }}
-                            className="rounded border border-slate-300 px-2 py-0.5 text-[12px] font-semibold hover:bg-slate-50"
+                            className="btn-secondary rounded px-2 py-0.5 text-[12px]"
                           >
                             Show its connector settings
                           </button>
@@ -1191,7 +1191,7 @@ function AdminConsolePageInner() {
                   />
                   <button
                     type="submit"
-                    className="rounded-lg bg-brand-navy px-3.5 py-1.5 font-semibold text-white hover:bg-slate-800"
+                    className="btn-primary rounded-lg px-3.5 py-1.5"
                   >
                     + Link Sister Company
                   </button>
@@ -1300,7 +1300,7 @@ function AdminConsolePageInner() {
                         <button
                           type="button"
                           onClick={() => setPolicies({ ...policies, logo_url: "" })}
-                          className="rounded-lg border border-slate-200 px-2 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
+                          className="btn-secondary rounded-lg px-2 py-1.5 text-xs"
                         >
                           Clear
                         </button>
@@ -1329,7 +1329,7 @@ function AdminConsolePageInner() {
 
                 <button
                   type="submit"
-                  className="rounded-lg bg-teal-700 px-3.5 py-1.5 font-semibold text-white hover:bg-teal-800"
+                  className="btn-primary rounded-lg px-3.5 py-1.5"
                 >
                   Save Company, Branding &amp; Tally Binding
                 </button>
@@ -1395,7 +1395,7 @@ function AdminConsolePageInner() {
               </label>
               <button
                 type="submit"
-                className="inline-flex items-center gap-1 rounded-lg bg-brand-navy px-4 py-2 font-semibold text-white"
+                className="btn-primary inline-flex items-center gap-1 rounded-lg px-4 py-2"
               >
                 <CalendarClock className="h-3.5 w-3.5" /> Start new financial year
               </button>
@@ -1435,7 +1435,7 @@ function AdminConsolePageInner() {
                 />
                 <button
                   type="submit"
-                  className="rounded-lg bg-brand-navy px-4 py-1.5 font-semibold text-white"
+                  className="btn-primary rounded-lg px-4 py-1.5"
                 >
                   + Generate Agent Key
                 </button>
@@ -1453,7 +1453,7 @@ function AdminConsolePageInner() {
                   >
                     <div>
                       <strong>{k.label}</strong> · <span className="font-mono">{k.token_prefix}…</span>
-                      <div className="font-mono text-xs text-slate-500">
+                      <div className="tabular-nums  text-xs text-slate-500">
                         Status: {k.status} · Last heartbeat: {k.last_seen_at?.slice(0, 19) || "Never"}
                       </div>
                     </div>
@@ -1494,7 +1494,7 @@ function AdminConsolePageInner() {
                     setCopiedEnv(true);
                     setTimeout(() => setCopiedEnv(false), 2000);
                   }}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-semibold hover:bg-slate-50"
+                  className="btn-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs"
                 >
                   {copiedEnv ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
                   {copiedEnv ? "Copied" : "Copy settings"}
@@ -1513,7 +1513,7 @@ function AdminConsolePageInner() {
                 <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
                   <ShieldCheck className="h-4 w-4 text-teal-700" /> TallyPrime .tcp Connector (TDL_HTTPS / Tally on Cloud)
                 </div>
-                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-mono text-xs text-slate-700">
+                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs text-slate-700">
                   OTA Channel: {tenantTDL?.ota_channel || "STABLE"}
                 </span>
               </div>
@@ -1589,12 +1589,12 @@ function AdminConsolePageInner() {
                       <tr key={sr.id} className="border-b border-amber-100">
                         <td className="py-2 pr-3 font-semibold text-brand-navy">{sr.support_user_name}</td>
                         <td className="py-2 pr-3 text-slate-700">{sr.reason}</td>
-                        <td className="py-2 pr-3 font-mono text-xs">
+                        <td className="tabular-nums py-2 pr-3 text-xs">
                           {sr.access_scope} · {sr.duration_hours}h
                           {sr.expires_at && <div className="text-[12px] text-slate-500">Expires: {sr.expires_at.slice(0, 16)}</div>}
                         </td>
                         <td className="py-2 pr-3">
-                          <span className={`rounded px-2 py-0.5 font-mono text-[12px] font-bold ${
+                          <span className={`rounded px-2 py-0.5 text-[12px] font-bold ${
                             sr.status === "APPROVED" ? "bg-emerald-100 text-emerald-800" : sr.status === "PENDING" ? "bg-amber-200 text-amber-900" : "bg-slate-200 text-slate-600"
                           }`}>
                             {sr.status}
@@ -1693,14 +1693,14 @@ function AdminConsolePageInner() {
                       void loadAdmin();
                       showToast("Refreshed Voucher Types, Groups, Ledgers & Godowns from TallyPrime.");
                     }}
-                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-semibold text-slate-700 hover:bg-slate-50"
+                    className="btn-secondary rounded-lg px-3 py-2"
                   >
                     Refresh Tally Catalog
                   </button>
                   <button
                     type="button"
                     onClick={() => void savePolicies()}
-                    className="rounded-lg bg-teal-700 px-3.5 py-2 font-semibold text-white hover:bg-teal-800"
+                    className="btn-primary rounded-lg px-3.5 py-2"
                   >
                     Save &amp; Apply Policy
                   </button>
@@ -1905,7 +1905,7 @@ function AdminConsolePageInner() {
                       <button
                         type="button"
                         onClick={() => addGroupChip("salesVch", selSalesVch)}
-                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold hover:bg-slate-50"
+                        className="btn-secondary rounded-lg px-3 py-1.5"
                       >
                         + Add
                       </button>
@@ -1948,7 +1948,7 @@ function AdminConsolePageInner() {
                       <button
                         type="button"
                         onClick={() => addGroupChip("receiptVch", selReceiptVch)}
-                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold hover:bg-slate-50"
+                        className="btn-secondary rounded-lg px-3 py-1.5"
                       >
                         + Add
                       </button>
@@ -2123,7 +2123,7 @@ function AdminConsolePageInner() {
                       <button
                         type="button"
                         onClick={() => addGroupChip("ledger", selLedgerGrp)}
-                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold hover:bg-slate-50"
+                        className="btn-secondary rounded-lg px-3 py-1.5"
                       >
                         + Add
                       </button>
@@ -2164,7 +2164,7 @@ function AdminConsolePageInner() {
                       <button
                         type="button"
                         onClick={() => addGroupChip("stock", selStockGrp)}
-                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold hover:bg-slate-50"
+                        className="btn-secondary rounded-lg px-3 py-1.5"
                       >
                         + Add
                       </button>
@@ -2205,7 +2205,7 @@ function AdminConsolePageInner() {
                       <button
                         type="button"
                         onClick={() => addGroupChip("godown", selGodown)}
-                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold hover:bg-slate-50"
+                        className="btn-secondary rounded-lg px-3 py-1.5"
                       >
                         + Add
                       </button>
@@ -2291,7 +2291,7 @@ function AdminConsolePageInner() {
                 />
                 <button
                   type="submit"
-                  className="rounded-lg bg-brand-navy px-3 py-1.5 font-semibold text-white"
+                  className="btn-primary rounded-lg px-3 py-1.5"
                 >
                   + Map Master Alias
                 </button>
@@ -2321,7 +2321,7 @@ function AdminConsolePageInner() {
                   <Users className="h-4 w-4 text-teal-700" /> Users, Sync Delegation, Seat Cap &amp; AI Caps
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="rounded-full bg-teal-50 px-2.5 py-1 font-mono text-xs font-bold text-teal-800">
+                  <span className="rounded-full bg-teal-50 px-2.5 py-1 text-xs font-bold text-teal-800">
                     Active Seats: {activeUsersCount} / {license?.max_active_users ?? "∞"}
                   </span>
                   <input
@@ -2405,7 +2405,7 @@ function AdminConsolePageInner() {
                 </label>
                 <button
                   type="submit"
-                  className="rounded-lg bg-teal-700 px-3 py-1.5 font-semibold text-white hover:bg-teal-800"
+                  className="btn-primary rounded-lg px-3 py-1.5"
                 >
                   + Provision User
                 </button>
@@ -2432,7 +2432,7 @@ function AdminConsolePageInner() {
                   <button
                     onClick={() => void assignAllToManager()}
                     disabled={!bulkManagerId}
-                    className="rounded bg-brand-navy px-3 py-1 text-xs font-semibold text-white disabled:opacity-40"
+                    className="btn-primary rounded px-3 py-1 text-xs"
                   >
                     Assign all
                   </button>
@@ -2555,9 +2555,9 @@ function AdminConsolePageInner() {
                                   next === null ? `Removed AI cap for ${u.full_name}.` : `AI cap for ${u.full_name}: ${next}/day.`
                                 );
                               }}
-                              className="w-16 rounded border border-slate-300 px-1.5 py-0.5 font-mono text-xs"
+                              className="tabular-nums w-16 rounded border border-slate-300 px-1.5 py-0.5 text-xs"
                             />
-                            <span className="font-mono text-[12px] text-slate-500">used {u.ai_credits_used_today ?? 0} today</span>
+                            <span className="tabular-nums  text-[12px] text-slate-500">used {u.ai_credits_used_today ?? 0} today</span>
                           </div>
                         </td>
                         <td className="px-3 py-2">
@@ -2575,7 +2575,7 @@ function AdminConsolePageInner() {
                           <div className="flex flex-wrap justify-end gap-1.5">
                             <button
                               onClick={() => setEditingUser(u)}
-                              className="inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-0.5 text-xs font-semibold hover:bg-slate-50"
+                              className="btn-secondary inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs"
                             >
                               <Pencil className="h-3 w-3" /> Edit
                             </button>
@@ -2676,13 +2676,13 @@ function AdminConsolePageInner() {
                     <button
                       type="button"
                       onClick={() => setEditingUser(null)}
-                      className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold"
+                      className="btn-secondary rounded-lg px-3 py-1.5"
                     >
                       Cancel
                     </button>
                     <button
                       type="submit"
-                      className="rounded-lg bg-brand-navy px-4 py-1.5 font-semibold text-white"
+                      className="btn-primary rounded-lg px-4 py-1.5"
                     >
                       Save User
                     </button>
@@ -2703,7 +2703,7 @@ function AdminConsolePageInner() {
                   >
                     <div>
                       <strong>{d.user_name}</strong> · {d.device_label}
-                      <div className="font-mono text-xs text-slate-500">
+                      <div className="tabular-nums  text-xs text-slate-500">
                         Status: {d.status} · Last seen: {d.last_seen_at?.slice(0, 19) || "—"}
                       </div>
                     </div>
@@ -2803,7 +2803,7 @@ function AdminConsolePageInner() {
 
               <button
                 type="submit"
-                className="rounded-lg bg-teal-700 px-4 py-2 font-semibold text-white hover:bg-teal-800"
+                className="btn-primary rounded-lg px-4 py-2"
               >
                 Save Field Policies
               </button>
@@ -2824,7 +2824,7 @@ function AdminConsolePageInner() {
                         <span className="truncate">
                           <strong>{d.user_name}</strong> · {d.device_label}
                         </span>
-                        <span className="shrink-0 font-mono text-xs text-slate-500">
+                        <span className="tabular-nums shrink-0 text-xs text-slate-500">
                           {d.last_seen_at?.slice(0, 16).replace("T", " ") || "—"}
                         </span>
                       </div>
@@ -2847,7 +2847,7 @@ function AdminConsolePageInner() {
               ].map(([lbl, val]) => (
                 <div key={lbl} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
                   <div className="text-xs text-slate-500">{lbl}</div>
-                  <div className="mt-1 font-mono text-lg font-bold text-brand-navy">{val}</div>
+                  <div className="tabular-nums mt-1 text-lg font-bold text-brand-navy">{val}</div>
                 </div>
               ))}
             </div>
@@ -2912,7 +2912,7 @@ function AdminConsolePageInner() {
                 <div className="flex items-center gap-1.5 text-xs text-slate-500">
                   <Package className="h-3.5 w-3.5" /> Plan
                 </div>
-                <div className="mt-1 font-mono text-lg font-bold text-brand-navy">{license?.plan_tier || "DEV"}</div>
+                <div className="tabular-nums mt-1 text-lg font-bold text-brand-navy">{license?.plan_tier || "DEV"}</div>
                 <div className="text-xs text-slate-500">
                   {license?.deployment_mode || "DEV"} · {license?.status || "UNCONFIGURED"}
                   {billing?.trial_ends_at ? ` · Trial until ${billing.trial_ends_at.slice(0, 10)}` : ""}
@@ -2922,7 +2922,7 @@ function AdminConsolePageInner() {
                 <div className="flex items-center gap-1.5 text-xs text-slate-500">
                   <Users className="h-3.5 w-3.5" /> Seats
                 </div>
-                <div className="mt-1 font-mono text-lg font-bold text-brand-navy">
+                <div className="tabular-nums mt-1 text-lg font-bold text-brand-navy">
                   {license?.active_users_count ?? activeUsersCount} / {license?.max_active_users ?? "∞"}
                 </div>
               </div>
@@ -2930,14 +2930,14 @@ function AdminConsolePageInner() {
                 <div className="flex items-center gap-1.5 text-xs text-teal-800">
                   <Wallet className="h-3.5 w-3.5" /> AI Credits
                 </div>
-                <div className="mt-1 font-mono text-lg font-bold text-teal-900">{billing?.ai_credit_balance ?? aiUsage?.ai_credit_balance ?? "—"}</div>
+                <div className="tabular-nums mt-1 text-lg font-bold text-teal-900">{billing?.ai_credit_balance ?? aiUsage?.ai_credit_balance ?? "—"}</div>
                 <div className="text-xs text-teal-800">{billing?.ai_credits_used_30d ?? 0} used in last 30 days</div>
               </div>
               <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 shadow-xs">
                 <div className="flex items-center gap-1.5 text-xs text-emerald-800">
                   <MessageSquare className="h-3.5 w-3.5" /> WhatsApp Credits
                 </div>
-                <div className="mt-1 font-mono text-lg font-bold text-emerald-900">{billing?.wa_credit_balance ?? "—"}</div>
+                <div className="tabular-nums mt-1 text-lg font-bold text-emerald-900">{billing?.wa_credit_balance ?? "—"}</div>
                 <div className="text-xs text-emerald-800">{billing?.wa_messages_used_30d ?? 0} messages in last 30 days</div>
               </div>
             </div>
@@ -2994,7 +2994,7 @@ function AdminConsolePageInner() {
                   <div className="grid grid-cols-2 gap-2">
                     <label className="block font-semibold">
                       Days
-                      <input type="number" min={1} value={payDays} onChange={(e) => setPayDays(Number(e.target.value))} className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 font-mono font-normal" />
+                      <input type="number" min={1} value={payDays} onChange={(e) => setPayDays(Number(e.target.value))} className="tabular-nums mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 font-normal" />
                     </label>
                     <label className="block font-semibold">
                       Amount (₹)
@@ -3019,7 +3019,7 @@ function AdminConsolePageInner() {
                   NEFT / UTR reference
                   <input value={payUTR} onChange={(e) => setPayUTR(e.target.value)} placeholder="e.g. HDFCN52026113012345" className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 font-mono font-normal" />
                 </label>
-                <button type="submit" className="rounded-lg bg-brand-navy px-4 py-2 font-semibold text-white">
+                <button type="submit" className="btn-primary rounded-lg px-4 py-2">
                   Submit for Approval
                 </button>
               </form>
@@ -3128,7 +3128,7 @@ function AdminConsolePageInner() {
                 <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
                   <Key className="h-4 w-4 text-teal-700" /> SaaS / On-Prem Ed25519 License
                 </div>
-                <span className="rounded-full bg-teal-50 px-2.5 py-0.5 font-mono font-semibold text-teal-700">
+                <span className="rounded-full bg-teal-50 px-2.5 py-0.5 font-semibold text-teal-700">
                   {license?.status || "UNCONFIGURED"}
                 </span>
               </div>
@@ -3150,7 +3150,7 @@ function AdminConsolePageInner() {
               />
               <button
                 type="submit"
-                className="rounded-lg bg-brand-navy px-4 py-2 font-semibold text-white"
+                className="btn-primary rounded-lg px-4 py-2"
               >
                 Verify &amp; Activate License
               </button>
@@ -3222,7 +3222,7 @@ function AdminConsolePageInner() {
                           <div className="font-mono text-[12px] text-slate-500">{t.workspace_code}</div>
                         </td>
                         <td className="py-2 pr-4 font-mono">{t.plan_tier || "—"}</td>
-                        <td className="py-2 pr-4 font-mono">{t.active_users_count} / {t.max_active_users || "∞"}</td>
+                        <td className="tabular-nums py-2 pr-4">{t.active_users_count} / {t.max_active_users || "∞"}</td>
                         <td className="py-2 pr-4">{transportLabel(t.deployment_mode)}</td>
                         <td className="py-2 pr-4">
                           <span className={`rounded px-1.5 py-0.5 text-[12px] font-semibold ${seenH === null ? "bg-slate-100 text-slate-500" : seenH < 1 ? "bg-green-100 text-green-700" : seenH < 24 ? "bg-amber-100 text-amber-700" : "bg-rose-100 text-rose-700"}`}>
@@ -3235,7 +3235,7 @@ function AdminConsolePageInner() {
                           )}
                           {t.sync_halted && <span className="ml-1 rounded bg-rose-100 px-1.5 py-0.5 text-[12px] font-semibold text-rose-700">Sync paused</span>}
                         </td>
-                        <td className="py-2 pr-4 text-right font-mono">{t.ai_credit_balance} / {t.wa_credit_balance ?? 0}</td>
+                        <td className="tabular-nums py-2 pr-4 text-right">{t.ai_credit_balance} / {t.wa_credit_balance ?? 0}</td>
                         <td className="py-2 pr-4">
                           <span className={`rounded px-1.5 py-0.5 text-[12px] font-semibold ${t.is_read_only ? "bg-rose-100 text-rose-700" : t.license_status === "ACTIVE" ? "bg-green-100 text-green-700" : "bg-amber-100 text-amber-700"}`}>
                             {t.is_read_only ? "READ-ONLY" : t.license_status || "UNLICENSED"}
@@ -3295,7 +3295,7 @@ function AdminConsolePageInner() {
                 ].map(([lbl, val]) => (
                   <div key={lbl} className="rounded-xl bg-slate-50 p-3">
                     <div className="text-xs text-slate-500">{lbl}</div>
-                    <div className="mt-1 font-mono text-lg font-bold text-brand-navy">{val}</div>
+                    <div className="tabular-nums mt-1 text-lg font-bold text-brand-navy">{val}</div>
                   </div>
                 ))}
               </div>
@@ -3366,7 +3366,7 @@ function AdminConsolePageInner() {
                     </label>
                   ))}
                 </div>
-                <button type="submit" className="rounded-lg bg-brand-navy px-4 py-2 font-semibold text-white">Save Pricing</button>
+                <button type="submit" className="btn-primary rounded-lg px-4 py-2">Save Pricing</button>
               </form>
             )}
           </div>
@@ -3402,7 +3402,7 @@ function AdminConsolePageInner() {
                         <tr key={t.id} className="border-b border-slate-100">
                           <td className="py-2 pr-4 font-medium">{t.legal_name}</td>
                           <td className="py-2 pr-4 font-mono">{t.plan_tier || "—"}</td>
-                          <td className="py-2 pr-4 font-mono">{t.license_expires_at?.slice(0, 10) || "—"}</td>
+                          <td className="tabular-nums py-2 pr-4">{t.license_expires_at?.slice(0, 10) || "—"}</td>
                           <td className="py-2 pr-4 text-right font-mono">{d ?? "—"}</td>
                           <td className="py-2 pr-4">
                             <span className={`rounded px-1.5 py-0.5 text-[12px] font-semibold ${alert === "OK" ? "bg-green-100 text-green-700" : alert === "RENEW SOON" ? "bg-amber-100 text-amber-700" : "bg-rose-100 text-rose-700"}`}>{alert}</span>
@@ -3410,9 +3410,9 @@ function AdminConsolePageInner() {
                           <td className="py-2 pr-4 font-mono">{trialD !== null && trialD > 0 ? `${trialD}d left` : "—"}</td>
                           <td className="py-2">
                             <div className="flex gap-1.5">
-                              <button onClick={() => void superCall(`/v1/super-admin/tenants/${t.id}/trial`, "POST", { days: 14 }, `Started 14-day trial for ${t.legal_name}.`)} className="rounded border border-slate-300 px-2 py-0.5 text-xs font-semibold">14d Trial</button>
+                              <button onClick={() => void superCall(`/v1/super-admin/tenants/${t.id}/trial`, "POST", { days: 14 }, `Started 14-day trial for ${t.legal_name}.`)} className="btn-secondary rounded px-2 py-0.5 text-xs">14d Trial</button>
                               {trialD !== null && trialD > 0 && (
-                                <button onClick={() => void superCall(`/v1/super-admin/tenants/${t.id}/trial`, "POST", { days: 0 }, `Ended trial for ${t.legal_name}.`)} className="rounded border border-slate-300 px-2 py-0.5 text-xs font-semibold">End Trial</button>
+                                <button onClick={() => void superCall(`/v1/super-admin/tenants/${t.id}/trial`, "POST", { days: 0 }, `Ended trial for ${t.legal_name}.`)} className="btn-secondary rounded px-2 py-0.5 text-xs">End Trial</button>
                               )}
                             </div>
                           </td>
@@ -3453,7 +3453,7 @@ function AdminConsolePageInner() {
                         <td className="py-1.5">
                           {p.status === "PENDING" && (
                             <div className="flex gap-1.5">
-                              <button onClick={() => void superCall(`/v1/super-admin/payments/${p.id}/review`, "POST", { company_id: p.company_id, decision: "APPROVED" }, `Approved UTR ${p.utr_reference}.`)} className="rounded bg-teal-700 px-2 py-0.5 font-sans font-semibold text-white">Approve</button>
+                              <button onClick={() => void superCall(`/v1/super-admin/payments/${p.id}/review`, "POST", { company_id: p.company_id, decision: "APPROVED" }, `Approved UTR ${p.utr_reference}.`)} className="btn-primary rounded px-2 py-0.5 font-sans">Approve</button>
                               <button
                                 onClick={() => {
                                   const note = window.prompt("Reason for rejection?") || "";
@@ -3580,7 +3580,7 @@ function AdminConsolePageInner() {
                       <tr key={row.company_id} className="border-b border-slate-100">
                         <td className="py-2 pr-3 font-medium">{row.legal_name}</td>
                         <td className="py-2 pr-3">
-                          <span className={`rounded px-2 py-0.5 font-mono text-[12px] font-semibold ${
+                          <span className={`rounded px-2 py-0.5 text-[12px] font-semibold ${
                             !row.flags["tally_sync"] ? "bg-slate-100 text-slate-500" : lic?.expired ? "bg-rose-100 text-rose-700" : "bg-teal-50 text-teal-700"
                           }`}>
                             {!row.flags["tally_sync"] ? "DISABLED" : lic?.expired ? "EXPIRED" : "ACTIVE"}
@@ -3681,7 +3681,7 @@ function AdminConsolePageInner() {
                 <input type="checkbox" checked={newFlagDefault} onChange={(e) => setNewFlagDefault(e.target.checked)} className="h-3.5 w-3.5 rounded border-slate-300" />
                 Default ON for all tenants
               </label>
-              <button type="submit" className="rounded-lg bg-brand-navy px-4 py-2 font-semibold text-white">Add Flag</button>
+              <button type="submit" className="btn-primary rounded-lg px-4 py-2">Add Flag</button>
             </form>
           </div>
         )}
@@ -3716,7 +3716,7 @@ function AdminConsolePageInner() {
                   <textarea rows={2} value={tcpNotes} onChange={(e) => setTcpNotes(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 font-normal" />
                 </label>
                 <input type="file" accept=".tcp" onChange={(e) => setTcpFile(e.target.files?.[0] || null)} className="block w-full text-xs" />
-                <button type="submit" className="rounded-lg bg-brand-navy px-4 py-2 font-semibold text-white">Upload &amp; Ed25519 Sign</button>
+                <button type="submit" className="btn-primary rounded-lg px-4 py-2">Upload &amp; Ed25519 Sign</button>
               </form>
               <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3 lg:col-span-2">
                 <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
@@ -3832,7 +3832,7 @@ function AdminConsolePageInner() {
               </div>
               <button
                 type="submit"
-                className="rounded-lg bg-teal-700 px-4 py-2 font-semibold text-white hover:bg-teal-800"
+                className="btn-primary rounded-lg px-4 py-2"
               >
                 Save &amp; Apply Providers
               </button>
@@ -4152,7 +4152,7 @@ function AdminConsolePageInner() {
               </div>
               <button
                 type="submit"
-                className="rounded-lg bg-brand-navy px-4 py-2 font-semibold text-white hover:bg-teal-700"
+                className="btn-primary rounded-lg px-4 py-2"
               >
                 Send Access Request to Tenant Admin
               </button>
@@ -4184,12 +4184,12 @@ function AdminConsolePageInner() {
                         </td>
                         <td className="py-2 pr-3">{sr.support_user_name}</td>
                         <td className="py-2 pr-3 text-slate-600">{sr.reason}</td>
-                        <td className="py-2 pr-3 font-mono text-xs">
+                        <td className="tabular-nums py-2 pr-3 text-xs">
                           {sr.access_scope} · {sr.duration_hours}h
                           {sr.expires_at && <div className="text-[12px] text-slate-500">Until {sr.expires_at.slice(0, 16)}</div>}
                         </td>
                         <td className="py-2 pr-3">
-                          <span className={`rounded px-2 py-0.5 font-mono text-[12px] font-bold ${
+                          <span className={`rounded px-2 py-0.5 text-[12px] font-bold ${
                             sr.status === "APPROVED" ? "bg-emerald-100 text-emerald-800" : sr.status === "PENDING" ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-600"
                           }`}>
                             {sr.status}
@@ -4315,7 +4315,7 @@ function AdminConsolePageInner() {
               <div className="mt-3 flex justify-end">
                 <button
                   type="submit"
-                  className="rounded-xl bg-brand-navy px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                  className="btn-primary rounded-xl px-4 py-2 text-xs"
                 >
                   + Add Lead to Pipeline
                 </button>
@@ -4442,7 +4442,7 @@ function AdminConsolePageInner() {
                     />
                     <button
                       type="submit"
-                      className="rounded-lg bg-brand-navy px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                      className="btn-primary rounded-lg px-4 py-2 text-xs"
                     >
                       Confirm Stage Move
                     </button>
@@ -4568,7 +4568,7 @@ function AdminConsolePageInner() {
                   <button
                     type="button"
                     onClick={() => setActiveLeadId("")}
-                    className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-50"
+                    className="btn-secondary rounded-lg px-2.5 py-1 text-xs"
                   >
                     Close
                   </button>
@@ -4619,7 +4619,7 @@ function AdminConsolePageInner() {
                   />
                   <button
                     type="submit"
-                    className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800"
+                    className="btn-primary rounded-lg px-4 py-2 text-xs"
                   >
                     Log Activity
                   </button>
@@ -4643,7 +4643,7 @@ function AdminConsolePageInner() {
                               </span>
                             )}
                           </div>
-                          <span className="font-mono text-[12px] text-slate-400">
+                          <span className="tabular-nums  text-[12px] text-slate-400">
                             {String(act.created_at).slice(0, 19).replace("T", " ")}
                           </span>
                         </div>
@@ -4757,7 +4757,7 @@ function AdminConsolePageInner() {
               <div className="mt-3 flex justify-end">
                 <button
                   type="submit"
-                  className="rounded-xl bg-brand-navy px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                  className="btn-primary rounded-xl px-4 py-2 text-xs"
                 >
                   {isSuper || isPlatformAdmin ? "Apply Extension Now" : "Submit for Approval"}
                 </button>
@@ -4772,7 +4772,7 @@ function AdminConsolePageInner() {
                 <button
                   type="button"
                   onClick={() => void loadRoleData()}
-                  className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  className="btn-secondary rounded-lg px-2.5 py-1 text-xs"
                 >
                   Refresh
                 </button>
@@ -4956,7 +4956,7 @@ function AdminConsolePageInner() {
                 </select>
                 <button
                   type="submit"
-                  className="rounded-xl bg-brand-navy px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                  className="btn-primary rounded-xl px-4 py-2 text-xs"
                 >
                   + Add Team Member
                 </button>
@@ -4987,7 +4987,7 @@ function AdminConsolePageInner() {
                           <td className="py-2.5 pr-3 font-mono text-xs text-slate-600">{m.phone_e164}</td>
                           <td className="py-2.5 pr-3 text-xs text-slate-600">{m.email || "—"}</td>
                           <td className="py-2.5 pr-3">
-                            <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[12px] font-bold text-slate-700">
+                            <span className="rounded bg-slate-100 px-2 py-0.5 text-[12px] font-bold text-slate-700">
                               {m.role}
                             </span>
                           </td>

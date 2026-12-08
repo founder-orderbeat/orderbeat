@@ -131,13 +131,13 @@ export default function OpsOverviewPage() {
         <>
           <button
             onClick={() => void load()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            className="btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} /> Refresh
           </button>
           <button
             onClick={() => void pinRouteSnapshot()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
+            className="btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs"
           >
             <Pin className="h-3.5 w-3.5" /> Pin to dashboard
           </button>
@@ -240,7 +240,7 @@ export default function OpsOverviewPage() {
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
             <div className="text-xs font-medium text-slate-500">Committed Sales Orders</div>
-            <div className="mt-2 font-mono text-2xl font-bold text-brand-navy">
+            <div className="tabular-nums mt-2 text-2xl font-bold text-brand-navy">
               {fmtINR(summary?.committed_order_total ?? 0)}
             </div>
             <div className="mt-1 text-xs text-slate-400">
@@ -249,14 +249,14 @@ export default function OpsOverviewPage() {
           </div>
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
             <div className="text-xs font-medium text-slate-500">Collections Posted</div>
-            <div className="mt-2 font-mono text-2xl font-bold text-emerald-700">
+            <div className="tabular-nums mt-2 text-2xl font-bold text-emerald-700">
               {fmtINR(summary?.receipt_total ?? 0)}
             </div>
             <div className="mt-1 text-xs text-slate-400">Payments received</div>
           </div>
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
             <div className="text-xs font-medium text-slate-500">Open Receivables</div>
-            <div className="mt-2 font-mono text-2xl font-bold text-amber-700">
+            <div className="tabular-nums mt-2 text-2xl font-bold text-amber-700">
               {fmtINR(summary?.open_due_total ?? 0)}
             </div>
             <div className="mt-1 text-xs text-slate-400">
@@ -449,7 +449,7 @@ export default function OpsOverviewPage() {
               />
               <button
                 type="submit"
-                className="rounded-lg bg-brand-navy px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                className="btn-primary rounded-lg px-3 py-1.5 text-xs"
               >
                 Save Target
               </button>
@@ -479,7 +479,7 @@ export default function OpsOverviewPage() {
                         <div className="font-semibold text-brand-navy">{t.full_name}</div>
                         <div className="text-[12px] text-slate-400">{t.role}</div>
                       </td>
-                      <td className="py-2 pr-3 font-mono">
+                      <td className="tabular-nums py-2 pr-3">
                         {fmtINR(t.achieved_revenue)} / {t.revenue_target > 0 ? fmtINR(t.revenue_target) : "—"}
                       </td>
                       <td className="py-2 pr-3 font-mono">
@@ -499,7 +499,7 @@ export default function OpsOverviewPage() {
                               style={{ width: `${Math.min(100, t.attainment_pct || 0)}%` }}
                             />
                           </div>
-                          <span className="font-mono text-xs font-bold text-brand-navy">
+                          <span className="tabular-nums  text-xs font-bold text-brand-navy">
                             {t.attainment_pct ?? 0}%
                           </span>
                         </div>
