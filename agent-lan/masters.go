@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // OutboxMaster is a customer (LEDGER) or item (STOCK_ITEM) created in OrderBeat
@@ -17,6 +18,9 @@ import (
 type OutboxMaster struct {
 	Kind        string   `json:"kind"`
 	ID          string   `json:"id"`
+	Action      string   `json:"action"`     // Create | Alter
+	TallyName   string   `json:"tally_name"` // current name in Tally, for Alter
+	ChangedAt   string   `json:"changed_at"`
 	Name        string   `json:"name"`
 	Parent      string   `json:"parent"`
 	Phone       string   `json:"phone"`
@@ -33,6 +37,21 @@ type OutboxMaster struct {
 	Rate        float64  `json:"rate"`
 	RateUnit    string   `json:"rate_unit"`
 	Units       []string `json:"units"`
+}
+
+// isAlter reports an edit of a master that already exists in Tally.
+func (m OutboxMaster) isAlter() bool {
+	return strings.EqualFold(m.Action, "Alter") && strings.TrimSpace(m.TallyName) != ""
+}
+
+// header returns the NAME attribute and ACTION for the master element: an
+// alter addresses the record by its current Tally name and renames it through
+// NAME.LIST.
+func (m OutboxMaster) header() (name, action string) {
+	if m.isAlter() {
+		return m.TallyName, "Alter"
+	}
+	return m.Name, "Create"
 }
 
 func esc(s string) string { return html.EscapeString(strings.TrimSpace(s)) }
@@ -65,11 +84,12 @@ func BuildLedgerMasterXML(m OutboxMaster, companyName string) string {
 		parent = "Sundry Debtors"
 	}
 	var b strings.Builder
+	hdrName, action := m.header()
 	fmt.Fprintf(&b, `
-          <LEDGER NAME="%s" ACTION="Create">
-            <NAME.LIST><NAME>%s</NAME></NAME.LIST>
+          <LEDGER NAME="%s" ACTION="%s">
+            <NAME.LIST TYPE="String"><NAME>%s</NAME></NAME.LIST>
             <PARENT>%s</PARENT>
-            <ISBILLWISEON>Yes</ISBILLWISEON>`, esc(m.Name), esc(m.Name), esc(parent))
+            <ISBILLWISEON>Yes</ISBILLWISEON>`, esc(hdrName), action, esc(m.Name), esc(parent))
 	if len(m.Address) > 0 {
 		b.WriteString("\n            <ADDRESS.LIST>")
 		for _, a := range m.Address {
@@ -117,14 +137,19 @@ func BuildStockGroupMasterXML(name, companyName string) string {
 // BuildStockItemMasterXML creates an item with its units, GST rate and selling price.
 func BuildStockItemMasterXML(m OutboxMaster, companyName string) string {
 	var b strings.Builder
+	hdrName, action := m.header()
 	fmt.Fprintf(&b, `
-          <STOCKITEM NAME="%s" ACTION="Create">
-            <NAME.LIST><NAME>%s</NAME></NAME.LIST>`, esc(m.Name), esc(m.Name))
+          <STOCKITEM NAME="%s" ACTION="%s">
+            <NAME.LIST TYPE="String"><NAME>%s</NAME></NAME.LIST>`, esc(hdrName), action, esc(m.Name))
 	if p := strings.TrimSpace(m.Parent); p != "" && !strings.EqualFold(p, "Primary") {
 		fmt.Fprintf(&b, "\n            <PARENT>%s</PARENT>", esc(p))
 	}
-	fmt.Fprintf(&b, "\n            <BASEUNITS>%s</BASEUNITS>", esc(m.BaseUnit))
-	if m.AltUnit != "" && m.Conversion > 0 {
+	// Units are set when the item is created; Tally refuses unit changes on items
+	// with transactions, so an alter leaves them alone.
+	if !m.isAlter() {
+		fmt.Fprintf(&b, "\n            <BASEUNITS>%s</BASEUNITS>", esc(m.BaseUnit))
+	}
+	if !m.isAlter() && m.AltUnit != "" && m.Conversion > 0 {
 		den := m.Denominator
 		if den <= 0 {
 			den = 1
@@ -138,7 +163,7 @@ func BuildStockItemMasterXML(m OutboxMaster, companyName string) string {
             <GSTAPPLICABLE>&#4; Applicable</GSTAPPLICABLE>
             <GSTTYPEOFSUPPLY>Goods</GSTTYPEOFSUPPLY>
             <GSTDETAILS.LIST>
-              <APPLICABLEFROM>20170701</APPLICABLEFROM>
+              <APPLICABLEFROM>%s</APPLICABLEFROM>
               <HSNCODE>%s</HSNCODE>
               <TAXABILITY>Taxable</TAXABILITY>
               <STATEWISEDETAILS.LIST>
@@ -147,14 +172,23 @@ func BuildStockItemMasterXML(m OutboxMaster, companyName string) string {
                 <RATEDETAILS.LIST><GSTRATEDUTYHEAD>State Tax</GSTRATEDUTYHEAD><GSTRATEVALUATIONTYPE>Based on Value</GSTRATEVALUATIONTYPE><GSTRATE>%s</GSTRATE></RATEDETAILS.LIST>
                 <RATEDETAILS.LIST><GSTRATEDUTYHEAD>Integrated Tax</GSTRATEDUTYHEAD><GSTRATEVALUATIONTYPE>Based on Value</GSTRATEVALUATIONTYPE><GSTRATE>%s</GSTRATE></RATEDETAILS.LIST>
               </STATEWISEDETAILS.LIST>
-            </GSTDETAILS.LIST>`, esc(m.HSNCode), num(half), num(half), num(m.GSTRate))
+            </GSTDETAILS.LIST>`, gstFrom(m), esc(m.HSNCode), num(half), num(half), num(m.GSTRate))
 	}
 	if m.Rate > 0 && m.RateUnit != "" {
 		fmt.Fprintf(&b, `
-            <STANDARDPRICELIST.LIST><DATE>20170401</DATE><RATE>%s/%s</RATE></STANDARDPRICELIST.LIST>`, num(m.Rate), esc(m.RateUnit))
+            <STANDARDPRICELIST.LIST><DATE>%s</DATE><RATE>%s/%s</RATE></STANDARDPRICELIST.LIST>`, gstFrom(m), num(m.Rate), esc(m.RateUnit))
 	}
 	b.WriteString("\n          </STOCKITEM>")
 	return wrapMasterImport(companyName, b.String())
+}
+
+// gstFrom is the date new tax/price details apply from: GST start for a new
+// item, today for an edit (so earlier invoices keep their old rate).
+func gstFrom(m OutboxMaster) string {
+	if m.isAlter() {
+		return time.Now().Format("20060102")
+	}
+	return "20170701"
 }
 
 // isAlreadyExists reports Tally's "already exists" error, which for masters
@@ -214,7 +248,11 @@ func pushMasters(cfg Config, masters []OutboxMaster) bool {
 		case "LEDGER":
 			body = BuildLedgerMasterXML(m, cfg.CompanyName)
 		case "STOCK_ITEM":
-			for _, u := range m.Units {
+			units := m.Units
+			if m.isAlter() {
+				units = nil
+			}
+			for _, u := range units {
 				if strings.TrimSpace(u) == "" {
 					continue
 				}
@@ -239,7 +277,9 @@ func pushMasters(cfg Config, masters []OutboxMaster) bool {
 			return false
 		}
 		status := "SYNCED"
-		if lineErr != "" && !isAlreadyExists(lineErr) {
+		// "Already exists" on a create means it is there already (link it); on an
+		// alter it means the new name is taken, which the server treats as a failure.
+		if lineErr != "" && (m.isAlter() || !isAlreadyExists(lineErr)) {
 			status = "FAILED"
 		}
 		if ackErr := ackMaster(cfg, m, status, lineErr); ackErr != nil {
@@ -258,6 +298,7 @@ func ackMaster(cfg Config, m OutboxMaster, status, detail string) error {
 		"id":           m.ID,
 		"status":       status,
 		"error_detail": detail,
+		"changed_at":   m.ChangedAt,
 	})
 	req, err := http.NewRequest(http.MethodPost, cfg.CloudBaseURL+"/v1/sync/masters/ack", bytes.NewReader(raw))
 	if err != nil {

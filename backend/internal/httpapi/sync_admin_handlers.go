@@ -673,62 +673,54 @@ func applySyncDeltaInner(ctx context.Context, tx pgx.Tx, companyID string, polic
 			code = linkedCode
 		}
 
-		var existingID, existingName string
-		var existingCredit float64
-		err := tx.QueryRow(ctx, `
-			SELECT id::text, name, credit_limit FROM parties WHERE company_id = $1 AND party_code = $2
-		`, companyID, code).Scan(&existingID, &existingName, &existingCredit)
-		if err == nil {
+		var existingID string
+		if err := tx.QueryRow(ctx, `
+			SELECT id::text FROM parties WHERE company_id = $1 AND party_code = $2
+		`, companyID, code).Scan(&existingID); err == nil {
 			if rule == "APP_WINS" {
 				res.EntityID = existingID
 				res.Action = "SKIPPED_APP_WINS"
 				return res, nil
 			}
-			if rule == "QUARANTINE_COLLISION" && (existingName != name || (creditLimit > 0 && math.Abs(existingCredit-creditLimit) > 0.01)) {
-				res.Quarantined = true
-				res.ConflictID = uuid.NewString()
-				res.EntityID = existingID
-				res.Action = "QUARANTINED"
-				appSnap, _ := json.Marshal(map[string]any{"party_code": code, "name": existingName, "credit_limit": existingCredit})
-				tallySnap, _ := json.Marshal(snap)
-				txn := in.AppSyncTxnID
-				if txn == "" {
-					txn = "MASTER-PARTY-" + code
-				}
-				_, insErr := tx.Exec(ctx, `
-					INSERT INTO sync_conflicts (id, company_id, app_sync_txn_id, tally_remote_id, tally_alter_id, reason_summary, app_snapshot, tally_snapshot)
-					VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb)
-				`, res.ConflictID, companyID, txn, in.TallyRemoteID, in.TallyAlterID,
-					fmt.Sprintf("Party master collision for %s (%s vs %s)", code, existingName, name),
-					string(appSnap), string(tallySnap))
-				return res, insErr
+			// Two-way editing: compare field by field with what both sides last agreed.
+			tally := map[string]string{"name": name, "ledger_group": group}
+			if snapStr(snap, "phone", "mobile") != "" {
+				tally["phone"] = phone
 			}
+			if _, ok := snap["gstin"]; ok {
+				tally["gstin"] = gstin
+			}
+			if _, ok := snap["credit_limit"]; ok && !strings.EqualFold(policy["credit_limit"], "APP_WINS") {
+				tally["credit_limit"] = normField(partySyncFields[4], creditLimit)
+			}
+			mres, err := applyTallyToMaster(ctx, tx, companyID, "parties", existingID, tally, rule == "QUARANTINE_COLLISION", in.TallyRemoteID, in.TallyAlterID)
+			if err != nil {
+				return res, err
+			}
+			// Balance due is Tally's alone.
+			if _, err := tx.Exec(ctx, `UPDATE parties SET open_due = $2 WHERE id = $1`, existingID, openDue); err != nil {
+				return res, err
+			}
+			res.EntityID = existingID
+			res.Action = "UPSERTED_PARTY"
+			if len(mres.Conflicts) > 0 {
+				res.Action = "NEEDS_REVIEW"
+			}
+			return res, nil
 		}
 
-		// Respect credit_limit sub-policy when TALLY_WINS overwrites master fields
-		creditExpr := creditLimit
-		if err == nil && strings.EqualFold(policy["credit_limit"], "APP_WINS") && existingCredit > 0 {
-			creditExpr = existingCredit
-		}
+		baseline, _ := json.Marshal(map[string]string{
+			"name": name, "ledger_group": group, "phone": phone, "gstin": gstin,
+			"credit_limit": normField(partySyncFields[4], creditLimit),
+		})
 		var outID string
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO parties (id, company_id, party_code, name, ledger_group, city_name, area_name, phone, gstin, state_code, credit_limit, open_due, tally_guid)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),NULLIF($9,''),$10,$11,$12,NULLIF($13,''))
-			ON CONFLICT (company_id, party_code) DO UPDATE SET
-				name = EXCLUDED.name,
-				ledger_group = EXCLUDED.ledger_group,
-				-- city/area are OrderBeat's (beats); Tally only fills them when empty.
-				city_name = COALESCE(NULLIF(parties.city_name,''), EXCLUDED.city_name),
-				area_name = COALESCE(NULLIF(parties.area_name,''), EXCLUDED.area_name),
-				phone = COALESCE(EXCLUDED.phone, parties.phone),
-				gstin = COALESCE(EXCLUDED.gstin, parties.gstin),
-				credit_limit = $11,
-				open_due = EXCLUDED.open_due,
-				tally_guid = COALESCE(NULLIF($13,''), parties.tally_guid),
-				tally_status = 'IN_TALLY',
-				tally_error = NULL
+			INSERT INTO parties (id, company_id, party_code, name, ledger_group, city_name, area_name, phone, gstin, state_code,
+			                     credit_limit, open_due, tally_guid, tally_name, tally_baseline)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),NULLIF($9,''),$10,$11,$12,NULLIF($13,''),$4,$14::jsonb)
 			RETURNING id::text
-		`, uuid.NewString(), companyID, code, name, group, city, area, phone, gstin, stateCode, creditExpr, openDue, in.TallyRemoteID).Scan(&outID); err != nil {
+		`, uuid.NewString(), companyID, code, name, group, city, area, phone, gstin, stateCode, creditLimit, openDue,
+			in.TallyRemoteID, string(baseline)).Scan(&outID); err != nil {
 			return res, err
 		}
 		res.EntityID = outID
@@ -798,56 +790,45 @@ func applySyncDeltaInner(ctx context.Context, tx pgx.Tx, companyID string, polic
 			sku = linkedSKU
 		}
 
-		var existingID string
-		var existingRate float64
-		err := tx.QueryRow(ctx, `
-			SELECT id::text, wholesale_rate FROM stock_items WHERE company_id = $1 AND sku = $2
-		`, companyID, sku).Scan(&existingID, &existingRate)
-		if err == nil {
+		var outID string
+		if err := tx.QueryRow(ctx, `
+			SELECT id::text FROM stock_items WHERE company_id = $1 AND sku = $2
+		`, companyID, sku).Scan(&outID); err == nil {
 			if rule == "APP_WINS" {
-				res.EntityID = existingID
+				res.EntityID = outID
 				res.Action = "SKIPPED_APP_WINS"
 				return res, nil
 			}
-			if rule == "QUARANTINE_COLLISION" && rate > 0 && math.Abs(existingRate-rate) > 0.01 {
-				res.Quarantined = true
-				res.ConflictID = uuid.NewString()
-				res.EntityID = existingID
-				res.Action = "QUARANTINED"
-				appSnap, _ := json.Marshal(map[string]any{"sku": sku, "wholesale_rate": existingRate})
-				tallySnap, _ := json.Marshal(snap)
-				txn := in.AppSyncTxnID
-				if txn == "" {
-					txn = "MASTER-ITEM-" + sku
-				}
-				_, insErr := tx.Exec(ctx, `
-					INSERT INTO sync_conflicts (id, company_id, app_sync_txn_id, tally_remote_id, tally_alter_id, reason_summary, app_snapshot, tally_snapshot)
-					VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb)
-				`, res.ConflictID, companyID, txn, in.TallyRemoteID, in.TallyAlterID,
-					fmt.Sprintf("Stock rate collision for %s: App ₹%.2f vs Tally ₹%.2f", sku, existingRate, rate),
-					string(appSnap), string(tallySnap))
-				return res, insErr
+			tally := map[string]string{"name": name, "stock_group": group}
+			if _, ok := snap["hsn_code"]; ok {
+				tally["hsn_code"] = hsn
 			}
-		}
-
-		var outID string
-		if err := tx.QueryRow(ctx, `
-			INSERT INTO stock_items (id, company_id, sku, name, stock_group, hsn_code, gst_rate, box_qty, wholesale_rate, tally_guid)
-			VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),$7,$8,$9,NULLIF($10,''))
-			ON CONFLICT (company_id, sku) DO UPDATE SET
-				tally_guid = COALESCE(EXCLUDED.tally_guid, stock_items.tally_guid),
-				tally_status = 'IN_TALLY',
-				tally_error = NULL,
-				name = EXCLUDED.name,
-				stock_group = EXCLUDED.stock_group,
-				hsn_code = COALESCE(EXCLUDED.hsn_code, stock_items.hsn_code),
-				gst_rate = EXCLUDED.gst_rate,
-				-- Tally does not send box_qty; keep ours (it follows the item's rate unit).
-				box_qty = CASE WHEN EXCLUDED.box_qty > 1 THEN EXCLUDED.box_qty ELSE stock_items.box_qty END,
-				wholesale_rate = EXCLUDED.wholesale_rate
-			RETURNING id::text
-		`, uuid.NewString(), companyID, sku, name, group, hsn, gstRate, boxQty, rate, in.TallyRemoteID).Scan(&outID); err != nil {
-			return res, err
+			if _, ok := snap["gst_rate"]; ok {
+				tally["gst_rate"] = normField(itemSyncFields[3], gstRate)
+			}
+			if _, ok := snap["wholesale_rate"]; ok {
+				tally["wholesale_rate"] = normField(itemSyncFields[4], rate)
+			}
+			mres, err := applyTallyToMaster(ctx, tx, companyID, "stock_items", outID, tally, rule == "QUARANTINE_COLLISION", in.TallyRemoteID, in.TallyAlterID)
+			if err != nil {
+				return res, err
+			}
+			if len(mres.Conflicts) > 0 {
+				res.Action = "NEEDS_REVIEW"
+			}
+		} else {
+			baseline, _ := json.Marshal(map[string]string{
+				"name": name, "stock_group": group, "hsn_code": hsn,
+				"gst_rate": normField(itemSyncFields[3], gstRate), "wholesale_rate": normField(itemSyncFields[4], rate),
+			})
+			if err := tx.QueryRow(ctx, `
+				INSERT INTO stock_items (id, company_id, sku, name, stock_group, hsn_code, gst_rate, box_qty, wholesale_rate,
+				                         tally_guid, tally_name, tally_baseline)
+				VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),$7,$8,$9,NULLIF($10,''),$4,$11::jsonb)
+				RETURNING id::text
+			`, uuid.NewString(), companyID, sku, name, group, hsn, gstRate, boxQty, rate, in.TallyRemoteID, string(baseline)).Scan(&outID); err != nil {
+				return res, err
+			}
 		}
 		// Units: only when the agent sent them (older agents do not), so existing
 		// ladders are never reset to a guess.
@@ -868,7 +849,9 @@ func applySyncDeltaInner(ctx context.Context, tx pgx.Tx, companyID string, polic
 			}
 		}
 		res.EntityID = outID
-		res.Action = "UPSERTED_ITEM"
+		if res.Action != "NEEDS_REVIEW" {
+			res.Action = "UPSERTED_ITEM"
+		}
 		return res, nil
 
 	case "STOCK_BATCH":
@@ -1286,14 +1269,21 @@ func (s *Server) handleResolveConflict(w http.ResponseWriter, r *http.Request, c
 		return
 	}
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
-		var voucherID string
+		var voucherID, entityType, entityID, field string
+		var tallySnap []byte
 		if err := tx.QueryRow(r.Context(), `
 			UPDATE sync_conflicts
 			SET resolution_status = $2, resolved_by = $3, resolved_at = NOW()
 			WHERE id = $1 AND resolution_status = 'OPEN'
-			RETURNING COALESCE(voucher_id::text, '')
-		`, conflictID, in.Resolution, claims.UserID).Scan(&voucherID); err != nil {
+			RETURNING COALESCE(voucher_id::text, ''), COALESCE(entity_type,''), COALESCE(entity_id::text,''),
+			          COALESCE(field_name,''), tally_snapshot
+		`, conflictID, in.Resolution, claims.UserID).Scan(&voucherID, &entityType, &entityID, &field, &tallySnap); err != nil {
 			return fmt.Errorf("open conflict not found")
+		}
+		if entityID != "" && field != "" {
+			if err := resolveMasterConflict(r.Context(), tx, entityType, entityID, field, in.Resolution, tallySnap); err != nil {
+				return err
+			}
 		}
 		if voucherID != "" {
 			nextSync := "SYNCED"

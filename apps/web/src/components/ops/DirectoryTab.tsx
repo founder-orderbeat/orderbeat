@@ -47,7 +47,39 @@ export function DirectoryTab({
 }: Props) {
   const [subTab, setSubTab] = useState<DirTab>("orders");
   const [search, setSearch] = useState("");
-  const [detail, setDetail] = useState<{ title: string; rows: [string, string][] } | null>(null);
+  const [detail, setDetail] = useState<{ title: string; rows: [string, string][]; edit?: EditSpec } | null>(null);
+  const [editValues, setEditValues] = useState<Record<string, string>>({});
+  useEffect(() => {
+    setEditValues(Object.fromEntries((detail?.edit?.fields || []).map((f) => [f.key, f.value])));
+  }, [detail]);
+
+  /** Saves changed fields; synced ones go to Tally on the next sync. */
+  async function saveEdit() {
+    const spec = detail?.edit;
+    if (!spec) return;
+    const body: Record<string, string | number> = {};
+    for (const f of spec.fields) {
+      const v = editValues[f.key] ?? "";
+      if (v === f.value) continue;
+      body[f.key] = f.numeric ? Number(v) : v;
+    }
+    if (Object.keys(body).length === 0) {
+      setDetail(null);
+      return;
+    }
+    try {
+      const res = await apiFetch<{ tally_status: TallyStatus }>(
+        `/v1/${spec.kind}/${spec.id}`,
+        { method: "PATCH", body: JSON.stringify(body) },
+        token
+      );
+      onToast(res.tally_status === "IN_TALLY" ? "Saved." : `Saved. ${tallyStatusText(res.tally_status)}.`);
+      setDetail(null);
+      onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Save failed");
+    }
+  }
 
   const [showOrderForm, setShowOrderForm] = useState(false);
   const [orderPartyId, setOrderPartyId] = useState(parties[0]?.id || "");
@@ -522,6 +554,18 @@ export function DirectoryTab({
                           ["Geofence Radius", `${p.geo_radius_m}m`],
                           ["Tally", tallyStatusText(p.tally_status, p.tally_error)],
                         ],
+                        edit: {
+                          kind: "parties",
+                          id: p.id,
+                          fields: [
+                            { key: "name", label: "Name", value: p.name },
+                            { key: "phone", label: "Phone", value: p.phone || "" },
+                            { key: "gstin", label: "GSTIN", value: p.gstin || "" },
+                            { key: "credit_limit", label: "Credit limit", value: String(p.credit_limit), numeric: true },
+                            { key: "city_name", label: "City (OrderBeat only)", value: p.city_name },
+                            { key: "area_name", label: "Area / beat (OrderBeat only)", value: p.area_name },
+                          ],
+                        },
                       })
                     }
                     className="cursor-pointer hover:bg-slate-50"
@@ -567,6 +611,17 @@ export function DirectoryTab({
                           ["Wholesale Rate", fmtINR(it.wholesale_rate)],
                           ["Tally", tallyStatusText(it.tally_status, it.tally_error)],
                         ],
+                        edit: {
+                          kind: "items",
+                          id: it.id,
+                          fields: [
+                            { key: "name", label: "Name", value: it.name },
+                            { key: "stock_group", label: "Stock group", value: it.stock_group },
+                            { key: "hsn_code", label: "HSN", value: it.hsn_code || "" },
+                            { key: "gst_rate", label: "GST %", value: String(it.gst_rate), numeric: true },
+                            { key: "wholesale_rate", label: `Rate per ${unitInfoOf(it).rateUnit}`, value: String(it.wholesale_rate), numeric: true },
+                          ],
+                        },
                       })
                     }
                     className="cursor-pointer hover:bg-slate-50"
@@ -624,6 +679,36 @@ export function DirectoryTab({
                 </div>
               ))}
             </div>
+            {detail.edit && (
+              <form
+                className="mt-4 space-y-2 border-t border-slate-200 pt-3 text-xs"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void saveEdit();
+                }}
+              >
+                <div className="font-semibold text-slate-600">Edit</div>
+                {detail.edit.fields.map((f) => (
+                  <label key={f.key} className="flex items-center justify-between gap-3">
+                    <span className="text-slate-500">{f.label}</span>
+                    <input
+                      type={f.numeric ? "number" : "text"}
+                      step="any"
+                      value={editValues[f.key] ?? ""}
+                      onChange={(e) => setEditValues((v) => ({ ...v, [f.key]: e.target.value }))}
+                      className="w-48 rounded-lg border border-slate-300 px-2 py-1"
+                    />
+                  </label>
+                ))}
+                <p className="text-[11px] text-slate-500">
+                  Changes to name, phone, GSTIN, credit limit, group, HSN, GST and rate are sent to Tally on the next sync.
+                  If Tally changed the same money or tax field meanwhile, it waits in the Sync Center for a decision.
+                </p>
+                <button type="submit" className="rounded-lg bg-[#0f2744] px-3 py-1.5 font-semibold text-white">
+                  Save
+                </button>
+              </form>
+            )}
           </div>
         </div>
       )}
@@ -638,8 +723,16 @@ function describeUnits(it: StockItem): string {
   return big.length ? big.map((u) => `1 ${u.name} = ${u.factor} ${info.baseUnit}`).join(" · ") : info.baseUnit;
 }
 
+interface EditSpec {
+  kind: "parties" | "items";
+  id: string;
+  fields: { key: string; label: string; value: string; numeric?: boolean }[];
+}
+
 function tallyStatusText(status?: TallyStatus, error?: string): string {
   switch (status) {
+    case "NEEDS_REVIEW":
+      return "Changed in both OrderBeat and Tally: decide in the Sync Center";
     case "PENDING_TALLY":
       return "Being created in Tally (next sync)";
     case "NEEDS_APPROVAL":
@@ -666,11 +759,13 @@ function TallyBadge({
     PENDING_TALLY: "bg-sky-50 text-sky-700 border-sky-200",
     NEEDS_APPROVAL: "bg-amber-50 text-amber-800 border-amber-200",
     FAILED: "bg-rose-50 text-rose-700 border-rose-200",
+    NEEDS_REVIEW: "bg-violet-50 text-violet-700 border-violet-200",
   };
   const labels: Record<string, string> = {
     PENDING_TALLY: "Updating Tally",
     NEEDS_APPROVAL: "Needs approval",
     FAILED: "Tally error",
+    NEEDS_REVIEW: "Needs review",
   };
   const action = status === "NEEDS_APPROVAL" ? "approve" : status === "FAILED" ? "retry" : null;
   return (

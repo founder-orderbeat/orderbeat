@@ -54,3 +54,16 @@ func TestAlreadyExistsIsLink(t *testing.T) {
 		t.Fatal("already-exists detection wrong")
 	}
 }
+
+func TestAlterUsesTallyName(t *testing.T) {
+	x := BuildLedgerMasterXML(OutboxMaster{Action: "Alter", TallyName: "Sharma Stores", Name: "Sharma General Stores"}, "Acme")
+	mustWellFormed(t, x)
+	if !strings.Contains(x, `NAME="Sharma Stores" ACTION="Alter"`) || !strings.Contains(x, "<NAME>Sharma General Stores</NAME>") {
+		t.Fatalf("alter must address the old name and rename:\n%s", x)
+	}
+	it := BuildStockItemMasterXML(OutboxMaster{Action: "Alter", TallyName: "Tea", Name: "Tea 500g", BaseUnit: "Pcs", AltUnit: "Box", Conversion: 12, GSTRate: 5}, "Acme")
+	mustWellFormed(t, it)
+	if strings.Contains(it, "BASEUNITS") || strings.Contains(it, "20170701") {
+		t.Fatalf("alter must not touch units or back-date tax:\n%s", it)
+	}
+}

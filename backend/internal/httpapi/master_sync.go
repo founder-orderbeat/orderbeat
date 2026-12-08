@@ -39,6 +39,9 @@ var gstStateNames = map[string]string{
 type outboxMaster struct {
 	Kind        string   `json:"kind"` // LEDGER | STOCK_ITEM
 	ID          string   `json:"id"`
+	Action      string   `json:"action"`               // Create | Alter
+	TallyName   string   `json:"tally_name,omitempty"` // name in Tally today (Alter)
+	ChangedAt   string   `json:"changed_at,omitempty"` // echo in the ack
 	Name        string   `json:"name"`
 	Parent      string   `json:"parent"` // ledger group or stock group
 	Phone       string   `json:"phone,omitempty"`
@@ -64,7 +67,8 @@ func loadPendingMasters(ctx context.Context, tx pgx.Tx, companyID string) ([]out
 	out := []outboxMaster{}
 	rows, err := tx.Query(ctx, `
 		SELECT id::text, name, ledger_group, COALESCE(phone,''), COALESCE(gstin,''), state_code,
-		       city_name, area_name, credit_limit::float8
+		       city_name, area_name, credit_limit::float8, COALESCE(tally_name,''),
+		       COALESCE(to_char(app_changed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),'')
 		FROM parties WHERE company_id = $1 AND tally_status = 'PENDING_TALLY'
 		ORDER BY created_at ASC LIMIT 50
 	`, companyID)
@@ -74,11 +78,12 @@ func loadPendingMasters(ctx context.Context, tx pgx.Tx, companyID string) ([]out
 	for rows.Next() {
 		var m outboxMaster
 		var state, city, area string
-		if err := rows.Scan(&m.ID, &m.Name, &m.Parent, &m.Phone, &m.GSTIN, &state, &city, &area, &m.CreditLimit); err != nil {
+		if err := rows.Scan(&m.ID, &m.Name, &m.Parent, &m.Phone, &m.GSTIN, &state, &city, &area, &m.CreditLimit, &m.TallyName, &m.ChangedAt); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		m.Kind = "LEDGER"
+		m.Action = masterAction(m.TallyName)
 		m.StateName = gstStateNames[state]
 		for _, a := range []string{area, city} {
 			if strings.TrimSpace(a) != "" {
@@ -98,7 +103,9 @@ func loadPendingMasters(ctx context.Context, tx pgx.Tx, companyID string) ([]out
 	}
 	var items []pendingItem
 	iRows, err := tx.Query(ctx, `
-		SELECT id::text, name, stock_group, COALESCE(hsn_code,''), gst_rate::float8, wholesale_rate::float8
+		SELECT id::text, name, stock_group, COALESCE(hsn_code,''), gst_rate::float8, wholesale_rate::float8,
+		       COALESCE(tally_name,''),
+		       COALESCE(to_char(app_changed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),'')
 		FROM stock_items WHERE company_id = $1 AND tally_status = 'PENDING_TALLY'
 		ORDER BY created_at ASC LIMIT 50
 	`, companyID)
@@ -107,11 +114,12 @@ func loadPendingMasters(ctx context.Context, tx pgx.Tx, companyID string) ([]out
 	}
 	for iRows.Next() {
 		var p pendingItem
-		if err := iRows.Scan(&p.itemID, &p.m.Name, &p.m.Parent, &p.m.HSNCode, &p.m.GSTRate, &p.m.Rate); err != nil {
+		if err := iRows.Scan(&p.itemID, &p.m.Name, &p.m.Parent, &p.m.HSNCode, &p.m.GSTRate, &p.m.Rate, &p.m.TallyName, &p.m.ChangedAt); err != nil {
 			iRows.Close()
 			return nil, err
 		}
 		p.m.Kind = "STOCK_ITEM"
+		p.m.Action = masterAction(p.m.TallyName)
 		p.m.ID = p.itemID
 		items = append(items, p)
 	}
@@ -145,6 +153,13 @@ func loadPendingMasters(ctx context.Context, tx pgx.Tx, companyID string) ([]out
 	return out, nil
 }
 
+func masterAction(tallyName string) string {
+	if tallyName != "" {
+		return "Alter"
+	}
+	return "Create"
+}
+
 // voucherReadyForTallySQL is a filter for vouchers whose customer and items all
 // exist in Tally; other vouchers wait in the outbox. Expects vouchers aliased v.
 const voucherReadyForTallySQL = `
@@ -171,6 +186,7 @@ func (s *Server) handleMasterAck(w http.ResponseWriter, r *http.Request) {
 		Status      string `json:"status"`
 		RemoteID    string `json:"remote_id"`
 		ErrorDetail string `json:"error_detail"`
+		ChangedAt   string `json:"changed_at"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.ID == "" {
 		writeError(w, http.StatusBadRequest, "kind, id and status required")
@@ -192,31 +208,47 @@ func (s *Server) handleMasterAck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	status, errText := tallyInTally, ""
-	if !strings.EqualFold(in.Status, "SYNCED") && !isTallyDuplicate(in.ErrorDetail) {
-		status, errText = tallyFailed, strings.TrimSpace(in.ErrorDetail)
-		if errText == "" {
-			errText = "Tally rejected this master"
-		}
-	}
-	var updated int64
+	updated := false
 	err := s.Store.WithTenantTx(r.Context(), companyID, func(tx pgx.Tx) error {
+		var cur, tallyName string
 		// table is one of two constants above, never user input.
-		tag, err := tx.Exec(r.Context(), `
-			UPDATE `+table+` SET tally_status = $2, tally_error = NULLIF($3,''),
-			       tally_guid = COALESCE(NULLIF($4,''), tally_guid)
-			WHERE id = $1 AND tally_status = 'PENDING_TALLY'
-		`, in.ID, status, errText, in.RemoteID)
-		if err != nil {
+		if err := tx.QueryRow(r.Context(), `SELECT tally_status, COALESCE(tally_name,'') FROM `+table+` WHERE id = $1`, in.ID).Scan(&cur, &tallyName); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
 			return err
 		}
-		updated = tag.RowsAffected()
-		return nil
+		if cur != tallyPending {
+			return nil // already settled (e.g. linked by a pull); nothing to do
+		}
+		updated = true
+		// "Already exists" on a create means it is in Tally: link it. On an
+		// alter (rename) it means the new name is taken: a real failure.
+		if !strings.EqualFold(in.Status, "SYNCED") && !(tallyName == "" && isTallyDuplicate(in.ErrorDetail)) {
+			status, errText = tallyFailed, strings.TrimSpace(in.ErrorDetail)
+			if errText == "" {
+				errText = "Tally rejected this master"
+			}
+		}
+		if status == tallyFailed {
+			_, err := tx.Exec(r.Context(), `UPDATE `+table+` SET tally_status = 'FAILED', tally_error = $2 WHERE id = $1`, in.ID, errText)
+			return err
+		}
+		if in.RemoteID != "" {
+			if _, err := tx.Exec(r.Context(), `UPDATE `+table+` SET tally_guid = $2 WHERE id = $1`, in.ID, in.RemoteID); err != nil {
+				return err
+			}
+		}
+		if err := markMasterSyncedToTally(r.Context(), tx, table, in.ID, in.ChangedAt); err != nil {
+			return err
+		}
+		return tx.QueryRow(r.Context(), `SELECT tally_status FROM `+table+` WHERE id = $1`, in.ID).Scan(&status)
 	})
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"id": in.ID, "tally_status": status, "updated": updated > 0})
+	writeJSON(w, http.StatusOK, map[string]any{"id": in.ID, "tally_status": status, "updated": updated})
 }
 
 // handleMasterTallyAction lets back-office users approve a rep-created customer

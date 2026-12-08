@@ -204,6 +204,8 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("POST /v1/parties", s.requireAuth(requireRoles(rolesCustomers, s.handleCreateParty)))
 	s.Mux.HandleFunc("GET /v1/items", s.requireAuth(s.handleListItems))
 	s.Mux.HandleFunc("POST /v1/items", s.requireAuth(requireRoles(rolesMasters, s.handleCreateItem)))
+	s.Mux.HandleFunc("PATCH /v1/parties/{id}", s.requireAuth(requireRoles(rolesCustomers, s.handleUpdateParty)))
+	s.Mux.HandleFunc("PATCH /v1/items/{id}", s.requireAuth(requireRoles(rolesMasters, s.handleUpdateItem)))
 	s.Mux.HandleFunc("POST /v1/parties/{id}/tally", s.requireAuth(requireRoles(rolesBackOffice, s.handleMasterTallyAction("parties"))))
 	s.Mux.HandleFunc("POST /v1/items/{id}/tally", s.requireAuth(requireRoles(rolesMasterSync, s.handleMasterTallyAction("stock_items"))))
 	s.Mux.HandleFunc("GET /v1/batches", s.requireAuth(s.handleListBatches))
@@ -555,6 +557,9 @@ func (s *Server) handleListParties(w http.ResponseWriter, r *http.Request, claim
 		GeoRadiusM     int      `json:"geo_radius_m"`
 		TallyStatus    string   `json:"tally_status"`
 		TallyError     string   `json:"tally_error,omitempty"`
+		Phone          string   `json:"phone"`
+		GSTIN          string   `json:"gstin"`
+		StateCode      string   `json:"state_code"`
 	}
 	items := make([]partyDTO, 0)
 	var total int
@@ -568,7 +573,7 @@ func (s *Server) handleListParties(w http.ResponseWriter, r *http.Request, claim
 		}
 		rows, err := tx.Query(r.Context(), `
 			SELECT id::text, party_code, name, city_name, area_name, credit_limit, open_due, days_since_order, geo_lat, geo_lng, geo_radius_m,
-			       tally_status, COALESCE(tally_error,'')
+			       tally_status, COALESCE(tally_error,''), COALESCE(phone,''), COALESCE(gstin,''), state_code
 			FROM parties
 			WHERE ($1 = '' OR LOWER(name) LIKE '%' || LOWER($1) || '%' OR LOWER(party_code) LIKE '%' || LOWER($1) || '%' OR LOWER(city_name) LIKE '%' || LOWER($1) || '%')
 			ORDER BY name ASC
@@ -580,7 +585,7 @@ func (s *Server) handleListParties(w http.ResponseWriter, r *http.Request, claim
 		defer rows.Close()
 		for rows.Next() {
 			var p partyDTO
-			if err := rows.Scan(&p.ID, &p.PartyCode, &p.Name, &p.CityName, &p.AreaName, &p.CreditLimit, &p.OpenDue, &p.DaysSinceOrder, &p.GeoLat, &p.GeoLng, &p.GeoRadiusM, &p.TallyStatus, &p.TallyError); err != nil {
+			if err := rows.Scan(&p.ID, &p.PartyCode, &p.Name, &p.CityName, &p.AreaName, &p.CreditLimit, &p.OpenDue, &p.DaysSinceOrder, &p.GeoLat, &p.GeoLng, &p.GeoRadiusM, &p.TallyStatus, &p.TallyError, &p.Phone, &p.GSTIN, &p.StateCode); err != nil {
 				return err
 			}
 			items = append(items, p)
@@ -607,6 +612,7 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, claims 
 		WholesaleRate float64 `json:"wholesale_rate"`
 		TallyStatus   string  `json:"tally_status"`
 		TallyError    string  `json:"tally_error,omitempty"`
+		HSNCode       string  `json:"hsn_code"`
 		itemUnitsView
 	}
 	items := make([]itemDTO, 0)
@@ -621,7 +627,7 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, claims 
 		}
 		rows, err := tx.Query(r.Context(), `
 			SELECT si.id::text, si.sku, si.name, si.stock_group, si.gst_rate, si.box_qty, si.wholesale_rate,
-			       si.tally_status, COALESCE(si.tally_error,''), `+itemUnitColumnsSQL+`
+			       si.tally_status, COALESCE(si.tally_error,''), COALESCE(si.hsn_code,''), `+itemUnitColumnsSQL+`
 			FROM stock_items si
 			WHERE ($1 = '' OR LOWER(si.name) LIKE '%' || LOWER($1) || '%' OR LOWER(si.sku) LIKE '%' || LOWER($1) || '%' OR LOWER(si.stock_group) LIKE '%' || LOWER($1) || '%')
 			ORDER BY si.name ASC
@@ -634,7 +640,7 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, claims 
 		for rows.Next() {
 			var it itemDTO
 			var su scannedItemUnits
-			if err := rows.Scan(append([]any{&it.ID, &it.SKU, &it.Name, &it.StockGroup, &it.GSTRate, &it.BoxQty, &it.WholesaleRate, &it.TallyStatus, &it.TallyError}, su.dest()...)...); err != nil {
+			if err := rows.Scan(append([]any{&it.ID, &it.SKU, &it.Name, &it.StockGroup, &it.GSTRate, &it.BoxQty, &it.WholesaleRate, &it.TallyStatus, &it.TallyError, &it.HSNCode}, su.dest()...)...); err != nil {
 				return err
 			}
 			it.itemUnitsView = su.view(it.BoxQty)

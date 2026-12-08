@@ -171,3 +171,103 @@ func TestMastersToTallyAndOrdersInUnits(t *testing.T) {
 		t.Fatal("order should be released once its masters are in Tally")
 	}
 }
+
+// An item edited in OrderBeat is sent to Tally as an alter; a rate changed on
+// both sides goes to the Sync Center; a Tally-only change is taken.
+func TestTwoWayMasterEditing(t *testing.T) {
+	srv, _ := setupTestServer(t)
+	h := srv.Handler()
+	const coID = "00000000-0000-0000-0000-000000000001"
+	suffix := strings.ToUpper(uuid.NewString()[:6])
+	itemName := "Two Way Tea " + suffix
+	_, _ = srv.Store.Pool.Exec(context.Background(), `UPDATE companies SET sync_halted = FALSE WHERE id = $1`, coID)
+	t.Cleanup(func() {
+		_ = srv.Store.WithTenantTx(context.Background(), coID, func(tx pgx.Tx) error {
+			_, _ = tx.Exec(context.Background(), `DELETE FROM sync_conflicts WHERE app_sync_txn_id LIKE 'MASTER-ITEM-%' AND reason_summary LIKE '%' || $1 || '%'`, suffix)
+			_, _ = tx.Exec(context.Background(), `DELETE FROM stock_items WHERE company_id = $1 AND (name = $2 OR name = $3)`, coID, itemName, itemName+" New")
+			return nil
+		})
+	})
+	admin := loginUser(t, h, "ACME26", "+91-98450-44003")
+	akRec := doReq(t, h, http.MethodPost, "/v1/admin/agent-keys", admin, map[string]string{"label": "Two way test"})
+	var ak struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(akRec.Body.Bytes(), &ak)
+
+	itRec := doReq(t, h, http.MethodPost, "/v1/items", admin, map[string]any{"name": itemName, "stock_group": "Beverages", "gst_rate": 5, "wholesale_rate": 1000})
+	var item struct {
+		ID  string `json:"id"`
+		SKU string `json:"sku"`
+	}
+	_ = json.Unmarshal(itRec.Body.Bytes(), &item)
+	ack := func() {
+		rec := doReq(t, h, http.MethodPost, "/v1/sync/masters/ack", ak.Token, map[string]any{"company_id": coID, "kind": "STOCK_ITEM", "id": item.ID, "status": "SYNCED"})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("ack: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	ack()
+
+	// Edit in OrderBeat: rename + new rate -> pending alter under the old Tally name.
+	ed := doReq(t, h, http.MethodPatch, "/v1/items/"+item.ID, admin, map[string]any{"name": itemName + " New", "wholesale_rate": 1100})
+	if ed.Code != http.StatusOK || !strings.Contains(ed.Body.String(), tallyPending) {
+		t.Fatalf("edit: %d %s", ed.Code, ed.Body.String())
+	}
+	ob := doReq(t, h, http.MethodGet, "/v1/sync/outbox/pending?company_id="+coID, ak.Token, nil)
+	var obOut struct {
+		Masters []struct {
+			ID        string `json:"id"`
+			Action    string `json:"action"`
+			TallyName string `json:"tally_name"`
+			Name      string `json:"name"`
+		} `json:"masters"`
+	}
+	_ = json.Unmarshal(ob.Body.Bytes(), &obOut)
+	found := false
+	for _, m := range obOut.Masters {
+		if m.ID == item.ID {
+			found = m.Action == "Alter" && m.TallyName == itemName && m.Name == itemName+" New"
+		}
+	}
+	if !found {
+		t.Fatalf("edited item should go to Tally as an alter of %q: %s", itemName, ob.Body.String())
+	}
+
+	// Before the agent sends it, Tally changes the rate (and GST) on its side.
+	pull := doReq(t, h, http.MethodPost, "/v1/sync/pull", ak.Token, map[string]any{
+		"company_id": coID,
+		"items": []map[string]any{{
+			"stream_name": "STOCK_ITEM", "tally_remote_id": "T-2W-" + suffix, "tally_alter_id": 60001,
+			"tally_snapshot": map[string]any{"sku": item.SKU, "name": itemName, "stock_group": "Beverages", "gst_rate": 12, "wholesale_rate": 1200},
+		}},
+	})
+	if pull.Code != http.StatusOK || !strings.Contains(pull.Body.String(), "NEEDS_REVIEW") {
+		t.Fatalf("both-sided rate change should need review: %d %s", pull.Code, pull.Body.String())
+	}
+	var gst, rate float64
+	var name, status string
+	_ = srv.Store.WithTenantTx(context.Background(), coID, func(tx pgx.Tx) error {
+		return tx.QueryRow(context.Background(), `SELECT name, gst_rate::float8, wholesale_rate::float8, tally_status FROM stock_items WHERE id = $1`, item.ID).Scan(&name, &gst, &rate, &status)
+	})
+	if gst != 12 || rate != 1100 || name != itemName+" New" || status != "NEEDS_REVIEW" {
+		t.Fatalf("after merge: name %q gst %v rate %v status %s", name, gst, rate, status)
+	}
+
+	// Office keeps Tally's rate: OrderBeat takes 1200 and only the rename stays pending.
+	var conflictID string
+	_ = srv.Store.WithTenantTx(context.Background(), coID, func(tx pgx.Tx) error {
+		return tx.QueryRow(context.Background(), `SELECT id::text FROM sync_conflicts WHERE entity_id = $1 AND field_name = 'wholesale_rate' AND resolution_status = 'OPEN'`, item.ID).Scan(&conflictID)
+	})
+	res := doReq(t, h, http.MethodPost, "/v1/sync/conflicts/"+conflictID+"/resolve", admin, map[string]string{"resolution": "KEPT_TALLY"})
+	if res.Code != http.StatusOK {
+		t.Fatalf("resolve: %d %s", res.Code, res.Body.String())
+	}
+	var changed []string
+	_ = srv.Store.WithTenantTx(context.Background(), coID, func(tx pgx.Tx) error {
+		return tx.QueryRow(context.Background(), `SELECT wholesale_rate::float8, tally_status, app_changed_fields FROM stock_items WHERE id = $1`, item.ID).Scan(&rate, &status, &changed)
+	})
+	if rate != 1200 || status != tallyPending || len(changed) != 1 || changed[0] != "name" {
+		t.Fatalf("after resolve: rate %v status %s changed %v", rate, status, changed)
+	}
+}

@@ -1,0 +1,194 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/orderbeat/backend-api/backend/internal/auth"
+	"github.com/orderbeat/backend-api/backend/internal/db"
+)
+
+var errDuplicateName = errors.New("another record already has this name")
+
+// editMaster applies OrderBeat edits to synced fields and marks them for Tally.
+// Setting a field back to what Tally has clears its pending mark.
+func editMaster(ctx context.Context, tx pgx.Tx, table, id string, changes map[string]string) (bool, error) {
+	row, err := loadMasterRow(ctx, tx, table, id)
+	if err != nil {
+		return false, err
+	}
+	if n, ok := changes["name"]; ok && !strings.EqualFold(n, row.Values["name"]) {
+		dup, err := findByName(ctx, tx, table, n)
+		if err != nil {
+			return false, err
+		}
+		if dup != "" && dup != id {
+			return false, errDuplicateName
+		}
+	}
+	any := false
+	for _, f := range masterFieldsFor(table) {
+		v, ok := changes[f.Name]
+		if !ok {
+			continue
+		}
+		v = normField(f, v)
+		if v == row.Values[f.Name] {
+			continue
+		}
+		any = true
+		row.Values[f.Name] = v
+		if base, known := row.Baseline[f.Name]; known && base == v {
+			delete(row.AppChanged, f.Name)
+		} else {
+			row.AppChanged[f.Name] = true
+		}
+	}
+	if !any {
+		return false, nil
+	}
+	if err := saveMasterValues(ctx, tx, table, id, row.Values); err != nil {
+		return false, err
+	}
+	// An edit to a record Tally refused is usually the fix: try again.
+	if _, err := tx.Exec(ctx, `
+		UPDATE `+table+` SET app_changed_fields = $2, app_changed_at = NOW(),
+		       tally_status = CASE WHEN tally_status = 'FAILED' THEN 'PENDING_TALLY' ELSE tally_status END,
+		       tally_error = CASE WHEN tally_status = 'FAILED' THEN NULL ELSE tally_error END
+		WHERE id = $1
+	`, id, sortedKeys(row.AppChanged)); err != nil {
+		return false, err
+	}
+	return true, settleMasterStatus(ctx, tx, table, id)
+}
+
+func optStr(m map[string]json.RawMessage, key string) (string, bool) {
+	raw, ok := m[key]
+	if !ok {
+		return "", false
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return strings.TrimSpace(s), true
+	}
+	var f float64
+	if json.Unmarshal(raw, &f) == nil {
+		return normField(masterField{Numeric: true}, f), true
+	}
+	return "", false
+}
+
+// handleUpdateParty: PATCH /v1/parties/{id}. Reps may fix name, phone, GPS and
+// area; money and tax fields (GSTIN, credit limit) need the back office.
+func (s *Server) handleUpdateParty(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	id := r.PathValue("id")
+	var in map[string]json.RawMessage
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	backOffice := claims.Role == RoleAdmin || claims.Role == RoleSalesMgr || claims.Role == RoleAccountant
+	changes := map[string]string{}
+	for _, f := range partySyncFields {
+		if v, ok := optStr(in, f.Name); ok {
+			if f.Money && !backOffice {
+				writeError(w, http.StatusForbidden, "only the office can change "+f.Name)
+				return
+			}
+			changes[f.Name] = v
+		}
+	}
+	if n, ok := changes["name"]; ok && n == "" {
+		writeError(w, http.StatusBadRequest, "name cannot be empty")
+		return
+	}
+	var local struct {
+		CityName   *string  `json:"city_name"`
+		AreaName   *string  `json:"area_name"`
+		StateCode  *string  `json:"state_code"`
+		GeoLat     *float64 `json:"geo_lat"`
+		GeoLng     *float64 `json:"geo_lng"`
+		GeoRadiusM *int     `json:"geo_radius_m"`
+	}
+	raw, _ := json.Marshal(in)
+	_ = json.Unmarshal(raw, &local)
+	if local.StateCode != nil && !backOffice {
+		writeError(w, http.StatusForbidden, "only the office can change the GST state")
+		return
+	}
+	var status string
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		if _, err := s.ensureWritableCompany(r, tx, claims.CompanyID); err != nil {
+			return err
+		}
+		// OrderBeat-only fields (beat, GPS) never go to Tally.
+		if _, err := tx.Exec(r.Context(), `
+			UPDATE parties SET
+				city_name = COALESCE($2, city_name), area_name = COALESCE($3, area_name),
+				state_code = COALESCE($4, state_code), geo_lat = COALESCE($5, geo_lat),
+				geo_lng = COALESCE($6, geo_lng), geo_radius_m = COALESCE($7, geo_radius_m)
+			WHERE id = $1
+		`, id, local.CityName, local.AreaName, local.StateCode, local.GeoLat, local.GeoLng, local.GeoRadiusM); err != nil {
+			return err
+		}
+		if _, err := editMaster(r.Context(), tx, "parties", id, changes); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(r.Context(), `SELECT tally_status FROM parties WHERE id = $1`, id).Scan(&status); err != nil {
+			return err
+		}
+		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "PARTY_UPDATED", "PARTY", id, in)
+	})
+	writeMasterEditResult(w, r, s, id, status, err)
+}
+
+// handleUpdateItem: PATCH /v1/items/{id} (name, group, HSN, GST rate, rate).
+func (s *Server) handleUpdateItem(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	id := r.PathValue("id")
+	var in map[string]json.RawMessage
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	changes := map[string]string{}
+	for _, f := range itemSyncFields {
+		if v, ok := optStr(in, f.Name); ok {
+			changes[f.Name] = v
+		}
+	}
+	if n, ok := changes["name"]; ok && n == "" {
+		writeError(w, http.StatusBadRequest, "name cannot be empty")
+		return
+	}
+	var status string
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		if _, err := s.ensureWritableCompany(r, tx, claims.CompanyID); err != nil {
+			return err
+		}
+		if _, err := editMaster(r.Context(), tx, "stock_items", id, changes); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(r.Context(), `SELECT tally_status FROM stock_items WHERE id = $1`, id).Scan(&status); err != nil {
+			return err
+		}
+		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "ITEM_UPDATED", "STOCK_ITEM", id, in)
+	})
+	writeMasterEditResult(w, r, s, id, status, err)
+}
+
+func writeMasterEditResult(w http.ResponseWriter, r *http.Request, s *Server, id, status string, err error) {
+	switch {
+	case errors.Is(err, errDuplicateName):
+		writeError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, pgx.ErrNoRows):
+		writeError(w, http.StatusNotFound, "not found")
+	case err != nil:
+		s.clientError(w, r, http.StatusBadRequest, err)
+	default:
+		writeJSON(w, http.StatusOK, map[string]any{"id": id, "tally_status": status})
+	}
+}
