@@ -1,7 +1,7 @@
 # OrderBeat — Full-Stack Solution Runbook (`EDD-2026-001 v13.27`)
 
 ## Architecture & Modules
-- `db/migrations/` & `db/seeds/` — PostgreSQL 16+ **35-table schema** (`001` + `002`) with Row-Level Security (`app.current_company_id`) on 33 tenant tables, `orderbeat_app` non-superuser role, and 2-tenant dev seeds (`ACME26`, `SISTERS26`).
+- `db/migrations/` & `db/seeds/` — PostgreSQL 16+ **35-table schema** (`001` + `002`) with Row-Level Security (`app.current_company_id`) on 33 tenant tables, `orderbeat_app` non-superuser role (development; production logins are described under "Production server" below), and 2-tenant dev seeds (`ACME26`, `SISTERS26`).
 - `backend/` — Modular Go API (`:8080`) organized for microservice extraction:
   - `internal/config` — Environment & Gemini/Licensing configuration
   - `internal/db` — `pgxpool` + `WithTenantTx` RLS wrapper + append-only `audit_events`
@@ -45,30 +45,38 @@ The API refuses to start outside `APP_ENV=dev` unless these are set: `JWT_SECRET
 
 These steps are for the EC2 server (`~/orderbeat`, API in Docker, settings in `~/.orderbeat.env`).
 
-### Two database logins
+### Three database logins
 | Login | Used by | Can do |
 |---|---|---|
-| `orderbeat_app` | the running API (`DATABASE_URL` in `~/.orderbeat.env`) | read and write rows only; always held to row-level security |
+| `orderbeat_app` | **admin only**: creating logins, emergencies. It is the RDS master account (member of `rds_superuser`), so row-level security does **not** apply to it. Never put it in `DATABASE_URL`. | everything |
 | `orderbeat_owner` | you, for migrations and admin SQL | owns every table: create, alter, drop |
+| `orderbeat_api` | the running API (`DATABASE_URL` in `~/.orderbeat.env`) | read and write rows only; always held to row-level security |
 
-Never run migrations as `orderbeat_app`. A table's owner is exempt from row-level security unless it is forced, so tables created by the app's login would let the app see every company's data. (Production was moved to this two-login setup in Dec 2026. `025_force_rls.sql` forces RLS on any table `orderbeat_app` still owns, as a safety net.)
+Why: row-level security (each company sees only its own rows) does not apply to a table's owner or to the RDS master. Until Dec 2026 production ran the API as the master account, so the database did not separate companies at all. A table created by any login other than `orderbeat_owner` must be handed to it (`ALTER TABLE ... OWNER TO orderbeat_owner`).
 
-The owner password is in `~/.orderbeat-owner.env` (`OWNER_PW=...`, readable only by `ubuntu`). Keep a copy in a password manager; it is the only record. To reset it:
+Passwords live in files readable only by `ubuntu`; keep copies in a password manager:
+- `~/.orderbeat-owner.env` (`OWNER_PW=...`)
+- `~/.orderbeat-api.env` (`API_PW=...`)
+- `~/.orderbeat-master.env` (`MASTER_DB_URL=...`). Create it once from the pre-switch backup: `grep '^DATABASE_URL=' ~/.orderbeat.env.bak-2026-12-08 | sed 's/^DATABASE_URL=/MASTER_DB_URL=/' > ~/.orderbeat-master.env && chmod 600 ~/.orderbeat-master.env`
+
+New logins are made with the master account; table rights with the owner:
 ```sh
-OWNER_PW="$(openssl rand -hex 24)"; umask 077; echo "OWNER_PW=$OWNER_PW" > ~/.orderbeat-owner.env
-psql "$APP_DB_URL" -v pw="$OWNER_PW" -c "ALTER ROLE orderbeat_owner PASSWORD :'pw';"
+# reset the owner or API password (as master)
+psql "$MASTER_DB_URL" -v pw="$(openssl rand -hex 24)" -c "ALTER ROLE orderbeat_api PASSWORD :'pw';"   # then update the env files
 ```
+`orderbeat_api` gets rights on future tables automatically (`ALTER DEFAULT PRIVILEGES FOR ROLE orderbeat_owner ...`), as long as migrations run as `orderbeat_owner`.
 
 ### Set up the database addresses (each new terminal session)
 ```sh
 cd ~/orderbeat
-APP_DB_URL="$(grep '^DATABASE_URL=' ~/.orderbeat.env | cut -d= -f2- | tr -d '"'"'"'')"
-source ~/.orderbeat-owner.env
-OWNER_DB_URL="$(echo "$APP_DB_URL" | sed "s#//orderbeat_app:[^@]*@#//orderbeat_owner:$OWNER_PW@#")"
-export APP_DB_URL OWNER_DB_URL
+API_DB_URL="$(grep '^DATABASE_URL=' ~/.orderbeat.env | cut -d= -f2- | tr -d '"'"'"'')"
+source ~/.orderbeat-owner.env; source ~/.orderbeat-master.env
+OWNER_DB_URL="$(echo "$API_DB_URL" | sed "s#//orderbeat_api:[^@]*@#//orderbeat_owner:$OWNER_PW@#")"
+export API_DB_URL OWNER_DB_URL MASTER_DB_URL
 psql "$OWNER_DB_URL" -c 'select current_user;'    # must print orderbeat_owner
+psql "$API_DB_URL" -c "select current_user, row_security_active('users');"   # orderbeat_api | t
 ```
-If it still prints `orderbeat_app`, the address did not start with `postgres://orderbeat_app:...@`; write `OWNER_DB_URL` by hand (same host, port, database and options; user `orderbeat_owner`, password from `~/.orderbeat-owner.env`).
+If the first check prints another name, write `OWNER_DB_URL` by hand (same host, port, database and options; user `orderbeat_owner`, password from `~/.orderbeat-owner.env`). If the second prints `f`, the API is not held to the company rules: stop and fix that before anything else.
 
 ### Which migrations are applied
 There is no migrations table yet. Each migration creates a table you can look for:
@@ -96,7 +104,7 @@ for f in db/migrations/0{16,17,18}_*.sql; do        # example: the ones that are
   echo "== $f"; psql "$OWNER_DB_URL" -v ON_ERROR_STOP=1 -q -f "$f" || break
 done
 ```
-New migrations must end with the usual RLS block (`ENABLE ROW LEVEL SECURITY`, policy on `app.current_company_id`, `GRANT ... TO orderbeat_app`), and should be added to `make migrate` in the `Makefile`. Check that new tables are owned by `orderbeat_owner`, not `orderbeat_app` (query above).
+New migrations must end with the usual RLS block (`ENABLE ROW LEVEL SECURITY`, policy on `app.current_company_id`, `GRANT ... TO orderbeat_app`), and should be added to `make migrate` in the `Makefile`. Run them as `orderbeat_owner` so new tables belong to it and `orderbeat_api` gets access automatically; check ownership with the query above.
 
 ### Build and deploy the API
 The server has under 1 GB of RAM; a 4 GB swap file (in `/etc/fstab`) is needed for the Go build. Check with `free -h`; to add it again:
