@@ -346,6 +346,9 @@ func (s *Service) RequestOTP(ctx context.Context, phone string) (*OTPRequestResu
 	if isEmail {
 		phone = strings.ToLower(phone)
 	}
+	if strings.HasPrefix(phone, DemoPhonePrefix) {
+		return nil, errors.New("this is a demo account: open the sandbox page and pick a demo user to sign in")
+	}
 	smsCfg := s.loadRuntimeSMSConfig(ctx)
 	// The fixed dev OTP and the hint in the response exist only in explicit dev mode.
 	// There is deliberately no production override (previously super-admins could get one).
@@ -511,6 +514,45 @@ func (s *Service) VerifyOTPAndBind(ctx context.Context, in VerifyOTPInput) (*Log
 		}
 
 		return s.issueSession(ctx, tx, companyID, &out, in.DeviceFingerprint, in.DeviceLabel, "OTP")
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// DemoPhonePrefix marks the placeholder numbers of the demo workspace's
+// users. No SMS is ever sent to them: they sign in through DemoLogin.
+const DemoPhonePrefix = "+91-00000-"
+
+// DemoLogin signs a user of the demo workspace in without an SMS code. It
+// works only for a company marked is_demo, so no real tenant can be entered
+// this way.
+func (s *Service) DemoLogin(ctx context.Context, companyID, userID, fingerprint, label string) (*LoginResponse, error) {
+	var isDemo bool
+	if err := s.Store.Pool.QueryRow(ctx, `SELECT is_demo FROM companies WHERE id = $1`, companyID).Scan(&isDemo); err != nil || !isDemo {
+		return nil, fmt.Errorf("%w: demo is not available", ErrForbidden)
+	}
+	fingerprint = strings.TrimSpace(fingerprint)
+	if fingerprint == "" {
+		fingerprint = "demo-browser"
+	}
+	if label == "" {
+		label = "Demo browser"
+	}
+	var out LoginResponse
+	err := s.Store.WithTenantTx(ctx, companyID, func(tx pgx.Tx) error {
+		var status string
+		if err := tx.QueryRow(ctx, `
+			SELECT id::text, full_name, role, can_manage_sync, status
+			FROM users WHERE company_id = $1 AND id = $2
+		`, companyID, userID).Scan(&out.UserID, &out.FullName, &out.Role, &out.CanManageSync, &status); err != nil {
+			return fmt.Errorf("%w: user not found in demo", ErrUnauthorized)
+		}
+		if status != "ACTIVE" {
+			return fmt.Errorf("%w: user status is %s", ErrForbidden, status)
+		}
+		return s.issueSession(ctx, tx, companyID, &out, fingerprint, label, "DEMO")
 	})
 	if err != nil {
 		return nil, err

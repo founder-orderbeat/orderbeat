@@ -16,6 +16,7 @@ interface AuthContextValue {
     deviceLabel?: string;
   }) => Promise<SessionInfo>;
   signInWithPasskey: (workspaceCode: string) => Promise<SessionInfo>;
+  signInDemo: (userId: string) => Promise<SessionInfo>;
   refreshTokens: () => Promise<string | null>;
   startShift: (cityName: string, areaName: string) => Promise<void>;
   endShift: () => Promise<void>;
@@ -110,6 +111,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return next;
   };
 
+  // Demo workspace: sign in as a sample user, no SMS code.
+  const signInDemo = async (userId: string) => {
+    const authRes = await apiFetch<Omit<SessionInfo, "workspace_code" | "legal_name">>("/v1/public/demo/login", {
+      method: "POST",
+      body: JSON.stringify({ user_id: userId, device_fingerprint: "demo-web-" + userId, device_label: "Demo browser" }),
+    });
+    const ws = await apiFetch<{ workspace_code: string; legal_name: string }>(`/v1/workspace/resolve?code=DEMO`);
+    const next: SessionInfo = { ...authRes, workspace_code: ws.workspace_code, legal_name: ws.legal_name };
+    setSession(next);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    return next;
+  };
+
   const refreshTokens = useCallback(async (): Promise<string | null> => {
     if (!session?.refresh_token) return null;
     try {
@@ -184,6 +198,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         requestOTP,
         verifyOTPAndLogin,
         signInWithPasskey,
+        signInDemo,
         refreshTokens,
         startShift,
         endShift,

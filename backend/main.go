@@ -46,6 +46,7 @@ func main() {
 
 	srv := httpapi.NewServer(cfg, store)
 	srv.StartPlanScheduler(ctx) // builds reps' plans overnight for the morning sync
+	srv.StartDemoScheduler(ctx) // rebuilds the demo workspace nightly, once it exists
 	httpSrv := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           srv.Handler(),

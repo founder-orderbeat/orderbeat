@@ -133,7 +133,7 @@ func (s *Server) withProductionMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
-		if strings.HasPrefix(r.URL.Path, "/v1/auth/otp/") || strings.HasPrefix(r.URL.Path, "/v1/auth/passkeys/login/") {
+		if strings.HasPrefix(r.URL.Path, "/v1/auth/otp/") || strings.HasPrefix(r.URL.Path, "/v1/auth/passkeys/login/") || r.URL.Path == "/v1/public/demo/login" {
 			if !authLimiter.allow(clientIP(r)) {
 				writeError(w, http.StatusTooManyRequests, "too many authentication attempts; please retry shortly")
 				return

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Building2,
@@ -196,6 +197,25 @@ export default function SuperAdminPage() {
       t.workspace_code.toLowerCase().includes(search.toLowerCase())
   );
 
+  async function resetDemo() {
+    if (!session) return;
+    setBusy(true);
+    try {
+      const res = await apiFetch<{ loaded: Record<string, number> }>(
+        "/v1/super-admin/demo/reset",
+        { method: "POST" },
+        session.access_token
+      );
+      const l = res.loaded || {};
+      showToast(`Demo rebuilt: ${l.customers ?? 0} customers, ${l.orders ?? 0} orders, ${l.receipts ?? 0} payments.`);
+      void loadTenants();
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : "Demo reset failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <AppShell
       title="Onboard tenants"
@@ -274,6 +294,31 @@ export default function SuperAdminPage() {
               </div>
             </div>
           )}
+
+          {/* Demo workspace for prospects */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200 bg-white p-5 text-xs shadow-xs">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
+                <Sparkles className="h-4 w-4 text-teal-700" /> Demo workspace (DEMO)
+              </div>
+              <p className="mt-1 max-w-xl text-slate-600">
+                Sample distributor that prospects open from the public demo page without a code. It is rebuilt every
+                night at 3:00 AM IST; reset it now to create it or to clear a messy demo before a call.
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <button
+                onClick={() => void resetDemo()}
+                disabled={busy}
+                className="btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5"
+              >
+                <RefreshCw className="h-3.5 w-3.5" /> Reset demo
+              </button>
+              <Link href="/sandbox" className="btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5">
+                Open demo
+              </Link>
+            </div>
+          </div>
 
           {/* Onboard New Tenant */}
           <form

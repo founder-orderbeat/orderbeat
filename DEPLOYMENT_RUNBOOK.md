@@ -92,6 +92,7 @@ FROM (VALUES ('006','tcp_builds'),('008','support_access_requests'),('009','demo
              ('023','reorder_links'),('024','tdl_sync_runs')) AS m(mig, marker)
 ORDER BY 1;
 SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='users' AND column_name='manager_user_id') AS "015_present",
+       EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='companies' AND column_name='is_demo') AS "026_present",
        EXISTS (SELECT 1 FROM platform_feature_flags WHERE flag_key='team_chat') AS "014_present";
 SELECT tableowner, count(*) FROM pg_tables WHERE schemaname = 'public' GROUP BY 1;   -- all should be orderbeat_owner
 SQL
@@ -125,6 +126,15 @@ docker run -d --name orderbeat-api --restart unless-stopped \
 docker logs -f orderbeat-api                        # wait for "OrderBeat listening on :8080"
 ```
 After a deploy, check the logs for `relation ... does not exist` (a missing migration) or `permission denied` / `row-level security` (code reading data without a company), then sign in and open orders, customers and Sync Center. To roll back, run the previous image ID from `docker images` the same way.
+
+### Demo workspace for prospects
+Migration 026 adds `companies.is_demo`. The demo is a sample distributor (workspace `DEMO`, "Sunrise Distributors (Demo)") with 6 people, 24 Pune shops, 14 items with units, and about a month of visits, orders, invoices and payments.
+
+- **Create or refresh it:** sign in as super-admin, open Onboard tenants, press **Reset demo**. The first press creates it. Same thing from the server: `curl -X POST -H "Authorization: Bearer $TOKEN" https://<api>/v1/super-admin/demo/reset`.
+- **Nightly:** once it exists, the API wipes and rebuilds it every night after 3:00 AM IST, with dates moved up to the current day. Visitors are signed out then.
+- **How prospects get in:** the sign-in page links to **Try the demo** (`/sandbox`). In production that page lists only the demo people; one click signs in, with no SMS code. It works only for a company marked `is_demo`.
+- **What the demo refuses:** adding or changing users, revoking devices, licences, passkeys, Tally add-on settings, history import, photo and file uploads. Demo phone numbers (`+91-00000-…`) never get an SMS. Nothing reaches Tally (no connector is linked). The demo has 200 AI credits, refilled by each reset.
+- **To switch it off:** `UPDATE companies SET is_demo = FALSE WHERE workspace_code = 'DEMO';` as the owner. The page then says the demo is not open and the nightly rebuild stops. Delete the company to remove the data.
 
 ## Tally agent (agent-lan)
 Outside `AGENT_DEV=1` the agent requires `CLOUD_API_URL` (https), `COMPANY_ID`, `AGENT_LAN_TOKEN` (generated in Admin), `TALLY_COMPANY_NAME` and `TALLY_COMPANY_GUID`. Build release binaries with the TDL signing public key baked in:

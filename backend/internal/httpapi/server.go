@@ -161,6 +161,9 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("GET /readyz", s.handleReady)
 	s.Mux.HandleFunc("GET /v1/workspace/resolve", s.handleWorkspaceResolve)
 	s.Mux.HandleFunc("POST /v1/public/demo-requests", s.handlePublicDemoRequest)
+	s.Mux.HandleFunc("GET /v1/public/demo", s.handlePublicDemo)
+	s.Mux.HandleFunc("POST /v1/public/demo/login", s.handlePublicDemoLogin)
+	s.Mux.HandleFunc("POST /v1/super-admin/demo/reset", s.requireAuth(s.handleSuperAdminDemoReset))
 	s.Mux.HandleFunc("GET /v1/super-admin/demo-requests", s.requireAuth(s.handleSuperAdminDemoRequests))
 	s.Mux.HandleFunc("POST /v1/super-admin/demo-requests", s.requireAuth(s.handleSuperAdminCreateDemoRequest))
 	s.Mux.HandleFunc("PATCH /v1/super-admin/demo-requests/{id}", s.requireAuth(s.handleSuperAdminUpdateDemoRequest))
@@ -400,6 +403,10 @@ func (s *Server) requireAuth(fn authedHandler) http.HandlerFunc {
 			meta.CompanyID = claims.CompanyID
 			meta.Role = claims.Role
 			meta.SupportRequestID = claims.SupportRequestID
+		}
+		if isDemoCompany(claims.CompanyID) && demoBlockedWrite(r.Method, r.URL.Path) {
+			writeError(w, http.StatusForbidden, "not available in the demo workspace")
+			return
 		}
 		fn(w, r, claims)
 	}

@@ -7,7 +7,8 @@ import { Building2, KeyRound, Mail, Smartphone, ShieldCheck, ArrowRight } from "
 import { useAuth } from "@/lib/auth-context";
 import { passkeysSupported } from "@/lib/passkeys";
 
-// The sandbox lists demo accounts and the dev OTP, so it is linked only where it is enabled.
+// Where the sandbox is enabled it also lists the development accounts and the dev OTP;
+// in production it is the public demo page.
 const SANDBOX_ENABLED =
   process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_ENABLE_SANDBOX === "true";
 
@@ -330,14 +331,12 @@ export default function LoginPage() {
 
           <div className="mt-6 flex items-center justify-between border-t border-slate-100 pt-4 text-xs text-slate-500">
             <span>Sign in with a one-time code or a passkey</span>
-            {SANDBOX_ENABLED && (
-              <Link
-                href="/sandbox"
-                className="font-semibold text-teal-700 hover:text-brand-navy hover:underline"
-              >
-                Sandbox Accounts &rarr;
-              </Link>
-            )}
+            <Link
+              href="/sandbox"
+              className="font-semibold text-teal-700 hover:text-brand-navy hover:underline"
+            >
+              {SANDBOX_ENABLED ? "Sandbox accounts" : "Try the demo"} &rarr;
+            </Link>
           </div>
         </div>
       </div>

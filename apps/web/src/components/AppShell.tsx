@@ -383,6 +383,18 @@ export function AppShell({
           </div>
         </header>
 
+        {session.workspace_code === "DEMO" && (
+          <div className="no-print flex flex-wrap items-center justify-between gap-2 border-b border-teal-200 bg-teal-50 px-4 py-2 text-xs text-teal-900 sm:px-6">
+            <span>
+              <strong>Demo workspace.</strong> Sample data, rebuilt every night. Changes here reach no real customer or
+              Tally.
+            </span>
+            <Link href="/sandbox" className="font-semibold underline hover:text-brand-navy">
+              Switch person
+            </Link>
+          </div>
+        )}
+
         <main className="min-w-0 flex-1 p-3 sm:p-6">{children}</main>
       </div>
     </div>
