@@ -277,7 +277,7 @@ func TestTallyAddonProtocol(t *testing.T) {
 		r.decode(t, &vouchers)
 		got := false
 		for _, v := range vouchers.Items {
-			id := str(v, "app_sync_txn_id")
+			id := str(v, "txn_id") // the add-on's voucher list names it txn_id
 			lines, _ := call("GET", "/v1/tdl/sync/runs/"+run+"/vouchers/"+id+"/lines", key, nil, hdr...)
 			if id == txn && !strings.Contains(string(lines.Body), tn.ItemSKU) && !strings.Contains(string(lines.Body), "E2E Tea") {
 				t.Errorf("voucher lines do not name the item: %s", lines)
