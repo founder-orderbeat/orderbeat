@@ -20,15 +20,17 @@ const (
 // (or a stricter check inside its handler), so a new route cannot silently
 // become available to every signed-in user.
 var (
-	rolesAnyTenant = []string{RoleAdmin, RoleSalesMgr, RoleAccountant, RoleFieldRep, RoleDeliveryExec, RoleWarehouse}
-	rolesManagers  = []string{RoleAdmin, RoleSalesMgr}
-	rolesFinance   = []string{RoleAdmin, RoleAccountant}
-	rolesAdminOnly = []string{RoleAdmin}
-	rolesMasters   = []string{RoleAdmin, RoleAccountant, RoleWarehouse}
-	rolesCustomers = []string{RoleAdmin, RoleSalesMgr, RoleAccountant, RoleFieldRep}
-	rolesDelivery  = []string{RoleAdmin, RoleSalesMgr, RoleDeliveryExec, RoleWarehouse}
+	rolesAnyTenant  = []string{RoleAdmin, RoleSalesMgr, RoleAccountant, RoleFieldRep, RoleDeliveryExec, RoleWarehouse}
+	rolesManagers   = []string{RoleAdmin, RoleSalesMgr}
+	rolesFinance    = []string{RoleAdmin, RoleAccountant}
+	rolesAdminOnly  = []string{RoleAdmin}
+	rolesMasters    = []string{RoleAdmin, RoleAccountant, RoleWarehouse}
+	rolesCustomers  = []string{RoleAdmin, RoleSalesMgr, RoleAccountant, RoleFieldRep}
+	rolesDelivery   = []string{RoleAdmin, RoleSalesMgr, RoleDeliveryExec, RoleWarehouse}
 	rolesBackOffice = []string{RoleAdmin, RoleSalesMgr, RoleAccountant}
 	rolesMasterSync = []string{RoleAdmin, RoleSalesMgr, RoleAccountant, RoleWarehouse}
+	// People who collect payments: office, reps and delivery staff.
+	rolesCollectors = []string{RoleAdmin, RoleSalesMgr, RoleAccountant, RoleFieldRep, RoleDeliveryExec}
 	// The company activity log: managers, and platform staff for the platform's own log.
 	rolesAuditReaders = []string{RoleAdmin, RoleSalesMgr, "SUPER_ADMIN", "PLATFORM_ADMIN"}
 )

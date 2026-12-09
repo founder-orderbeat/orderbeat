@@ -36,7 +36,7 @@ export default function OpsRoutesPage() {
     if (!session) return;
     const tk = session.access_token;
     const [us, vn, rt, tr, pt, ad, pj, fl] = await Promise.allSettled([
-      apiFetch<{ items: TeamUser[] }>("/v1/admin/users", {}, tk),
+      apiFetch<{ items: TeamUser[] }>("/v1/team", {}, tk),
       apiFetch<{ items: VanItem[] }>("/v1/vans", {}, tk),
       apiFetch<{ items: RouteItem[] }>("/v1/routes", {}, tk),
       apiFetch<{ items: TerritoryItem[] }>("/v1/territories", {}, tk),

@@ -298,6 +298,16 @@ func TestUsersAndSessions(t *testing.T) {
 	admin := tn.admin()
 	// Companies cannot make platform staff.
 	admin.must(t, []int{400, 403}, "POST", "/v1/admin/users", map[string]any{"full_name": "Sneaky", "phone_e164": phoneFor(0, 90), "role": "SUPER_ADMIN"})
+	// Everyone gets names and roles for pickers; only managers get phone numbers.
+	rep := tn.Users["FIELD_REP"]
+	team := ok(t, rep, "GET", "/v1/team", nil)
+	if strings.Contains(string(team.Body), "phone") || len(items(t, team)) < len(tenantRoles) {
+		t.Errorf("team list for reps: %s", team)
+	}
+	rep.must(t, []int{403}, "GET", "/v1/admin/users", nil)
+	// Delivery and warehouse staff do not book orders; warehouse staff do not take payments.
+	tn.Users["DELIVERY_EXEC"].must(t, []int{403}, "POST", "/v1/orders", map[string]any{"party_id": tn.PartyID, "lines": []map[string]any{{"sku": tn.ItemSKU, "boxes": 1}}})
+	tn.Users["WAREHOUSE"].must(t, []int{403}, "POST", "/v1/receipts", map[string]any{"party_id": tn.PartyID, "amount": 10, "payment_mode": "CASH"})
 	// A suspended person is signed out and cannot sign in again.
 	phone := phoneFor(0, 91)
 	nu := admin.must(t, []int{201}, "POST", "/v1/admin/users", map[string]any{"full_name": "Temp Rep", "phone_e164": phone, "role": "FIELD_REP"}).m(t)

@@ -117,7 +117,8 @@ var accessRules = map[string]rule{
 	"POST /v1/admin/support-requests/{id}/decide":     u(adminOnly),
 	"GET /v1/admin/tdl/latest":                        u(adminOnly),
 	"GET /v1/admin/tdl/builds/{id}/artifact":          u(adminOnly),
-	"GET /v1/admin/users":                             u(managers).why("lists every staff member's phone").knownGap("the Routes page loads it for every role; needs a names-only list first"),
+	"GET /v1/admin/users":                             u(managers).why("lists every staff member's phone"),
+	"GET /v1/team":                                    u(anyTenant).why("names and roles only, for pickers"),
 	"POST /v1/admin/users":                            u(adminOnly),
 	"POST /v1/admin/users/assign-manager":             u(adminOnly),
 	"PATCH /v1/admin/users/{id}":                      u(adminOnly),
@@ -151,8 +152,8 @@ var accessRules = map[string]rule{
 	"PUT /v1/festivals":                  u(adminOnly),
 
 	// --- orders, payments, deliveries ---
-	"POST /v1/orders":                   u(customers).why("delivery and warehouse staff do not book orders").knownGap("the web Orders page offers New order to every role"),
-	"POST /v1/receipts":                 u(roles(A, M, AC, R, D)).why("reps and delivery staff collect payments").knownGap("warehouse staff can record a payment"),
+	"POST /v1/orders":                   u(customers).why("delivery and warehouse staff do not book orders"),
+	"POST /v1/receipts":                 u(roles(A, M, AC, R, D)).why("reps and delivery staff collect payments"),
 	"POST /v1/returns":                  u(anyTenant),
 	"GET /v1/vouchers":                  u(anyTenant),
 	"GET /v1/vouchers/{id}":             u(anyTenant),
@@ -198,7 +199,7 @@ var accessRules = map[string]rule{
 	"POST /v1/expenses/{id}/review":     u(backOffice),
 	"GET /v1/forms":                     u(anyTenant),
 	"POST /v1/forms":                    u(managers),
-	"GET /v1/forms/{id}/responses":      u(managers).knownGap("any role can read all answers to a form"),
+	"GET /v1/forms/{id}/responses":      u(managers),
 	"POST /v1/forms/{id}/responses":     u(anyTenant),
 	"GET /v1/chat/messages":             u(anyTenant),
 	"POST /v1/chat/messages":            u(anyTenant),
@@ -253,7 +254,7 @@ var accessRules = map[string]rule{
 	"GET /v1/tdl/overview":                 u(syncAdmins),
 	"GET /v1/tdl/runs/{run}/events":        u(syncAdmins),
 	"PUT /v1/tdl/settings":                 u(syncAdmins),
-	"POST /v1/sync/vouchers/idempotent":    u(customers).effects().why("phone app offline queue; also takes a connector key").knownGap("delivery and warehouse staff can queue a voucher"),
+	"POST /v1/sync/vouchers/idempotent":    u(customers).effects().why("phone app offline queue; also takes a connector key"),
 
 	// --- Tally connector and add-on (connector key, never a person's sign-in) ---
 	"POST /v1/sync/heartbeat":                            agent,

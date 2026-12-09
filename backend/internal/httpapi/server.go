@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"log/slog"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -10,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -21,11 +21,11 @@ import (
 	"github.com/orderbeat/backend-api/backend/internal/auth"
 	"github.com/orderbeat/backend-api/backend/internal/config"
 	"github.com/orderbeat/backend-api/backend/internal/db"
+	"github.com/orderbeat/backend-api/backend/internal/licensing"
 	"github.com/orderbeat/backend-api/backend/internal/media"
 	"github.com/orderbeat/backend-api/backend/internal/platformcfg"
-	"github.com/orderbeat/backend-api/backend/internal/secrets"
-	"github.com/orderbeat/backend-api/backend/internal/licensing"
 	"github.com/orderbeat/backend-api/backend/internal/search"
+	"github.com/orderbeat/backend-api/backend/internal/secrets"
 )
 
 type Server struct {
@@ -199,7 +199,7 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("POST /v1/expenses/{id}/decide", s.requireAuth(s.handleDecideExpense))
 	s.Mux.HandleFunc("GET /v1/forms", s.requireAuth(s.handleCustomForms))
 	s.Mux.HandleFunc("POST /v1/forms", s.requireAuth(s.handleCustomForms))
-	s.Mux.HandleFunc("GET /v1/forms/{id}/responses", s.requireAuth(s.handleCustomFormResponses))
+	s.Mux.HandleFunc("GET /v1/forms/{id}/responses", s.requireAuth(requireRoles(rolesManagers, s.handleCustomFormResponses)))
 	s.Mux.HandleFunc("POST /v1/forms/{id}/responses", s.requireAuth(s.handleCustomFormResponses))
 	s.Mux.HandleFunc("GET /v1/chat/messages", s.requireAuth(s.handleTeamChatMessages))
 	s.Mux.HandleFunc("POST /v1/chat/messages", s.requireAuth(s.handleTeamChatMessages))
@@ -260,10 +260,10 @@ func (s *Server) registerRoutes() {
 
 	s.Mux.HandleFunc("GET /v1/vouchers", s.requireAuth(s.handleListVouchers))
 	s.Mux.HandleFunc("GET /v1/vouchers/{id}", s.requireAuth(s.handleGetVoucherDetail))
-	s.Mux.HandleFunc("POST /v1/orders", s.requireAuth(s.handleCreateOrder))
+	s.Mux.HandleFunc("POST /v1/orders", s.requireAuth(requireRoles(rolesCustomers, s.handleCreateOrder)))
 	s.Mux.HandleFunc("POST /v1/vouchers/{id}/approve", s.requireAuth(s.handleApproveVoucher))
 	s.Mux.HandleFunc("POST /v1/vouchers/{id}/hold", s.requireAuth(s.handleHoldVoucher))
-	s.Mux.HandleFunc("POST /v1/receipts", s.requireAuth(s.handleCreateReceipt))
+	s.Mux.HandleFunc("POST /v1/receipts", s.requireAuth(requireRoles(rolesCollectors, s.handleCreateReceipt)))
 	s.Mux.HandleFunc("POST /v1/visits", s.requireAuth(s.handleLogVisit))
 	s.Mux.HandleFunc("POST /v1/deliveries/pod", s.requireAuth(requireRoles(rolesDelivery, s.handleDeliveryPOD)))
 	s.Mux.HandleFunc("POST /v1/deliveries/van-eod", s.requireAuth(requireRoles(rolesDelivery, s.handleVanEOD)))
@@ -349,7 +349,8 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("POST /v1/admin/license", s.requireAuth(s.handleUploadLicense))
 	s.Mux.HandleFunc("GET /v1/admin/policies", s.requireAuth(s.handleAdminPolicies))
 	s.Mux.HandleFunc("PUT /v1/admin/policies", s.requireAuth(s.handleAdminPolicies))
-	s.Mux.HandleFunc("GET /v1/admin/users", s.requireAuth(s.handleAdminUsers))
+	s.Mux.HandleFunc("GET /v1/admin/users", s.requireAuth(requireRoles(rolesManagers, s.handleAdminUsers)))
+	s.Mux.HandleFunc("GET /v1/team", s.requireAuth(requireRoles(rolesAnyTenant, s.handleTeam)))
 	s.Mux.HandleFunc("POST /v1/admin/users", s.requireAuth(s.handleAdminUsers))
 	s.Mux.HandleFunc("PATCH /v1/admin/users/{id}", s.requireAuth(s.handleAdminPatchUser))
 	s.Mux.HandleFunc("POST /v1/admin/users/assign-manager", s.requireAuth(requireRoles(rolesAdminOnly, s.handleAdminAssignManager)))
@@ -1000,6 +1001,14 @@ func (s *Server) handleIdempotentVoucherSync(w http.ResponseWriter, r *http.Requ
 		claims, err := s.Auth.AuthenticateRequest(r)
 		if err != nil {
 			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		allowed := false
+		for _, role := range rolesCustomers {
+			allowed = allowed || claims.Role == role
+		}
+		if !allowed {
+			writeError(w, http.StatusForbidden, "your role does not have access to this action")
 			return
 		}
 		companyID = claims.CompanyID

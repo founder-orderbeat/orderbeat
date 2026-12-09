@@ -5,6 +5,7 @@ import { Plus, CheckCircle2, PauseCircle, X, Printer } from "lucide-react";
 import { apiFetch, fmtINR, Party, StockBatch, StockItem, TallyStatus, Voucher } from "@/lib/api";
 import { unitInfoOf } from "@/lib/units";
 import { OrderForm } from "@/components/ops/OrderForm";
+import { useAuth } from "@/lib/auth-context";
 
 interface Props {
   token: string;
@@ -52,6 +53,11 @@ export function DirectoryTab({
   initialTab,
 }: Props) {
   const [subTab, setSubTab] = useState<DirTab>(initialTab ?? tabs?.[0] ?? "orders");
+  // Same roles the API allows: delivery and warehouse staff do not book orders;
+  // warehouse staff do not record payments.
+  const role = useAuth().session?.role || "";
+  const canOrder = ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP"].includes(role);
+  const canCollect = canOrder || role === "DELIVERY_EXEC";
   const [search, setSearch] = useState("");
   const [detail, setDetail] = useState<{ title: string; rows: [string, string][]; edit?: EditSpec } | null>(null);
   const [editValues, setEditValues] = useState<Record<string, string>>({});
@@ -316,13 +322,13 @@ export function DirectoryTab({
           >
             <Plus className="h-3.5 w-3.5" /> New item
           </button>}
-          {(subTab === "orders" || subTab === "invoices") && <button
+          {(subTab === "orders" || subTab === "invoices") && canOrder && <button
             onClick={() => setShowOrderForm((v) => !v)}
             className="btn-primary flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs"
           >
             <Plus className="h-3.5 w-3.5" /> New order
           </button>}
-          {subTab === "receipts" && <button
+          {subTab === "receipts" && canCollect && <button
             onClick={() => setShowReceiptForm((v) => !v)}
             className="btn-secondary flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs"
           >

@@ -147,11 +147,11 @@ export default function OpsFormsPage() {
                       onClick={() => {
                         setActiveForm(f);
                         setAnswers({});
-                        void loadResponses(f.id);
+                        if (canCreate) void loadResponses(f.id);
                       }}
                       className="btn-primary rounded-lg px-3 py-1.5 text-xs"
                     >
-                      Open Form &amp; Responses
+                      {canCreate ? "Open form & responses" : "Fill in form"}
                     </button>
                   </div>
                 </div>
@@ -183,7 +183,7 @@ export default function OpsFormsPage() {
                     );
                     setAnswers({});
                     showToast("Form response submitted");
-                    void loadResponses(activeForm.id);
+                    if (canCreate) void loadResponses(activeForm.id);
                     void load();
                   } catch (err) {
                     showToast(err instanceof Error ? err.message : "Failed to submit response");
@@ -223,7 +223,7 @@ export default function OpsFormsPage() {
                 </button>
               </form>
 
-              <div>
+              {canCreate && <div>
                 <h4 className="mb-2 text-xs font-bold text-slate-700">Submitted Responses ({responses.length})</h4>
                 {responses.length === 0 ? (
                   <p className="text-xs text-slate-400">No responses submitted yet.</p>
@@ -246,7 +246,7 @@ export default function OpsFormsPage() {
                     ))}
                   </div>
                 )}
-              </div>
+              </div>}
             </div>
           )}
         </div>
