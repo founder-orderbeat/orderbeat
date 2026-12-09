@@ -269,7 +269,7 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("POST /v1/deliveries/van-eod", s.requireAuth(requireRoles(rolesDelivery, s.handleVanEOD)))
 	s.Mux.HandleFunc("POST /v1/expenses/{id}/review", s.requireAuth(s.handleReviewExpense))
 
-	s.Mux.HandleFunc("POST /v1/routes/optimize", s.requireAuth(s.handleOptimizeRoute))
+	s.Mux.HandleFunc("POST /v1/routes/optimize", s.requireAuth(requireRoles(rolesManagers, s.handleOptimizeRoute)))
 	s.Mux.HandleFunc("GET /v1/territories", s.requireAuth(s.handleTerritories))
 	s.Mux.HandleFunc("POST /v1/territories", s.requireAuth(requireRoles(rolesManagers, s.handleTerritories)))
 	s.Mux.HandleFunc("GET /v1/vans", s.requireAuth(s.handleVans))

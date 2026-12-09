@@ -12,6 +12,9 @@ import { apiFetch, Party } from "@/lib/api";
 export default function OpsRoutesPage() {
   const router = useRouter();
   const { session, loading } = useAuth();
+  // Routes, vans, territories and optimisation are managed by admins and sales
+  // managers (the API refuses others). Reps use this page to ask for beat changes.
+  const canManage = session?.role === "ADMIN" || session?.role === "SALES_MGR";
   const [users, setUsers] = useState<TeamUser[]>([]);
   const [loadError, setLoadError] = useState("");
   const [vans, setVans] = useState<VanItem[]>([]);
@@ -63,12 +66,13 @@ export default function OpsRoutesPage() {
 
   return (
     <AppShell
-      title="Routes, Vans & Territories"
-      subtitle="Manage delivery vans, godown mappings, route ownership, and recency-based stop sequences"
+      title={canManage ? "Routes, Vans & Territories" : "Beat change requests"}
+      subtitle={canManage ? "Manage delivery vans, godown mappings, route ownership, and recency-based stop sequences" : "Ask your manager to change a day's beat"}
     >
       <LoadErrorBanner message={loadError} onRetry={() => void load()} />
       {session && (
         <div className="space-y-6">
+          {canManage && (<>
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
             <TeamAndFleetTab
               token={session.access_token}
@@ -89,11 +93,12 @@ export default function OpsRoutesPage() {
               onToast={showToast}
             />
           </section>
+          </>)}
 
           {/* Beat Adherence Today */}
           {flags.pjp_adherence !== false && (
           <>
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+          {canManage && <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
             <h2 className="text-sm font-bold text-brand-navy">Today&apos;s Beat Adherence (Planned vs. Visited)</h2>
             <p className="mb-3 text-xs text-slate-500">
               Compares route stop plans against actual 150m-verified outlet visits today.
@@ -128,7 +133,7 @@ export default function OpsRoutesPage() {
                 </table>
               </div>
             )}
-          </section>
+          </section>}
 
           {/* PJP Approval Queue */}
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">

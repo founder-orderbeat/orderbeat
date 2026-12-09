@@ -218,6 +218,10 @@ func TestFieldDay(t *testing.T) {
 	// Territory and route set up by the manager.
 	terr := ok(t, mgr, "POST", "/v1/territories", map[string]any{"city_name": "Pune", "area_name": "Kothrud " + w.Run, "assigned_rep_id": rep.ID}).m(t)
 	ok(t, mgr, "POST", "/v1/routes", map[string]any{"route_name": "E2E beat " + w.Run, "territory_id": str(terr, "id"), "rep_user_id": rep.ID})
+	// Only admins and sales managers plan routes.
+	rep.must(t, []int{403}, "POST", "/v1/routes/optimize", map[string]any{"city_name": "Pune"})
+	rep.must(t, []int{403}, "POST", "/v1/routes", map[string]any{"route_name": "rep route"})
+	ok(t, mgr, "POST", "/v1/routes/optimize", map[string]any{"city_name": "Pune"})
 	routes := ok(t, rep, "GET", "/v1/routes", nil)
 	if !strings.Contains(string(routes.Body), "E2E beat "+w.Run) {
 		t.Errorf("rep does not see the new route: %s", routes)

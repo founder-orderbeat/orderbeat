@@ -183,7 +183,7 @@ var accessRules = map[string]rule{
 	"POST /v1/pjp/requests/{id}/decide": u(managers),
 	"GET /v1/routes":                    u(anyTenant),
 	"POST /v1/routes":                   u(managers),
-	"POST /v1/routes/optimize":          u(anyTenant),
+	"POST /v1/routes/optimize":          u(managers).why("route planning is for admins and sales managers"),
 	"POST /v1/routes/reassign":          u(managers),
 	"PUT /v1/routes/{id}/stops":         u(managers),
 	"GET /v1/territories":               u(anyTenant),
