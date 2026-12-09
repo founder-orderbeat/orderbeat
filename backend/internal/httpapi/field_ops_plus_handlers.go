@@ -238,16 +238,20 @@ func (s *Server) handlePJPRequests(w http.ResponseWriter, r *http.Request, claim
 	}
 	items := make([]pjpRow, 0)
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		scope, err := resolveDataScope(r.Context(), tx, claims)
+		if err != nil {
+			return err
+		}
 		rows, err := tx.Query(r.Context(), `
 			SELECT p.id::text, p.user_id::text, u.full_name, COALESCE(p.route_id::text,''), COALESCE(r.route_name,''),
 			       p.journey_date::text, p.planned_area, p.reason, p.status, p.decision_note, p.created_at::text
 			FROM pjp_requests p
 			JOIN users u ON u.id = p.user_id
 			LEFT JOIN routes r ON r.id = p.route_id
-			WHERE p.company_id = $1
+			WHERE p.company_id = $1 AND ($2::text[] IS NULL OR p.user_id::text = ANY($2::text[]))
 			ORDER BY CASE p.status WHEN 'PENDING' THEN 0 ELSE 1 END, p.journey_date DESC, p.created_at DESC
 			LIMIT 100
-		`, claims.CompanyID)
+		`, claims.CompanyID, scope.Arg())
 		if err != nil {
 			return err
 		}
@@ -297,6 +301,13 @@ func (s *Server) handleDecidePJPRequest(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		var owner string
+		if err := tx.QueryRow(r.Context(), `SELECT user_id::text FROM pjp_requests WHERE id::text = $1`, id).Scan(&owner); err != nil {
+			return fmt.Errorf("pending pjp request not found")
+		}
+		if err := checkDecider(r.Context(), tx, claims, owner); err != nil {
+			return err
+		}
 		tag, err := tx.Exec(r.Context(), `
 			UPDATE pjp_requests SET status = $2, decided_by = $3, decision_note = $4, decided_at = NOW()
 			WHERE id = $1 AND company_id = $5 AND status = 'PENDING'
@@ -310,7 +321,7 @@ func (s *Server) handleDecidePJPRequest(w http.ResponseWriter, r *http.Request, 
 		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "PJP_"+nextStatus, "PJP_REQUEST", id, in)
 	})
 	if err != nil {
-		s.clientError(w, r, http.StatusBadRequest, err)
+		s.clientError(w, r, decideStatus(err, http.StatusBadRequest), err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "status": nextStatus})
@@ -335,6 +346,10 @@ func (s *Server) handleBeatAdherence(w http.ResponseWriter, r *http.Request, cla
 	}
 	items := make([]adherenceRow, 0)
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		scope, err := resolveDataScope(r.Context(), tx, claims)
+		if err != nil {
+			return err
+		}
 		rows, err := tx.Query(r.Context(), `
 			SELECT r.id::text, r.route_name, COALESCE(u.full_name, 'Unassigned'),
 			       COUNT(DISTINCT rs.party_id)::int AS planned,
@@ -347,9 +362,10 @@ func (s *Server) handleBeatAdherence(w http.ResponseWriter, r *http.Request, cla
 			 AND vl.party_id = rs.party_id
 			 AND vl.visited_at::date = $2::date
 			WHERE r.company_id = $1 AND r.is_active = TRUE
+			  AND ($3::text[] IS NULL OR r.rep_user_id::text = ANY($3::text[]))
 			GROUP BY r.id, r.route_name, u.full_name
 			ORDER BY r.route_name ASC
-		`, claims.CompanyID, day)
+		`, claims.CompanyID, day, scope.Arg())
 		if err != nil {
 			return err
 		}
@@ -777,6 +793,11 @@ func (s *Server) handleExpenses(w http.ResponseWriter, r *http.Request, claims *
 	}
 	items := make([]expRow, 0)
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		// Own claims for field staff, the team's for a sales manager, all for admin and accounts.
+		scope, err := resolveDataScope(r.Context(), tx, claims)
+		if err != nil {
+			return err
+		}
 		rows, err := tx.Query(r.Context(), `
 			SELECT e.id::text, e.user_id::text, u.full_name, e.expense_date::text, e.category,
 			       e.amount::float8, e.distance_km::float8, COALESCE(e.travel_mode,'BIKE'),
@@ -784,10 +805,10 @@ func (s *Server) handleExpenses(w http.ResponseWriter, r *http.Request, claims *
 			       COALESCE(e.notes,''), e.approval_state, e.created_at::text
 			FROM field_expenses e
 			JOIN users u ON u.id = e.user_id
-			WHERE e.company_id = $1
+			WHERE e.company_id = $1 AND ($2::text[] IS NULL OR e.user_id::text = ANY($2::text[]))
 			ORDER BY CASE e.approval_state WHEN 'PENDING_APPROVAL' THEN 0 ELSE 1 END, e.expense_date DESC, e.created_at DESC
 			LIMIT 100
-		`, claims.CompanyID)
+		`, claims.CompanyID, scope.Arg())
 		if err != nil {
 			return err
 		}
@@ -837,6 +858,13 @@ func (s *Server) handleDecideExpense(w http.ResponseWriter, r *http.Request, cla
 		return
 	}
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		var owner string
+		if err := tx.QueryRow(r.Context(), `SELECT user_id::text FROM field_expenses WHERE id::text = $1`, id).Scan(&owner); err != nil {
+			return fmt.Errorf("expense claim not found")
+		}
+		if err := checkDecider(r.Context(), tx, claims, owner); err != nil {
+			return err
+		}
 		tag, err := tx.Exec(r.Context(), `
 			UPDATE field_expenses SET approval_state = $2, reviewed_by = $3, reviewed_at = NOW()
 			WHERE id = $1 AND company_id = $4
@@ -850,7 +878,7 @@ func (s *Server) handleDecideExpense(w http.ResponseWriter, r *http.Request, cla
 		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "EXPENSE_"+nextState, "FIELD_EXPENSE", id, in)
 	})
 	if err != nil {
-		s.clientError(w, r, http.StatusBadRequest, err)
+		s.clientError(w, r, decideStatus(err, http.StatusBadRequest), err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "approval_state": nextState})

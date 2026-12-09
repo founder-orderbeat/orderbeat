@@ -55,8 +55,18 @@ func cancelOrderTx(ctx context.Context, tx pgx.Tx, claims *auth.Claims, id, reas
 	`, id).Scan(&syncStatus, &state, &createdBy); err != nil {
 		return fmt.Errorf("order not found")
 	}
-	if claims.Role == RoleFieldRep && createdBy != claims.UserID {
-		return fmt.Errorf("you can only change your own orders")
+	// Reps change their own orders, sales managers their team's; admins and accounts any.
+	if createdBy != "" {
+		scope, err := resolveDataScope(ctx, tx, claims)
+		if err != nil {
+			return err
+		}
+		if !scope.Contains(createdBy) {
+			if claims.Role == RoleFieldRep {
+				return fmt.Errorf("you can only change your own orders")
+			}
+			return fmt.Errorf("you can only change your team's orders")
+		}
 	}
 	if state == "CANCELLED" {
 		return fmt.Errorf("order is already cancelled")

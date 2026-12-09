@@ -407,3 +407,51 @@ func TestDemoWorkspace(t *testing.T) {
 		t.Errorf("an SMS code was issued for a demo number")
 	}
 }
+
+func TestApprovalsNeedSomeoneElse(t *testing.T) {
+	tn := w.A
+	mgr, admin, rep, rep2 := tn.Users["SALES_MGR"], tn.admin(), tn.Users["FIELD_REP"], tn.Rep2
+	// A manager's own over-limit order needs an admin.
+	pid := mustField(ok(t, admin, "POST", "/v1/parties", map[string]any{"party_code": "E2E-SELF-" + w.Run, "name": "Self Approval Store",
+		"city_name": "Pune", "area_name": "Aundh", "state_code": "29", "credit_limit": 1000}), "id")
+	own := placeOrder(t, mgr, pid, []map[string]any{{"sku": tn.ItemSKU, "boxes": 3}}, map[string]any{"rep_lat": nil, "rep_lng": nil})
+	if str(own, "workflow_state") == "PENDING_APPROVAL" {
+		mgr.must(t, []int{403}, "POST", "/v1/vouchers/"+str(own, "voucher_id")+"/approve", map[string]any{})
+		mgr.must(t, []int{403}, "POST", "/v1/vouchers/"+str(own, "voucher_id")+"/hold", map[string]any{})
+		ok(t, admin, "POST", "/v1/vouchers/"+str(own, "voucher_id")+"/approve", map[string]any{})
+	} else {
+		t.Errorf("manager's over-limit order was not held for approval: %v", own)
+	}
+	// A committed order cannot be put on hold.
+	c := placeOrder(t, rep, tn.PartyID, []map[string]any{{"sku": tn.ItemSKU, "boxes": 1}}, nil)
+	if str(c, "workflow_state") == "COMMITTED" {
+		if r := admin.do(t, "POST", "/v1/vouchers/"+str(c, "voucher_id")+"/hold", map[string]any{}); r.Status == 200 {
+			t.Errorf("a committed order was put on hold: %s", r)
+		}
+	}
+	// One rep cannot cancel another's order.
+	other := placeOrder(t, rep2, tn.PartyID, []map[string]any{{"sku": tn.ItemSKU, "boxes": 1}}, nil)
+	if r := rep.do(t, "POST", "/v1/vouchers/"+str(other, "voucher_id")+"/cancel", map[string]any{"reason": "not mine"}); r.Status == 200 {
+		t.Errorf("rep cancelled another rep's order: %s", r)
+	}
+	// Expenses: people see their own claims; a manager cannot approve their own.
+	day := time.Now().Format("2006-01-02")
+	mine := mgr.must(t, []int{201}, "POST", "/v1/expenses", map[string]any{"expense_date": day, "category": "FUEL", "amount": 120}).m(t)
+	mgr.must(t, []int{403}, "POST", "/v1/expenses/"+str(mine, "id")+"/decide", map[string]any{"action": "APPROVE"})
+	ok(t, admin, "POST", "/v1/expenses/"+str(mine, "id")+"/decide", map[string]any{"action": "APPROVE"})
+	r2 := rep2.must(t, []int{201}, "POST", "/v1/expenses", map[string]any{"expense_date": day, "category": "FOOD", "amount": 80}).m(t)
+	for _, e := range items(t, ok(t, rep, "GET", "/v1/expenses", nil)) {
+		if str(e, "user_id") != rep.ID {
+			t.Errorf("rep sees someone else's expense claim %s (%v)", str(e, "id"), str(r2, "id"))
+			break
+		}
+	}
+	// Beat-change requests: reps see only their own.
+	ok(t, rep2, "POST", "/v1/pjp/requests", map[string]any{"journey_date": day, "planned_area": "Baner", "reason": "E2E"})
+	for _, p := range items(t, ok(t, rep, "GET", "/v1/pjp/requests", nil)) {
+		if str(p, "user_id") != rep.ID {
+			t.Errorf("rep sees another rep's beat change request")
+			break
+		}
+	}
+}

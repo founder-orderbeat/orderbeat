@@ -766,14 +766,17 @@ func (s *Server) handleApproveVoucher(w http.ResponseWriter, r *http.Request, cl
 	voucherID := r.PathValue("id")
 	var finalNumber string
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
-		var number, vType string
+		var number, vType, createdBy string
 		var partyID *string
 		if err := tx.QueryRow(r.Context(), `
-			SELECT voucher_number, voucher_type, party_id::text FROM vouchers
+			SELECT voucher_number, voucher_type, party_id::text, COALESCE(created_by::text, '') FROM vouchers
 			WHERE id::text = $1 AND workflow_state IN ('DRAFT', 'PENDING_APPROVAL')
 			FOR UPDATE
-		`, voucherID).Scan(&number, &vType, &partyID); err != nil {
+		`, voucherID).Scan(&number, &vType, &partyID, &createdBy); err != nil {
 			return fmt.Errorf("voucher not found or not awaiting approval")
+		}
+		if err := checkDecider(r.Context(), tx, claims, createdBy); err != nil {
+			return err
 		}
 		// A committed order goes to Tally, which needs a customer ledger.
 		if partyID == nil || *partyID == "" {
@@ -804,7 +807,7 @@ func (s *Server) handleApproveVoucher(w http.ResponseWriter, r *http.Request, cl
 			map[string]any{"status": "COMMITTED", "draft_number": number, "voucher_number": finalNumber})
 	})
 	if err != nil {
-		s.clientError(w, r, http.StatusBadRequest, err)
+		s.clientError(w, r, decideStatus(err, http.StatusBadRequest), err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"voucher_id": voucherID, "voucher_number": finalNumber, "workflow_state": "COMMITTED", "sync_status": "QUEUED_OUTBOX"})
@@ -817,16 +820,26 @@ func (s *Server) handleHoldVoucher(w http.ResponseWriter, r *http.Request, claim
 	}
 	voucherID := r.PathValue("id")
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
-		_, err := tx.Exec(r.Context(), `
-			UPDATE vouchers SET workflow_state = 'QUARANTINED', updated_at = NOW() WHERE id = $1
-		`, voucherID)
-		if err != nil {
+		// Only orders still waiting for a decision can be held; committed ones are on their way to Tally.
+		var createdBy string
+		if err := tx.QueryRow(r.Context(), `
+			SELECT COALESCE(created_by::text, '') FROM vouchers
+			WHERE id::text = $1 AND workflow_state IN ('DRAFT', 'PENDING_APPROVAL') FOR UPDATE
+		`, voucherID).Scan(&createdBy); err != nil {
+			return fmt.Errorf("voucher not found or not awaiting approval")
+		}
+		if err := checkDecider(r.Context(), tx, claims, createdBy); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(r.Context(), `
+			UPDATE vouchers SET workflow_state = 'QUARANTINED', updated_at = NOW() WHERE id::text = $1
+		`, voucherID); err != nil {
 			return err
 		}
 		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "VOUCHER_HELD", "VOUCHER", voucherID, map[string]any{"status": "QUARANTINED"})
 	})
 	if err != nil {
-		s.clientError(w, r, http.StatusBadRequest, err)
+		s.clientError(w, r, decideStatus(err, http.StatusBadRequest), err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"voucher_id": voucherID, "workflow_state": "QUARANTINED"})
@@ -1105,13 +1118,20 @@ func (s *Server) handleReviewExpense(w http.ResponseWriter, r *http.Request, cla
 		return
 	}
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		var owner string
+		if err := tx.QueryRow(r.Context(), `SELECT user_id::text FROM field_expenses WHERE id::text = $1`, expID).Scan(&owner); err != nil {
+			return fmt.Errorf("expense claim not found")
+		}
+		if err := checkDecider(r.Context(), tx, claims, owner); err != nil {
+			return err
+		}
 		_, err := tx.Exec(r.Context(), `
 			UPDATE field_expenses SET approval_state = $2, reviewed_by = $3, reviewed_at = NOW() WHERE id = $1
 		`, expID, in.Action, claims.UserID)
 		return err
 	})
 	if err != nil {
-		s.clientError(w, r, http.StatusBadRequest, err)
+		s.clientError(w, r, decideStatus(err, http.StatusBadRequest), err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"expense_id": expID, "approval_state": in.Action})
