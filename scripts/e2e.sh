@@ -41,10 +41,21 @@ step "fresh database $DB"
 for f in db/migrations/*.sql db/seeds/*.sql; do
   "$PSQL" -h "$PGHOST" -d "$DB" -v ON_ERROR_STOP=1 -q -f "$f" >/dev/null || { echo "FAILED migration $f"; exit 1; }
 done
-# The API connects as orderbeat_app, which does not own the tables, so the
-# company separation (row-level security) is enforced as in production.
-rls="$("$PSQL" -h "$PGHOST" -d "$DB" -At -c "SET ROLE orderbeat_app; SELECT row_security_active('users');")"
-[ "$rls" = t ] || { echo "orderbeat_app is not held to row-level security in $DB"; exit 1; }
+# The API connects as its own test login: not a superuser, no BYPASSRLS, not
+# the table owner, with orderbeat_app's table rights. So the company separation
+# (row-level security) is enforced as in production, whatever your local
+# orderbeat_app login looks like.
+"$PSQL" -h "$PGHOST" -d postgres -v ON_ERROR_STOP=1 -q <<'SQL' || exit 1
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'orderbeat_e2e_api') THEN
+    CREATE ROLE orderbeat_e2e_api LOGIN PASSWORD 'orderbeat_e2e_pw';
+  END IF;
+END $$;
+ALTER ROLE orderbeat_e2e_api LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE INHERIT PASSWORD 'orderbeat_e2e_pw';
+GRANT orderbeat_app TO orderbeat_e2e_api;
+SQL
+rls="$("$PSQL" -h "$PGHOST" -d "$DB" -At -c "SET ROLE orderbeat_e2e_api; SELECT row_security_active('users');" | tail -1)"
+[ "$rls" = t ] || { echo "the test login is not held to row-level security in $DB (got '$rls')"; exit 1; }
 
 step "build API and Tally connector"
 go build -o .verify/orderbeat-api ./backend || exit 1
@@ -53,7 +64,7 @@ go build -o .verify/agent-lan ./agent-lan || exit 1
 step "start API on :$PORT"
 rand() { LC_ALL=C tr -dc 'a-zA-Z0-9' </dev/urandom | head -c 40; }
 APP_ENV=test PORT="$PORT" \
-  DATABASE_URL="postgres://orderbeat_app:orderbeat_dev_pw@$PGHOST:5432/$DB?sslmode=disable" \
+  DATABASE_URL="postgres://orderbeat_e2e_api:orderbeat_e2e_pw@$PGHOST:5432/$DB?sslmode=disable" \
   JWT_SECRET="$(rand)" AGENT_LAN_TOKEN="$(rand)" AUTH_RATE_LIMIT_PER_MIN=100000 \
   MEDIA_DIR="$PWD/.verify/media" PUBLIC_WEB_URL="http://127.0.0.1:$WEB_PORT" \
   CORS_ALLOWED_ORIGINS="http://127.0.0.1:$WEB_PORT,http://localhost:$WEB_PORT" \
