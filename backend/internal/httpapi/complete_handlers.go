@@ -594,6 +594,8 @@ func passkeyStatus(err error) int {
 	switch {
 	case errors.Is(err, auth.ErrForbidden):
 		return http.StatusForbidden
+	case errors.Is(err, auth.ErrPasskeyNotFound):
+		return http.StatusNotFound
 	case errors.Is(err, auth.ErrUnauthorized), errors.Is(err, auth.ErrPasskeySession):
 		return http.StatusUnauthorized
 	default:

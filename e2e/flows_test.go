@@ -115,10 +115,12 @@ func TestGeofence(t *testing.T) {
 	if r.Status != 422 {
 		t.Fatalf("an order 5 km from the shop should be blocked (422), got %s", r)
 	}
-	v := rep.must(t, []int{201}, "POST", "/v1/visits", map[string]any{"party_id": tn.PartyID, "geo_lat": 18.5075, "geo_lng": 73.8078, "outcome": "SHOP_CLOSED"}).m(t)
+	v := rep.must(t, []int{201}, "POST", "/v1/visits", map[string]any{"party_id": tn.PartyID, "geo_lat": 18.5075, "geo_lng": 73.8078, "outcome": "STOCK_AVAILABLE"}).m(t)
 	if v["geofence_passed"] != true {
 		t.Errorf("a visit at the shop should pass the geofence: %v", v)
 	}
+	// "Shop closed" needs a photo as proof.
+	rep.must(t, []int{422}, "POST", "/v1/visits", map[string]any{"party_id": tn.PartyID, "geo_lat": 18.5075, "geo_lng": 73.8078, "outcome": "SHOP_CLOSED"})
 }
 
 func TestCreditLimitApprovalAndOutbox(t *testing.T) {
@@ -227,7 +229,8 @@ func TestFieldDay(t *testing.T) {
 		t.Errorf("rep does not see the new route: %s", routes)
 	}
 
-	// Monthly target: set by the manager, seen by the rep.
+	// Monthly target: set by the rep's manager, seen by the rep. Another manager's team is refused.
+	ok(t, tn.admin(), "POST", "/v1/admin/users/assign-manager", map[string]any{"manager_user_id": mgr.ID, "user_ids": []string{rep.ID}})
 	month := time.Now().Format("2006-01")
 	ok(t, mgr, "POST", "/v1/targets", map[string]any{"user_id": rep.ID, "period_month": month, "revenue_target": 250000, "order_count_target": 40, "outlet_visit_target": 120})
 	tg := items(t, ok(t, rep, "GET", "/v1/targets?period_month="+month, nil))

@@ -236,6 +236,16 @@ func TestTallyAddonProtocol(t *testing.T) {
 		}
 		return r.m(t)
 	}
+	// Is the order waiting for Tally at all? (Logged to explain a failure below.)
+	diag := []string{}
+	if pend, err := call("GET", "/v1/sync/outbox/pending?company_id="+tn.CompanyID, key, nil, "X-Company-ID", tn.CompanyID); err == nil {
+		diag = append(diag, fmt.Sprintf("outbox has order: %v (status %d, %d bytes)", strings.Contains(string(pend.Body), txn), pend.Status, len(pend.Body)))
+		if !strings.Contains(string(pend.Body), txn) {
+			diag = append(diag, "outbox: "+truncate(string(pend.Body), 600))
+		}
+	}
+	d := ok(t, tn.admin(), "GET", "/v1/vouchers/"+str(o, "voucher_id"), nil).m(t)
+	diag = append(diag, fmt.Sprintf("order %s/%s", str(d, "workflow_state"), str(d, "sync_status")))
 	// The minute check: settings and version gate, no run.
 	chk := tdl("GET", "/v1/tdl/sync/start?check_only=1", nil)
 	if str(chk, "blocked") != "No" || str(chk, "run_id") != "" {
@@ -245,6 +255,7 @@ func TestTallyAddonProtocol(t *testing.T) {
 	for round := 0; round < 3; round++ {
 		st := tdl("GET", "/v1/tdl/sync/start?trigger=E2E", nil)
 		run := str(st, "run_id")
+		diag = append(diag, fmt.Sprintf("run %d: masters %v vouchers %v halted %v %s", round, st["masters_count"], st["vouchers_count"], st["sync_halted"], str(st, "halt_reason")))
 		if run == "" {
 			t.Fatalf("no run opened: %v", st)
 		}
@@ -252,11 +263,17 @@ func TestTallyAddonProtocol(t *testing.T) {
 			Items []map[string]any `json:"items"`
 		}
 		r, _ := call("GET", "/v1/tdl/sync/runs/"+run+"/masters", key, nil, hdr...)
+		if r.Status != 200 {
+			t.Fatalf("masters list: %s", r)
+		}
 		r.decode(t, &masters)
 		for _, m := range masters.Items {
 			tdl("POST", "/v1/tdl/sync/runs/"+run+"/result", map[string]any{"kind": str(m, "kind"), "ref": str(m, "id"), "name": str(m, "name"), "status": "SYNCED", "remote_id": "TDL-" + str(m, "id")})
 		}
 		r, _ = call("GET", "/v1/tdl/sync/runs/"+run+"/vouchers", key, nil, hdr...)
+		if r.Status != 200 {
+			t.Fatalf("vouchers list: %s", r)
+		}
 		r.decode(t, &vouchers)
 		got := false
 		for _, v := range vouchers.Items {
@@ -286,5 +303,5 @@ func TestTallyAddonProtocol(t *testing.T) {
 			return
 		}
 	}
-	t.Fatalf("the add-on never received order %s in three runs", txn)
+	t.Fatalf("the add-on never received order %s in three runs:\n  %s", txn, strings.Join(diag, "\n  "))
 }

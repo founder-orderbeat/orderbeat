@@ -123,7 +123,8 @@ func TestAccessRules(t *testing.T) {
 		}
 		switch rl.kind {
 		case kindPublic:
-			if anon.Status == 401 {
+			// Sign-in steps answer a bad code or passkey with 401; that is the page working.
+			if anon.Status == 401 && !strings.HasPrefix(pattern, "/v1/auth/") {
 				add("public page refuses visitors", key, "anonymous", anon)
 			}
 			continue

@@ -1397,6 +1397,8 @@ func (s *Server) handleRetryDLQ(w http.ResponseWriter, r *http.Request, claims *
 	writeJSON(w, http.StatusOK, map[string]any{"dlq_id": dlqID, "status": nextStatus})
 }
 
+var errCompanyNotFound = errors.New("company not found in your workspace")
+
 func isValidTenantRole(role string) bool {
 	switch role {
 	case "FIELD_REP", "DELIVERY_EXEC", "SALES_MGR", "ACCOUNTANT", "WAREHOUSE", "ADMIN":
@@ -2106,7 +2108,7 @@ func (s *Server) handleAdminEnableCompanyTallySync(w http.ResponseWriter, r *htt
 			}
 		}
 		if !found {
-			return fmt.Errorf("company %s not found under tenant", targetID)
+			return errCompanyNotFound
 		}
 		lic := loadTallySyncLicenseTx(r.Context(), tx, claims.CompanyID, isTallySyncFlagEnabledTx(r.Context(), tx, claims.CompanyID))
 		if !lic.Enabled {
@@ -2139,7 +2141,11 @@ func (s *Server) handleAdminEnableCompanyTallySync(w http.ResponseWriter, r *htt
 		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "TALLY_SYNC_COMPANY_LOCKED", "COMPANY", targetID, lic)
 	})
 	if err != nil {
-		s.clientError(w, r, http.StatusForbidden, err)
+		status := http.StatusForbidden
+		if errors.Is(err, errCompanyNotFound) {
+			status = http.StatusNotFound
+		}
+		s.clientError(w, r, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "LOCKED", "company_id": targetID, "tally_sync_license": updatedLic})
