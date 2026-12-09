@@ -52,6 +52,52 @@ jobs:
           go test -count=1 ./...
           go build ./...
 
+  e2e:
+    # End to end: real API + Tally connector + fake Tally + the web app in Chromium.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      PGHOST: 127.0.0.1
+      PGUSER: postgres
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Install tools
+        run: |
+          sudo apt-get update && sudo apt-get install -y postgresql-client
+          (cd apps/web && npm ci)
+      - name: End-to-end tests
+        run: ./scripts/e2e.sh --browser
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-reports
+          path: .verify/
+          retention-days: 14
+
   web:
     runs-on: ubuntu-latest
     steps:

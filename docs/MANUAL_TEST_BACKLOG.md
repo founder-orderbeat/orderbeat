@@ -195,3 +195,6 @@ Results and history
 - [ ] Requesting an OTP for +91-00000-00001 on the normal sign-in is refused with the demo message.
 - [ ] Next morning: data rebuilt, earlier test orders gone, visitors signed out.
 - [ ] Phone width: /sandbox cards and the demo banner fit.
+
+## Automated since Dec 2026
+Most API-level items above are now covered by `./scripts/e2e.sh` (see the runbook). Still manual: real TallyPrime behaviour (the add-on running inside Tally, real error messages), the phone app on a device, printing, SMS/email delivery.

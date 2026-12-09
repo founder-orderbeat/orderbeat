@@ -142,6 +142,17 @@ Migration 026 adds `companies.is_demo`. The demo is a sample distributor (worksp
 - **What the demo refuses:** adding or changing users, revoking devices, licences, passkeys, Tally add-on settings, history import, photo and file uploads. Demo phone numbers (`+91-00000-…`) never get an SMS. Nothing reaches Tally (no connector is linked). The demo has 200 AI credits, refilled by each reset.
 - **To switch it off:** `UPDATE companies SET is_demo = FALSE WHERE workspace_code = 'DEMO';` as the owner. The page then says the demo is not open and the nightly rebuild stops. Delete the company to remove the data.
 
+## End-to-end tests
+`./scripts/e2e.sh` builds a throwaway database (`orderbeat_e2e`) and runs the real API and Tally connector against it, with a fake Tally in the tests. `./scripts/e2e.sh --browser` adds the web app in Chromium (desktop and phone size). On GitHub the `e2e` job runs this on every push to main; its reports are kept as the `e2e-reports` artifact.
+
+What it checks:
+- **Access rules:** every API route, called as every company role, every platform role and an anonymous visitor, against the table in `e2e/access_rules_test.go`. A new route without a rule fails the run. Known differences awaiting a decision are listed in `.verify/access-gaps.txt` without failing.
+- **Companies kept apart:** a second company cannot read, change, approve, cancel or order against the first one's records; edited or unsigned sign-in tokens are refused; a connector key works only for its own company.
+- **Business flows:** customers and items (with Case/Box/Pcs units), order totals and GST, retries, geofence, credit-limit approval, reps seeing only their own orders, payments, delivery, returns, cancelling, shifts, routes, targets, expenses, chat, forms, reorder links, suspending users, refresh and sign-out, reports, and the demo workspace.
+- **Tally:** the real connector syncs customers, items and orders into the fake Tally, a Tally refusal shows up as a failed voucher with Tally's reason, and a customer made in Tally comes back into OrderBeat. The connector protocol and the Tally add-on's calls are replayed step by step.
+
+Each run makes its own companies (`E2E<run>A/B/C`, `PW<run>`), so runs never depend on each other. Results: `.verify/e2e.log`, `.verify/access-report.txt`, `.verify/api.log`, `.verify/agent-lan.log`, `.verify/playwright/`.
+
 ## Tally agent (agent-lan)
 Outside `AGENT_DEV=1` the agent requires `CLOUD_API_URL` (https), `COMPANY_ID`, `AGENT_LAN_TOKEN` (generated in Admin), `TALLY_COMPANY_NAME` and `TALLY_COMPANY_GUID`. Build release binaries with the TDL signing public key baked in:
 ```sh

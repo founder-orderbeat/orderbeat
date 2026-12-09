@@ -9,3 +9,4 @@ node_modules/
 dist/
 .expo/
 Claude outputs/
+apps/web/e2e/.state.json

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -104,7 +105,15 @@ func (sr *statusRecorder) WriteHeader(code int) {
 
 func (s *Server) withProductionMiddleware(next http.Handler) http.Handler {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	authLimiter := newIPRateLimiter(30, time.Minute)
+	// Sign-in attempts per IP per minute. AUTH_RATE_LIMIT_PER_MIN raises it only
+	// in dev/test mode, where the end-to-end suite signs in many users at once.
+	authPerMin := 30
+	if s.Cfg.IsDev() {
+		if n, err := strconv.Atoi(os.Getenv("AUTH_RATE_LIMIT_PER_MIN")); err == nil && n > 0 {
+			authPerMin = n
+		}
+	}
+	authLimiter := newIPRateLimiter(authPerMin, time.Minute)
 	allowed := make(map[string]bool, len(s.Cfg.CORSAllowedOrigins))
 	for _, o := range s.Cfg.CORSAllowedOrigins {
 		allowed[o] = true

@@ -186,7 +186,7 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("POST /v1/shifts/end", s.requireAuth(s.handleShiftEnd))
 	s.Mux.HandleFunc("GET /v1/presence", s.requireAuth(requireRoles(rolesManagers, s.handlePresence)))
 	s.Mux.HandleFunc("POST /v1/presence/ping", s.requireAuth(s.handlePresencePing))
-	s.Mux.HandleFunc("GET /v1/presence/map", s.requireAuth(s.handlePresenceMap))
+	s.Mux.HandleFunc("GET /v1/presence/map", s.requireAuth(requireRoles(rolesManagers, s.handlePresenceMap)))
 	s.Mux.HandleFunc("GET /v1/targets", s.requireAuth(s.handleTargets))
 	s.Mux.HandleFunc("POST /v1/targets", s.requireAuth(s.handleTargets))
 	s.Mux.HandleFunc("GET /v1/pjp/requests", s.requireAuth(s.handlePJPRequests))
@@ -221,8 +221,8 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("POST /v1/sync/history-import", s.requireAuth(requireSyncManager(s.handleRequestHistoryImport)))
 	s.Mux.HandleFunc("GET /v1/sync/history-import", s.requireAuth(requireSyncManager(s.handleHistoryImportStatus)))
 	s.Mux.HandleFunc("POST /v1/sync/history", s.handleIngestHistory)
-	s.Mux.HandleFunc("POST /v1/ai/parse-order", s.requireAuth(s.handleParseOrder))
-	s.Mux.HandleFunc("POST /v1/ai/shelf-photo", s.requireAuth(s.handleShelfPhoto))
+	s.Mux.HandleFunc("POST /v1/ai/parse-order", s.requireAuth(requireRoles(rolesCustomers, s.handleParseOrder)))
+	s.Mux.HandleFunc("POST /v1/ai/shelf-photo", s.requireAuth(requireRoles(rolesCustomers, s.handleShelfPhoto)))
 	s.Mux.HandleFunc("POST /v1/ai/corrections", s.requireAuth(s.handleAICorrection))
 	s.Mux.HandleFunc("POST /v1/parties/{id}/reorder-link", s.requireAuth(requireRoles(rolesCustomers, s.handleCreateReorderLink)))
 	s.Mux.HandleFunc("GET /v1/public/reorder/{token}", s.handlePublicReorder)
@@ -289,7 +289,7 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("GET /v1/sync/bootstrap", s.requireAuth(s.handleSyncBootstrap))
 	s.Mux.HandleFunc("POST /v1/media/upload", s.requireAuth(s.handleMediaUpload))
 	s.Mux.HandleFunc("GET /v1/media/{key...}", s.requireAuth(s.handleMediaGet))
-	s.Mux.HandleFunc("GET /v1/audit-events", s.requireAuth(s.handleAuditEvents))
+	s.Mux.HandleFunc("GET /v1/audit-events", s.requireAuth(requireRoles(rolesAuditReaders, s.handleAuditEvents)))
 	s.Mux.HandleFunc("GET /v1/auth/logs", s.requireAuth(requireRoles(rolesAdminOnly, s.handleAuthLogs)))
 	s.Mux.HandleFunc("GET /v1/auth/passkeys", s.requireAuth(s.handleListPasskeys))
 	s.Mux.HandleFunc("POST /v1/auth/passkeys/register/begin", s.requireAuth(s.handlePasskeyRegisterBegin))
@@ -379,13 +379,13 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("GET /v1/sync/dlq", s.requireAuth(requireSyncManager(s.handleListDLQ)))
 	s.Mux.HandleFunc("POST /v1/sync/dlq/{id}/retry", s.requireAuth(s.handleRetryDLQ))
 	s.Mux.HandleFunc("POST /v1/sync/vouchers/idempotent", s.handleIdempotentVoucherSync)
-	s.Mux.HandleFunc("POST /v1/ai/drafts/sales-order", s.requireAuth(s.handleAIDraftOrderGrounded))
-	s.Mux.HandleFunc("POST /v1/ai/drafts/receipt", s.requireAuth(s.handleAIDraftReceiptGrounded))
+	s.Mux.HandleFunc("POST /v1/ai/drafts/sales-order", s.requireAuth(requireRoles(rolesCustomers, s.handleAIDraftOrderGrounded)))
+	s.Mux.HandleFunc("POST /v1/ai/drafts/receipt", s.requireAuth(requireRoles(rolesCustomers, s.handleAIDraftReceiptGrounded)))
 	s.Mux.HandleFunc("GET /v1/ai/proposals", s.requireAuth(requireBackOfficeOrSync(s.handleAIProposals)))
 	s.Mux.HandleFunc("POST /v1/ai/proposals/{id}/commit", s.requireAuth(requireBackOfficeOrSync(s.handleCommitAIProposal)))
-	s.Mux.HandleFunc("GET /v1/ai/growth-suggestions", s.requireAuth(s.handleAIGrowthSuggestions))
+	s.Mux.HandleFunc("GET /v1/ai/growth-suggestions", s.requireAuth(requireRoles(rolesCustomers, s.handleAIGrowthSuggestions)))
 	s.Mux.HandleFunc("POST /v1/ai/sync-triage", s.requireAuth(requireSyncManager(s.handleAISyncTriage)))
-	s.Mux.HandleFunc("POST /v1/ai/analytics/query", s.requireAuth(s.handleAIAnalyticsQuery))
+	s.Mux.HandleFunc("POST /v1/ai/analytics/query", s.requireAuth(requireRoles(rolesCustomers, s.handleAIAnalyticsQuery)))
 	s.Mux.HandleFunc("GET /v1/ai/usage", s.requireAuth(requireRoles(rolesManagers, s.handleAIUsage)))
 }
 
@@ -941,16 +941,7 @@ func (s *Server) handleUploadLicense(w http.ResponseWriter, r *http.Request, cla
 	})
 }
 
-func (s *Server) validateAgentToken(r *http.Request) bool {
-	_, ok := s.resolveAgentCompany(r, "")
-	return ok
-}
-
 func (s *Server) handleSyncHeartbeat(w http.ResponseWriter, r *http.Request) {
-	if !s.validateAgentToken(r) {
-		writeError(w, http.StatusUnauthorized, "invalid agent token")
-		return
-	}
 	var hb struct {
 		CompanyID   string `json:"company_id"`
 		CompanyGUID string `json:"company_guid"`
@@ -961,9 +952,13 @@ func (s *Server) handleSyncHeartbeat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid heartbeat payload")
 		return
 	}
-	if hb.CompanyID == "" {
-		hb.CompanyID = "00000000-0000-0000-0000-000000000001"
+	// The key decides the company: a key from one company cannot move another's position.
+	companyID, ok := s.resolveAgentCompany(r, hb.CompanyID)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "invalid agent token")
+		return
 	}
+	hb.CompanyID = companyID
 	var latest int64
 	err := s.Store.WithTenantTx(r.Context(), hb.CompanyID, func(tx pgx.Tx) error {
 		return tx.QueryRow(r.Context(), `
@@ -983,19 +978,8 @@ func (s *Server) handleSyncHeartbeat(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleIdempotentVoucherSync(w http.ResponseWriter, r *http.Request) {
-	// Accepts either an AGENT_LAN bearer token or an authenticated user JWT.
-	companyID := "00000000-0000-0000-0000-000000000001"
-	var actorUserID string
-	if !s.validateAgentToken(r) {
-		claims, err := s.Auth.AuthenticateRequest(r)
-		if err != nil {
-			writeError(w, http.StatusUnauthorized, "unauthorized")
-			return
-		}
-		companyID = claims.CompanyID
-		actorUserID = claims.UserID
-	}
-
+	// Accepts either a connector key (for the company it belongs to) or a person's sign-in.
+	var companyID, actorUserID string
 	var v struct {
 		CompanyID     string         `json:"company_id"`
 		AppSyncTxnID  string         `json:"app_sync_txn_id"`
@@ -1010,8 +994,16 @@ func (s *Server) handleIdempotentVoucherSync(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "invalid voucher json")
 		return
 	}
-	if v.CompanyID != "" && actorUserID == "" {
-		companyID = v.CompanyID
+	if id, ok := s.resolveAgentCompany(r, v.CompanyID); ok {
+		companyID = id
+	} else {
+		claims, err := s.Auth.AuthenticateRequest(r)
+		if err != nil {
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		companyID = claims.CompanyID
+		actorUserID = claims.UserID
 	}
 	txnID := strings.TrimSpace(v.AppSyncTxnID)
 	if txnID == "" {

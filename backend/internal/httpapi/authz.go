@@ -29,6 +29,8 @@ var (
 	rolesDelivery  = []string{RoleAdmin, RoleSalesMgr, RoleDeliveryExec, RoleWarehouse}
 	rolesBackOffice = []string{RoleAdmin, RoleSalesMgr, RoleAccountant}
 	rolesMasterSync = []string{RoleAdmin, RoleSalesMgr, RoleAccountant, RoleWarehouse}
+	// The company activity log: managers, and platform staff for the platform's own log.
+	rolesAuditReaders = []string{RoleAdmin, RoleSalesMgr, "SUPER_ADMIN", "PLATFORM_ADMIN"}
 )
 
 // requireRoles wraps a handler so only the listed tenant roles reach it.
