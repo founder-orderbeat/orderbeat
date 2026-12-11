@@ -114,7 +114,7 @@ export default function OpsOverviewPage() {
           body: JSON.stringify({
             title: `Territory Performance (${routeRows.length} areas)`,
             chart_type: "BAR",
-            summary_text: `Committed Orders ${fmtINR(summary.committed_order_total)} · Receipts ${fmtINR(summary.receipt_total)}`,
+            summary_text: `Sales ${fmtINR(summary.committed_order_total)} · Receipts ${fmtINR(summary.receipt_total)}`,
           }),
         },
         session.access_token
@@ -200,7 +200,7 @@ export default function OpsOverviewPage() {
 
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-            <div className="text-[13px] text-slate-500">Orders booked</div>
+            <div className="text-[13px] text-slate-500">Sales, less credit notes</div>
             <div className="tabular-nums mt-2 text-2xl font-bold text-slate-900">
               {fmtINR(summary?.committed_order_total ?? 0)}
             </div>

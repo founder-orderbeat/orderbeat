@@ -115,7 +115,11 @@ func TestInvoicesMadeInOrderBeat(t *testing.T) {
 	acc.must(t, []int{400}, "POST", noteURL, map[string]any{})
 	acc.must(t, []int{409}, "POST", noteURL, map[string]any{"reason": "x", "lines": []map[string]any{{"line_no": 1, "qty": qty}}})
 	acc.must(t, []int{404}, "POST", "/v1/invoices/"+first+"/credit-note", note)
+	beforeNote := sales()
 	cn := acc.must(t, []int{201}, "POST", noteURL, note).m(t)
+	if got := sales(); !near(got, beforeNote-num(cn, "net_amount")) {
+		t.Errorf("a credit note of %v took sales from %v to %v", cn["net_amount"], beforeNote, got)
+	}
 	if again := acc.must(t, []int{201}, "POST", noteURL, note).m(t); str(again, "credit_note_id") != str(cn, "credit_note_id") {
 		t.Errorf("a repeated request made a second credit note")
 	}

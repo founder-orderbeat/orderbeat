@@ -112,11 +112,10 @@ func (s *Server) handleTargets(w http.ResponseWriter, r *http.Request, claims *a
 			SELECT u.id::text, u.full_name, u.role,
 			       COALESCE(st.revenue_target, 0)::float8,
 			       COALESCE((
-			           SELECT SUM(v.net_amount)::float8
+			           SELECT SUM(`+netSalesSQL+`)::float8
 			           FROM vouchers v
 			           WHERE v.company_id = u.company_id
 			             AND v.created_by = u.id
-			             AND `+salesValueSQL+`
 			             AND v.workflow_state = 'COMMITTED'
 			             AND TO_CHAR(v.voucher_date, 'YYYY-MM') = $2
 			       ), 0)::float8 AS achieved_rev,

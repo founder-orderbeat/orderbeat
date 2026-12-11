@@ -193,6 +193,18 @@ func saveTallyVoucher(ctx context.Context, tx pgx.Tx, companyID, vType, id strin
 		}
 	}
 
+	if vType == "CREDIT_NOTE" && partyID != nil { // comes off the sales of whoever looks after the customer
+		if _, err := tx.Exec(ctx, `
+			UPDATE vouchers SET credited_user_id = COALESCE(credited_user_id, x.rep), created_by = COALESCE(created_by, x.rep)
+			FROM (SELECT COALESCE(NULLIF($2,'')::uuid, (
+				SELECT COALESCE(o.credited_user_id, o.created_by) FROM vouchers o
+				WHERE o.party_id = $3 AND o.voucher_type = 'SALES_ORDER' ORDER BY o.voucher_date DESC, o.created_at DESC LIMIT 1)) AS rep) x
+			WHERE vouchers.id = $1
+		`, id, partyOwnerRep(ctx, tx, *partyID), *partyID); err != nil {
+			return "", err
+		}
+	}
+
 	if _, err := tx.Exec(ctx, `DELETE FROM voucher_lines WHERE voucher_id = $1`, id); err != nil {
 		return "", err
 	}

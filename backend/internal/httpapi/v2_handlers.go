@@ -285,6 +285,9 @@ func (s *Server) handleOutletHealth(w http.ResponseWriter, r *http.Request, clai
 				SELECT party_id, voucher_date AS d, net_amount::float8 AS v FROM vouchers
 				WHERE voucher_type = 'SALES_ORDER' AND workflow_state NOT IN ('CANCELLED','DRAFT') AND voucher_date >= CURRENT_DATE - ($1::int * 14)
 				UNION ALL
+				SELECT party_id, voucher_date, -net_amount::float8 FROM vouchers
+				WHERE voucher_type = 'CREDIT_NOTE' AND workflow_state = 'COMMITTED' AND voucher_date >= CURRENT_DATE - ($1::int * 14)
+				UNION ALL
 				SELECT sh.party_id, sh.voucher_date, sh.amount::float8 FROM sales_history sh
 				WHERE sh.party_id IS NOT NULL AND sh.voucher_date >= CURRENT_DATE - ($1::int * 14)
 				  AND sh.voucher_date < COALESCE((SELECT min(voucher_date) FROM vouchers v WHERE v.party_id = sh.party_id AND v.voucher_type = 'SALES_ORDER'), DATE '9999-12-31')

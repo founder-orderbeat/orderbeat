@@ -51,7 +51,9 @@ func computeKPIs(ctx context.Context, tx pgx.Tx, companyID string, userIDs []str
 			  AND v.voucher_date BETWEEN $2::date AND $3::date
 		)
 		SELECT u.id::text,
-		       COALESCE((SELECT SUM(net_amount) FROM ord WHERE ord.uid = u.id), 0)::float8,
+		       (COALESCE((SELECT SUM(net_amount) FROM ord WHERE ord.uid = u.id), 0)
+		        - COALESCE((SELECT SUM(c.net_amount) FROM vouchers c WHERE c.voucher_type = 'CREDIT_NOTE' AND c.workflow_state = 'COMMITTED'
+		                    AND COALESCE(c.credited_user_id, c.created_by) = u.id AND c.voucher_date BETWEEN $2::date AND $3::date), 0))::float8,
 		       (SELECT count(*) FROM ord WHERE ord.uid = u.id)::float8,
 		       COALESCE((SELECT count(*)::float8 FROM voucher_lines vl JOIN ord ON ord.id = vl.voucher_id WHERE ord.uid = u.id)
 		                / NULLIF((SELECT count(*) FROM ord WHERE ord.uid = u.id), 0), 0)::float8,

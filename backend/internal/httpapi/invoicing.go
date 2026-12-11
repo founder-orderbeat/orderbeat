@@ -94,6 +94,10 @@ func (i invoicing) mayBill(role string) bool {
 // that bills an order is the same sale as the order.
 const salesValueSQL = `(v.voucher_type = 'SALES_ORDER' OR (v.voucher_type = 'SALES_INVOICE' AND v.order_id IS NULL))`
 
+// netSalesSQL is what a voucher (alias v) adds to sales: credit notes take
+// their amount off, anything that is not a sale adds nothing.
+const netSalesSQL = `(CASE WHEN ` + salesValueSQL + ` THEN v.net_amount WHEN v.voucher_type = 'CREDIT_NOTE' THEN -v.net_amount ELSE 0 END)`
+
 // lineQtySQL is a line's quantity in base units (aliases vl, si).
 const lineQtySQL = `COALESCE(vl.qty_base, vl.boxes * GREATEST(si.box_qty,1) + vl.loose_pcs)`
 

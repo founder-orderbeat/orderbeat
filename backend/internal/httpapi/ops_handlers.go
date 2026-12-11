@@ -1363,11 +1363,11 @@ func (s *Server) handleAnalyticsSummary(w http.ResponseWriter, r *http.Request, 
 		// Vouchers are attributed to the user who created them; non-admins only see their scope.
 		if err := tx.QueryRow(r.Context(), `
 			SELECT
-			  COALESCE(SUM(net_amount) FILTER (WHERE voucher_type = 'SALES_ORDER' AND workflow_state = 'COMMITTED'), 0)::float8,
+			  COALESCE(SUM(`+netSalesSQL+`) FILTER (WHERE workflow_state = 'COMMITTED'), 0)::float8,
 			  COALESCE(SUM(net_amount) FILTER (WHERE voucher_type = 'RECEIPT' AND workflow_state = 'COMMITTED'), 0)::float8,
 			  COUNT(*) FILTER (WHERE workflow_state = 'COMMITTED'),
 			  COUNT(*) FILTER (WHERE workflow_state IN ('DRAFT','PENDING_APPROVAL'))
-			FROM vouchers
+			FROM vouchers v
 			WHERE ($1::text[] IS NULL OR created_by::text = ANY($1::text[]))
 		`, scope.Arg()).Scan(&orderTotal, &receiptTotal, &committedCount, &draftCount); err != nil {
 			return err

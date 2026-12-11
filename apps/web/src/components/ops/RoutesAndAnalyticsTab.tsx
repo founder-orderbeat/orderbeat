@@ -480,7 +480,7 @@ export function AnalyticsTab({
       {summary && (
         <div className="grid gap-3 sm:grid-cols-4">
           <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <div className="text-xs text-slate-500">Committed Orders</div>
+            <div className="text-xs text-slate-500">Sales, less credit notes</div>
             <div className="tabular-nums mt-1 text-xl font-bold text-brand-navy">{fmtINR(summary.committed_order_total)}</div>
             <div className="mt-1 text-xs text-slate-400">{summary.committed_vouchers} committed · {summary.draft_or_pending} draft excluded</div>
           </div>

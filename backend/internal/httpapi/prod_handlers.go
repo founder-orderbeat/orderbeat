@@ -274,7 +274,7 @@ func (s *Server) handleAnalyticsRoutes(w http.ResponseWriter, r *http.Request, c
 		}
 		rows, err := tx.Query(r.Context(), `
 			SELECT p.area_name, p.city_name,
-			       COALESCE(SUM(CASE WHEN `+salesValueSQL+` AND v.workflow_state = 'COMMITTED' THEN v.net_amount ELSE 0 END), 0) AS committed_sales,
+			       COALESCE(SUM(`+netSalesSQL+`) FILTER (WHERE v.workflow_state = 'COMMITTED'), 0) AS committed_sales,
 			       COALESCE(SUM(CASE WHEN v.voucher_type = 'RECEIPT' AND v.workflow_state = 'COMMITTED' THEN v.net_amount ELSE 0 END), 0) AS collections,
 			       COALESCE(MAX(area_dues.total_due), 0) AS open_due,
 			       COUNT(CASE WHEN v.voucher_type = 'SALES_ORDER' AND v.workflow_state = 'COMMITTED' THEN 1 END)::int AS order_count
@@ -340,7 +340,7 @@ func (s *Server) handleAnalyticsTimeseries(w http.ResponseWriter, r *http.Reques
 				SELECT generate_series(CURRENT_DATE - ($1::int - 1), CURRENT_DATE, INTERVAL '1 day')::date AS d
 			)
 			SELECT day.d::text,
-			       COALESCE(SUM(v.net_amount) FILTER (WHERE `+salesValueSQL+`), 0)::float8,
+			       COALESCE(SUM(`+netSalesSQL+`), 0)::float8,
 			       COALESCE(SUM(v.net_amount) FILTER (WHERE v.voucher_type = 'RECEIPT'), 0)::float8
 			FROM day
 			LEFT JOIN vouchers v
