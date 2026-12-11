@@ -185,20 +185,6 @@ export function DirectoryTab({
     }
   }
 
-  async function handleIrnAction(id: string) {
-    try {
-      const res = await apiFetch<{ irn_status: string }>(
-        `/v1/invoices/${id}/irn-cancel`,
-        { method: "POST" },
-        token
-      );
-      onToast(`Invoice IRN updated: ${res.irn_status}`);
-      onRefresh();
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : "IRN action failed");
-    }
-  }
-
   const q = search.toLowerCase();
   const isTxTab = subTab === "orders" || subTab === "invoices" || subTab === "receipts";
   const activeVouchers =
@@ -389,11 +375,6 @@ export function DirectoryTab({
                               <PauseCircle className="h-3 w-3" /> Hold
                             </button>
                           </>
-                        )}
-                        {v.voucher_type === "SALES_INVOICE" && (
-                          <button onClick={() => handleIrnAction(v.id)} className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-800">
-                            Cancel IRN / CN
-                          </button>
                         )}
                       </div>
                     </td>

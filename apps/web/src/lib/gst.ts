@@ -17,7 +17,7 @@ export const GST_STATES: [string, string][] = [
 export const stateName = (code?: string) => GST_STATES.find(([c]) => c === code)?.[1] || code || "";
 
 /** The GST slabs offered first; any rate from 0 to 40 is accepted. */
-export const GST_RATES = [0, 5, 12, 18, 28];
+export const GST_RATES = [0, 5, 12, 18, 28, 40];
 
 export const REG_TYPES: [string, string][] = [
   ["REGULAR", "Regular"],
