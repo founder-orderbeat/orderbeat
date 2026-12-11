@@ -148,6 +148,7 @@ export function DirectoryPage({
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
             <DirectoryTab
               token={session.access_token}
+              loadFailed={Boolean(loadError)}
               parties={parties}
               items={items}
               batches={batches}

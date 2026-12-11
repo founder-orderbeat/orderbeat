@@ -9,6 +9,8 @@ import { useAuth } from "@/lib/auth-context";
 
 interface Props {
   token: string;
+  /** The list could not be loaded: say so instead of "No … yet". */
+  loadFailed?: boolean;
   parties: Party[];
   items: StockItem[];
   batches: StockBatch[];
@@ -34,6 +36,7 @@ export type DirTab = "parties" | "items" | "orders" | "invoices" | "receipts";
 
 export function DirectoryTab({
   token,
+  loadFailed,
   parties,
   items,
   batches,
@@ -429,7 +432,7 @@ export function DirectoryTab({
             </thead>
             <tbody className="divide-y divide-slate-100">
               {activeVouchers.length === 0 && (
-                <tr><td colSpan={8} className="px-3 py-6 text-center text-slate-500">{subTab === "receipts" ? "No payments yet. Record one, or they arrive from Tally once it is connected." : subTab === "invoices" ? "No invoices yet. They arrive from Tally once it is connected." : "No orders yet. Create one with New order, or connect Tally to bring yours in."}</td></tr>
+                <tr><td colSpan={8} className="px-3 py-6 text-center text-slate-500">{loadFailed ? "Could not load this list. Use Retry above." : subTab === "receipts" ? "No payments yet. Record one, or they arrive from Tally once it is connected." : subTab === "invoices" ? "No invoices yet. They arrive from Tally once it is connected." : "No orders yet. Create one with New order, or connect Tally to bring yours in."}</td></tr>
               )}
               {activeVouchers
                 .filter((v) => !q || v.voucher_number.toLowerCase().includes(q) || (v.party_name || "").toLowerCase().includes(q))
@@ -522,7 +525,7 @@ export function DirectoryTab({
             </thead>
             <tbody className="divide-y divide-slate-100">
               {parties.length === 0 && (
-                <tr><td colSpan={6} className="px-3 py-6 text-center text-slate-500">No customers yet. Add one with New customer, or connect Tally to bring in your ledgers.</td></tr>
+                <tr><td colSpan={6} className="px-3 py-6 text-center text-slate-500">{loadFailed ? "Could not load this list. Use Retry above." : "No customers yet. Add one with New customer, or connect Tally to bring in your ledgers."}</td></tr>
               )}
               {parties
                 .filter((p) => !q || p.name.toLowerCase().includes(q) || p.area_name.toLowerCase().includes(q))
@@ -590,7 +593,7 @@ export function DirectoryTab({
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {items.length === 0 && (
-                  <tr><td colSpan={4} className="px-3 py-6 text-center text-slate-500">No items yet. Add one with New item, or connect Tally to bring in your stock items.</td></tr>
+                  <tr><td colSpan={4} className="px-3 py-6 text-center text-slate-500">{loadFailed ? "Could not load this list. Use Retry above." : "No items yet. Add one with New item, or connect Tally to bring in your stock items."}</td></tr>
                 )}
                 {items.filter((it) => !q || it.name.toLowerCase().includes(q) || it.sku.toLowerCase().includes(q)).map((it) => (
                   <tr
