@@ -495,7 +495,18 @@ func (s *Server) handleSyncBootstrap(w http.ResponseWriter, r *http.Request, cla
 			sRows.Close()
 		}
 
+		allFields, err := loadOrderFields(r.Context(), tx)
+		if err != nil {
+			return err
+		}
+		inv, err := loadInvoicing(r.Context(), tx, claims.CompanyID)
+		if err != nil {
+			return err
+		}
+
 		payload = map[string]any{
+			"order_fields":              orderFieldsFor(allFields, claims.Role),
+			"can_bill":                  inv.mayBill(claims.Role),
 			"company_state_code":        compState,
 			"geofence_radius_m":         geofenceM,
 			"require_shop_closed_photo": reqPhoto,

@@ -264,3 +264,24 @@ duplicates), then Invoice settings > In OrderBeat.
 - [ ] The main godown is called "Main Location"; if it was renamed, note what Tally says
 - [ ] A customer's state in Tally arrives in OrderBeat
 - [ ] Ordinary Tally sales do not appear as orders in OrderBeat
+
+## Reading from Tally: check in a real Tally (LAN connector)
+- [ ] First connection reads every customer under Sundry Debtors and every item, without Tally hanging
+- [ ] Vouchers read include those outside the period shown in Tally (Alt+F2); if not, the request needs SVFROMDATE/SVTODATE
+- [ ] A customer who owes shows a positive balance due; one in credit a negative one
+- [ ] Stock matches Tally, for a compound unit and for negative stock
+- [ ] HSN, GST rate, price and mobile number arrive
+- [ ] An invoice made in Tally against an OrderBeat order marks it billed; cancelling it there reopens the order
+- [ ] Deleting a voucher in Tally: OrderBeat cannot see this and keeps showing it
+- [ ] An order or invoice from OrderBeat does not come back as a second one
+
+## Credit notes: check in a real Tally
+- [ ] Arrives under "Credit Note", numbering set to Manual, against the right invoice; stock and balance go back up/down
+
+## Files: check in a real Tally
+- [ ] `agent-lan export` file imports under Import > Transactions / Masters (orders and new customers in one file)
+- [ ] Importing the same file twice does not make two orders
+- [ ] `agent-lan import` reads Tally's own XML export of masters and of transactions
+
+## Phone app: needs a new build
+- [ ] Order fields show and save, online and offline; "Confirm and make invoice"

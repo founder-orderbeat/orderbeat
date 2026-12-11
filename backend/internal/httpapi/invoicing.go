@@ -723,13 +723,19 @@ func voucherBilling(ctx context.Context, tx pgx.Tx, claims *auth.Claims, id stri
 	var billing, orderNo, reason, sync string
 	var closed, madeHere bool
 	var created time.Time
+	var extra []byte
 	if err := tx.QueryRow(ctx, `
-		SELECT `+orderBillingSQL+`, COALESCE(o.voucher_number,''), COALESCE(v.cancelled_reason,''), `+madeHereSQL+`, v.sync_status, v.billing_closed, v.created_at
+		SELECT `+orderBillingSQL+`, COALESCE(o.voucher_number,''), COALESCE(v.cancelled_reason,''), `+madeHereSQL+`, v.sync_status, v.billing_closed, v.created_at,
+			CASE WHEN v.voucher_type = 'SALES_INVOICE' THEN COALESCE(o.extra_fields, v.extra_fields) ELSE v.extra_fields END
 		FROM vouchers v LEFT JOIN vouchers o ON o.id = v.order_id WHERE v.id::text = $1
-	`, id).Scan(&billing, &orderNo, &reason, &madeHere, &sync, &closed, &created); err != nil {
+	`, id).Scan(&billing, &orderNo, &reason, &madeHere, &sync, &closed, &created, &extra); err != nil {
 		return nil, err
 	}
-	return map[string]any{"billing": billing, "billing_closed": closed, "order_number": orderNo, "made_here": madeHere, "cancelled_reason": reason,
+	fields, err := viewOrderFields(ctx, tx, claims.Role, extra)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"fields": fields, "billing": billing, "billing_closed": closed, "order_number": orderNo, "made_here": madeHere, "cancelled_reason": reason,
 		"check_tally_billing": mayBeBilledInTally(inv, sync, created)}, nil
 }
 

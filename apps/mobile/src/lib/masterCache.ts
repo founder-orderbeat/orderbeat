@@ -1,3 +1,4 @@
+import type { OrderField } from "../components/OrderFields";
 import type { RepPlan } from "./plan";
 import * as SQLite from "expo-sqlite";
 
@@ -52,6 +53,9 @@ export interface BootstrapBundle {
   /** price list -> sku -> rate (per rate unit) and discount. */
   price_lists?: Record<string, Record<string, { rate: number; discount_pct: number }>>;
   plan?: RepPlan | null;
+  /** The company's own order fields, and whether this person may make invoices. */
+  order_fields?: OrderField[];
+  can_bill?: boolean;
 }
 
 export class SQLiteMasterCache {

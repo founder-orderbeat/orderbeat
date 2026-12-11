@@ -117,9 +117,10 @@ func (s *Server) handleReplaceOrder(w http.ResponseWriter, r *http.Request, clai
 		writeError(w, http.StatusBadRequest, "lines required")
 		return
 	}
-	var partyID string
+	var partyID, oldState, oldSync string
+	var oldFields []byte
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(r.Context(), `SELECT party_id::text FROM vouchers WHERE id = $1`, id).Scan(&partyID); err != nil {
+		if err := tx.QueryRow(r.Context(), `SELECT party_id::text, workflow_state, sync_status, extra_fields FROM vouchers WHERE id = $1`, id).Scan(&partyID, &oldState, &oldSync, &oldFields); err != nil {
 			return fmt.Errorf("order not found")
 		}
 		return cancelOrderTx(r.Context(), tx, claims, id, "edited: "+in.Reason)
@@ -128,14 +129,14 @@ func (s *Server) handleReplaceOrder(w http.ResponseWriter, r *http.Request, clai
 		s.clientError(w, r, http.StatusConflict, err)
 		return
 	}
-	body, _ := json.Marshal(map[string]any{"party_id": partyID, "lines": in.Lines, "app_sync_txn_id": "edit-" + id[:8] + "-" + uuid.NewString()[:8]})
-	req := httptest.NewRequest(http.MethodPost, "/v1/orders", bytes.NewReader(body)).WithContext(r.Context())
+	body, _ := json.Marshal(map[string]any{"party_id": partyID, "lines": in.Lines, "fields": json.RawMessage(oldFields), "app_sync_txn_id": "edit-" + id[:8] + "-" + uuid.NewString()[:8]})
+	req := httptest.NewRequest(http.MethodPost, "/v1/orders", bytes.NewReader(body)).WithContext(trustOrderFields(r.Context()))
 	rec := httptest.NewRecorder()
 	s.handleCreateOrder(rec, req, claims)
 	if rec.Code != http.StatusCreated {
 		// Put the old order back if the new one could not be placed.
 		_ = s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
-			_, err := tx.Exec(r.Context(), `UPDATE vouchers SET workflow_state = 'COMMITTED', sync_status = 'QUEUED_OUTBOX', delivery_status = 'PENDING', cancelled_reason = NULL WHERE id = $1`, id)
+			_, err := tx.Exec(r.Context(), `UPDATE vouchers SET workflow_state = $2, sync_status = $3, delivery_status = 'PENDING', cancelled_reason = NULL WHERE id = $1`, id, oldState, oldSync)
 			return err
 		})
 	}

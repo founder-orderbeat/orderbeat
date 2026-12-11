@@ -92,6 +92,7 @@ const OPS_NAV_ITEMS: OpsNavItem[] = [
   { group: "Tally", href: "/ops/invoicing", label: "Invoice settings", icon: Receipt, roles: ["ADMIN"] },
   { group: "Tally", href: "/admin?tab=sync", label: "Tally settings", icon: Sliders, roles: [], requireSyncPerm: true, hideForRoles: ["ADMIN"], featureFlag: "tally_sync" },
   { group: "Insights", href: "/ops/ai", label: "AI assistant", icon: Sparkles, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP"], featureFlag: "ai_copilot" },
+  { group: "Settings", href: "/ops/order-fields", label: "Order fields", icon: ListChecks, roles: ["ADMIN"] },
   { group: "Settings", href: "/admin", label: "Settings", icon: ShieldCheck, roles: ["ADMIN"] },
 ];
 

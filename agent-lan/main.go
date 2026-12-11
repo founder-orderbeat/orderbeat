@@ -494,21 +494,24 @@ func pullTallyDeltas(cfg Config, watermarks map[string]int64, alterID *int64, ma
 				if debtorsOnly(syncCfg.IncludedGroups.Ledger) == "" && !matchesIncludedGroup(l.Parent, syncCfg.IncludedGroups.Ledger) {
 					continue
 				}
+				snap := map[string]any{
+					"name":         l.Name,
+					"parent":       l.Parent,
+					"phone":        l.phone(),
+					"gstin":        l.gstin(),
+					"state_name":   l.state(),
+					"credit_limit": math.Abs(TallyNumber(l.CreditLimit)),
+					"fields":       extraValues(tf.Fields, "CUSTOMER", l.Rest),
+				}
+				if l.ClosingBalance != nil {
+					snap["closing_balance"] = TallyAmount(*l.ClosingBalance)
+				}
 				batch = append(batch, map[string]any{
 					"company_id":      cfg.CompanyID,
 					"stream_name":     "LEDGER_PARTY",
 					"tally_remote_id": l.GUID,
 					"tally_alter_id":  l.AlterID,
-					"tally_snapshot": map[string]any{
-						"name":            l.Name,
-						"parent":          l.Parent,
-						"phone":           l.phone(),
-						"gstin":           l.gstin(),
-						"state_name":      l.state(),
-						"credit_limit":    math.Abs(TallyNumber(l.CreditLimit)),
-						"closing_balance": TallyAmount(l.ClosingBalance),
-						"fields":          extraValues(tf.Fields, "CUSTOMER", l.Rest),
-					},
+					"tally_snapshot":  snap,
 				})
 			}
 			sent, stop := postMasterBatches(cfg, batch)
@@ -631,6 +634,12 @@ func main() {
 	cfg := loadConfig()
 	if err := validateConfig(cfg); err != nil {
 		log.Fatalf("[AGENT_LAN] invalid configuration: %v", err)
+	}
+	if len(os.Args) > 1 {
+		if err := runFileCommand(cfg, os.Args[1:]); err != nil {
+			log.Fatalf("[AGENT_LAN] %v", err)
+		}
+		return
 	}
 	var alterID int64
 	if wm := fetchWatermarks(cfg); wm != nil {

@@ -27,42 +27,51 @@ TallyPrime yet; see [MANUAL_TEST_BACKLOG.md](MANUAL_TEST_BACKLOG.md).
 ### Fixes
 - [x] Customers read from Tally were all saved as Karnataka, which charged the wrong GST
 - [x] Every Tally voucher was read in as a sales order; now only sales orders are
+- [x] Orders read from Tally had no customer or date
+- [x] Balance due: read every five minutes, with the right sign
+- [x] A price like `10.00/Pcs` made the connector skip that batch of items
+- [x] HSN code, GST rate and mobile number are read wherever Tally keeps them
+- [x] A newly connected company missed older Tally records, and items outside "Finished Goods"
+- [x] An edited order that could not be placed again was put back as approved, even if it had been waiting for approval
 
-## Bugs still to fix
-- [ ] Orders read from Tally by the LAN connector have no customer or date
-- [ ] Balance due is updated only when the customer is edited in Tally, and its sign may be reversed
-- [ ] A price written like `10.00/Pcs` makes the connector skip that batch of items
-- [ ] HSN code, GST rate and mobile number may be missed, depending on where Tally keeps them
+### Reading from Tally (connector)
+- [x] Invoices, payments and credit notes made in Tally; their orders show as billed (or part billed)
+- [x] Stock. Available = Tally stock − orders of the last 30 days not yet billed − OrderBeat invoices not yet in Tally. Shown as information; it does not block an order
+- [x] More fields to switch on: landline, country, price level, opening balance, notes; description, opening stock and rate
+
+### Credit notes
+- [x] Take back all or part of an invoice made in OrderBeat; goes to Tally against that invoice
+
+### Order fields
+- [x] A company's own fields on orders: text, number, date, yes/no or a list; required; hidden from salespeople; printed
+- [x] Rules without code: send for approval, or refuse the order, when a field has a value or is above a number
+- [x] On the web and the phone; shown on the order's invoice too
+
+### Phone app
+- [x] "Confirm and make invoice", when the company allows it (needs a new build of the app)
+
+### Connecting to Tally
+- [x] File export and import, for customers who allow neither a port nor an add-on
+- [x] Set-up guide: [TALLY_SETUP.md](TALLY_SETUP.md)
 
 ## Later
 
 ### Invoices
 - [ ] Third choice, **Both**: invoices in Tally and in OrderBeat. OrderBeat checks with Tally before billing ("Waiting for Tally"). Add it to `invoicePlaces` in `backend/internal/httpapi/invoicing.go`
-- [ ] Read invoices and payments made in Tally, and mark the orders billed
-- [ ] Credit notes
-- [ ] E-invoice (IRN) and e-way bill
-- [ ] OrderBeat invoices for companies that sync through the add-on
-- [ ] Make invoices in the phone app
+- [ ] E-invoice (IRN) and e-way bill: needs an account with a GST Suvidha Provider (GSP)
+- [ ] OrderBeat invoices for companies that sync through the add-on: needs a real Tally to build against
+- [ ] Reports that take credit notes off sales
 
 ### Stock
-- [ ] Stock from Tally. Available = Tally stock − orders not yet billed − OrderBeat invoices not yet in Tally
 - [ ] Batches and godowns
 
-### More data from Tally
-- [ ] Customers: address, PIN, state, country, contact, phone, email, GST details, price level, opening and closing balance, credit limit and days
-- [ ] Items: description, units, cost, price, MRP, price lists, GST and HSN, opening and closing stock, opening rate, batches
-- [ ] Invoices and payments: number, date, due date, customer, amount, narration, type
-- [ ] Groups, voucher types and the stock summary
+### Data from Tally
+- [ ] Customer's address from Tally; price lists; rates by date
 
 ### Fields
 - [ ] "Find fields" also lists Tally's standard fields, to pick from
-- [ ] Fields on orders, order lines, invoices and payments (such as Vehicle No)
-- [ ] Field types (text, number, date, yes/no, list), required fields, and who may fill them in
-- [ ] Show a field in lists, in the phone app and on printed orders
-- [ ] What a field does, without code: show, fill in, use as a discount, warn or block an order, send for approval
+- [ ] Order fields sent to and from Tally; fields on order lines and payments
+- [ ] Types and required for customer and item fields
+- [ ] Use a field as a discount, or to fill in another
 - [ ] A review screen when both sides changed the same field
 - [ ] Custom fields through the add-on
-
-### Connecting to Tally
-- [ ] File export and import, for customers who allow neither a port nor an add-on
-- [ ] Set-up guide: connector on the Tally PC, port 9000 closed to other computers

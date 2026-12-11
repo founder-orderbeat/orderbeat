@@ -244,7 +244,7 @@ func (s *Server) handlePublicReorderSubmit(w http.ResponseWriter, r *http.Reques
 		"lines":           lines,
 	})
 	// Reuse the one order path so pricing, schemes, credit gate and outbox match.
-	req := httptest.NewRequest(http.MethodPost, "/v1/orders", bytes.NewReader(body)).WithContext(r.Context())
+	req := httptest.NewRequest(http.MethodPost, "/v1/orders", bytes.NewReader(body)).WithContext(trustOrderFields(r.Context()))
 	rec := httptest.NewRecorder()
 	s.handleCreateOrder(rec, req, &auth.Claims{CompanyID: companyID, UserID: rep, Role: RoleFieldRep})
 	if rec.Code == http.StatusCreated {

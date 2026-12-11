@@ -415,6 +415,8 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 		DeliveryDate string `json:"delivery_date,omitempty"`
 		DeliveryNote string `json:"delivery_note,omitempty"`
 		CustomerPO   string `json:"customer_po,omitempty"`
+		// Order fields (031): field id -> value.
+		Fields map[string]string `json:"fields,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -530,6 +532,13 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 				}
 			}
 
+			fieldValues, heldBy, err := orderFieldValues(r.Context(), tx, claims.Role, in.Fields)
+			if err != nil {
+				if st := orderFieldError(err); st != 0 {
+					httpStatus = st
+				}
+				return err
+			}
 			voucherID := uuid.NewString()
 			voucherNum, err := db.NextVoucherNumber(r.Context(), tx, claims.CompanyID, "SO", time.Now())
 			if err != nil {
@@ -752,6 +761,10 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 				needApproval = true
 				reasonCodes = append(reasonCodes, "DISCOUNT_ABOVE_LIMIT")
 			}
+			if len(heldBy) > 0 {
+				needApproval = true
+				reasonCodes = append(reasonCodes, "ORDER_FIELD_RULE")
+			}
 			marginPct := -1.0
 			if allCosted && costedPaise > 0 {
 				marginPct = float64(costedPaise-costPaise) / float64(costedPaise) * 100
@@ -769,14 +782,14 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 				id, company_id, app_sync_txn_id, voucher_type, voucher_number, voucher_date, party_id,
 				workflow_state, sync_status, origin_mode, rule_reason_codes,
 				gross_amount, tax_amount, net_amount, created_by, source_prompt, request_hash, credited_user_id,
-				delivery_date, delivery_note, customer_po
+				delivery_date, delivery_note, customer_po, extra_fields
 			) VALUES ($1,$2,$3,'SALES_ORDER',$4,$5::date,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14,NULLIF($15,''),$16,$17,
-				NULLIF($18,'')::date, NULLIF($19,''), NULLIF($20,''))
+				NULLIF($18,'')::date, NULLIF($19,''), NULLIF($20,''), $21::jsonb)
 		`, voucherID, claims.CompanyID, in.AppSyncTxnID, voucherNum, in.VoucherDate, in.PartyID,
 				workflowState, syncStatus, in.OriginMode, string(rcJSON),
 				totalGross, totalTax, totalNet, claims.UserID, in.SourcePrompt, reqHash,
 				creditedRep(r.Context(), tx, claims.UserID, in.PartyID, time.Now()),
-				in.DeliveryDate, in.DeliveryNote, in.CustomerPO)
+				in.DeliveryDate, in.DeliveryNote, in.CustomerPO, string(fieldValues))
 			if err != nil {
 				return err
 			}

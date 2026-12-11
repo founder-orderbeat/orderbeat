@@ -26,6 +26,7 @@ const STRINGS = {
   save: { en: "Save", hi: "सेव करें" },
   searchItems: { en: "Search item (e.g. tata tea 500)", hi: "सामान खोजें (जैसे tata tea 500)" },
   confirmOrder: { en: "Confirm Order", hi: "ऑर्डर पक्का करें" },
+  confirmAndInvoice: { en: "Confirm and make invoice", hi: "पक्का करें और बिल बनाएँ" },
   total: { en: "Total", hi: "कुल" },
   cartEmpty: { en: "Add at least one item to the order.", hi: "ऑर्डर में कम से कम एक सामान जोड़ें।" },
   orderQueued: { en: "Offline: order saved and will be sent when online.", hi: "ऑफ़लाइन: ऑर्डर सेव हुआ, नेट आने पर भेजा जाएगा।" },

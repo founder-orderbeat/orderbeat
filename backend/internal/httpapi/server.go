@@ -230,6 +230,8 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("GET /v1/reports/outlet-health", s.requireAuth(requireRoles(rolesBackOffice, s.handleOutletHealth)))
 	s.Mux.HandleFunc("GET /v1/reports/day", s.requireAuth(s.handleDaySummary))
 	s.Mux.HandleFunc("POST /v1/vouchers/{id}/cancel", s.requireAuth(requireRoles(rolesCustomers, s.handleCancelOrder)))
+	s.Mux.HandleFunc("GET /v1/order-fields", s.requireAuth(s.handleOrderFields))
+	s.Mux.HandleFunc("PUT /v1/order-fields", s.requireAuth(requireRoles([]string{RoleAdmin}, s.handleOrderFields)))
 	s.Mux.HandleFunc("GET /v1/invoicing", s.requireAuth(s.handleInvoicing))
 	s.Mux.HandleFunc("PUT /v1/invoicing", s.requireAuth(requireRoles([]string{RoleAdmin}, s.handleInvoicing)))
 	s.Mux.HandleFunc("POST /v1/invoices", s.requireAuth(requireRoles(rolesCustomers, s.handleBillNow)))

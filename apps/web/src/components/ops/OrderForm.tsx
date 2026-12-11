@@ -7,7 +7,8 @@ import { formatQty, toBase, toQuantities, unitInfoOf, factorOf } from "@/lib/uni
 import type { Invoicing } from "@/lib/invoicing";
 import { useSearch } from "@/lib/use-search";
 import { CustomerPicker } from "@/components/ops/CustomerPicker";
-import { Field } from "@/components/ui/Field";
+import { Field, SelectField } from "@/components/ui/Field";
+import type { OrderField } from "@/lib/orderFields";
 
 // New order: find the customer, add as many items as needed (quantity in any of
 // the item's units), see an estimate with GST, then confirm. The server prices
@@ -92,6 +93,11 @@ export function OrderForm({
   const [deliveryDate, setDeliveryDate] = useState("");
   const [customerPO, setCustomerPO] = useState("");
   const [note, setNote] = useState("");
+  const [extra, setExtra] = useState<OrderField[]>([]);
+  const [values, setValues] = useState<Record<string, string>>({});
+  useEffect(() => {
+    apiFetch<{ fields: OrderField[] }>("/v1/order-fields", {}, token).then((r) => setExtra(r.fields)).catch(() => undefined);
+  }, [token]);
   const [canBill, setCanBill] = useState(false);
   useEffect(() => {
     apiFetch<Invoicing>("/v1/invoicing", {}, token).then((i) => setCanBill(i.can_bill)).catch(() => undefined);
@@ -132,6 +138,7 @@ export function OrderForm({
       delivery_date: deliveryDate || undefined,
       customer_po: customerPO.trim() || undefined,
       delivery_note: note.trim() || undefined,
+      fields: extra.length ? values : undefined,
     };
     setBusy(true);
     setError("");
@@ -212,6 +219,15 @@ export function OrderForm({
         <Field label="Deliver by" type="date" min={today} value={deliveryDate} onChange={setDeliveryDate} hint="Optional" />
         <Field label="Customer's PO no." value={customerPO} onChange={setCustomerPO} maxLength={40} spellCheck={false} hint="If the shop gave one" />
         <Field label="Note for delivery" value={note} onChange={setNote} maxLength={300} hint="e.g. Call before coming, back gate" />
+        {extra.map((f) => {
+          const value = values[f.id] || "";
+          const onChange = (v: string) => setValues((x) => ({ ...x, [f.id]: v }));
+          if (f.kind === "YESNO" || f.kind === "LIST") {
+            const choices = f.kind === "YESNO" ? ["Yes", "No"] : f.options;
+            return <SelectField key={f.id} label={f.label} required={f.required} value={value} onChange={onChange} options={[["", "Choose…"], ...choices.map((c): [string, string] => [c, c])]} />;
+          }
+          return <Field key={f.id} label={f.label} required={f.required} type={f.kind === "NUMBER" ? "number" : f.kind === "DATE" ? "date" : "text"} step="any" maxLength={200} value={value} onChange={onChange} />;
+        })}
       </div>
       </div>
 

@@ -22,6 +22,7 @@ import { Lang, t } from "../lib/i18n";
 import { PartyPlan, PlanLine, RepPlan } from "../lib/plan";
 import { rank } from "../lib/search";
 import { PlanPanel } from "../components/PlanPanel";
+import { OrderField, OrderFields, orderFieldProblem } from "../components/OrderFields";
 import { ReturnForm } from "../components/ReturnForm";
 import { CompanyLogo } from "../components/CompanyLogo";
 import { TokenSource, WAL_TTL_MS, WalEntry, WalQueue } from "../lib/wal";
@@ -104,6 +105,10 @@ export function FieldRepScreen({
   const [items, setItems] = useState<CachedItem[]>([]);
   const [slabs, setSlabs] = useState<CachedSlab[]>([]);
   const [plan, setPlan] = useState<RepPlan | null>(null);
+  const [orderFields, setOrderFields] = useState<OrderField[]>([]);
+  const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
+  const [canBill, setCanBill] = useState(false);
+  const [placing, setPlacing] = useState(false);
   const [priceLists, setPriceLists] = useState<BootstrapBundle["price_lists"]>({});
   const [lang, setLang] = useState<Lang>("en");
   const [showReturn, setShowReturn] = useState(false);
@@ -172,6 +177,8 @@ export function FieldRepScreen({
     setItems(b.items || []);
     setSlabs(b.scheme_slabs || []);
     setPlan(b.plan || null);
+    setOrderFields(b.order_fields || []);
+    setCanBill(Boolean(b.can_bill));
     setPriceLists(b.price_lists || {});
     if (b.parties?.[0] && !selectedPartyId) {
       setSelectedPartyId(b.parties[0].id);
@@ -541,7 +548,8 @@ export function FieldRepScreen({
     }
   }
 
-  async function confirmOrder() {
+  async function confirmOrder(bill = false) {
+    if (placing) return;
     if (!selectedPartyId) {
       setStatusMsg("Select a customer stop first.");
       return;
@@ -554,8 +562,14 @@ export function FieldRepScreen({
       setStatusMsg(t(lang, "cartEmpty"));
       return;
     }
+    const problem = orderFieldProblem(orderFields, fieldValues);
+    if (problem) {
+      setStatusMsg(problem);
+      return;
+    }
     const payload = {
       party_id: selectedPartyId,
+      fields: orderFields.length ? Object.fromEntries(orderFields.map((f) => [f.id, (fieldValues[f.id] || "").trim()])) : undefined,
       rep_lat: effectiveCoords.lat,
       rep_lng: effectiveCoords.lng,
       origin_mode: "MANUAL",
@@ -570,21 +584,30 @@ export function FieldRepScreen({
       });
       await refreshWal();
       setCart([]);
+      setFieldValues({});
       setStatusMsg(t(lang, "orderQueued"));
       return;
     }
+    setPlacing(true);
     try {
-      const res = await mobileFetch<{ voucher_number: string; workflow_state: string }>(
+      const res = await mobileFetch<{ voucher_number: string; workflow_state: string; invoice_number?: string; invoice_error?: string }>(
         session.serverUrl,
-        "/v1/orders",
+        bill ? "/v1/invoices" : "/v1/orders",
         { method: "POST", body: JSON.stringify(payload) },
         session.accessToken
       );
       setCart([]);
-      setStatusMsg(`Order ${res.voucher_number} (${res.workflow_state})`);
+      setFieldValues({});
+      setStatusMsg(
+        res.invoice_number
+          ? `Invoice ${res.invoice_number} made.`
+          : res.invoice_error || `Order ${res.voucher_number} (${res.workflow_state})`
+      );
       void syncMasters();
     } catch (err) {
       setStatusMsg(err instanceof Error ? err.message : "Order failed");
+    } finally {
+      setPlacing(false);
     }
   }
 
@@ -991,9 +1014,15 @@ export function FieldRepScreen({
                 {t(lang, "total")}: {fmtINR(preview.grandTotal)}
                 {preview.marginPct !== null ? ` · margin ${preview.marginPct}%` : ""}
               </Text>
-              <TouchableOpacity style={styles.primaryBtn} onPress={() => void confirmOrder()}>
+              {cart.length > 0 && <OrderFields fields={orderFields} values={fieldValues} onChange={setFieldValues} />}
+              <TouchableOpacity style={styles.primaryBtn} disabled={placing} onPress={() => void confirmOrder()}>
                 <Text style={styles.primaryTxt}>{t(lang, "confirmOrder")}</Text>
               </TouchableOpacity>
+              {canBill && !offline && (
+                <TouchableOpacity style={styles.outlineBtn} disabled={placing} onPress={() => void confirmOrder(true)}>
+                  <Text style={styles.btnLbl}>{t(lang, "confirmAndInvoice")}</Text>
+                </TouchableOpacity>
+              )}
             </View>
 
             <View style={{ flexDirection: "row", gap: 6 }}>

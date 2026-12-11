@@ -128,7 +128,16 @@ func otherEntries(key string) string {
 	return "LEDGERENTRIES"
 }
 
+// Tally looks through every voucher to answer, so not on every cycle.
+const vouchersEvery = time.Minute
+
+var vouchersLast time.Time
+
 func pullVouchers(cfg Config, watermarks map[string]int64) (stop bool) {
+	if time.Since(vouchersLast) < vouchersEvery {
+		return false
+	}
+	vouchersLast = time.Now()
 	for _, k := range voucherKinds {
 		raw, err := queryTallyXML(cfg, BuildVoucherDeltaXML(k, streamStartAlterID(watermarks, k.stream, 0), cfg.CompanyName))
 		if err != nil {

@@ -71,7 +71,7 @@ type TallyDeltaLedger struct {
 	StateName      string    `xml:"LEDSTATENAME"`
 	Mobile         string    `xml:"LEDGERMOBILE"`
 	CreditLimit    string    `xml:"CREDITLIMIT"`
-	ClosingBalance string    `xml:"CLOSINGBALANCE"`
+	ClosingBalance *string   `xml:"CLOSINGBALANCE"`
 	Rest           []xmlNode `xml:",any"` // everything else: the switched-on fields
 }
 

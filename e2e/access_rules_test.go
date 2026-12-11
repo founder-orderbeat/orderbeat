@@ -160,6 +160,8 @@ var accessRules = map[string]rule{
 	"POST /v1/vouchers/{id}/approve":    u(backOffice),
 	"POST /v1/vouchers/{id}/hold":       u(backOffice),
 	"POST /v1/vouchers/{id}/cancel":     u(customers),
+	"GET /v1/order-fields":                    u(anyTenant),
+	"PUT /v1/order-fields":                    u(adminOnly),
 	"GET /v1/invoicing":                       u(anyTenant),
 	"PUT /v1/invoicing":                       u(adminOnly),
 	"POST /v1/invoices":                       u(customers).why("reps only when the admin allows it"),

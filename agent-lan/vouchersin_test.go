@@ -49,7 +49,7 @@ func TestMasterDetails(t *testing.T) {
 	if err != nil || len(ls) != 1 {
 		t.Fatal(err)
 	}
-	if l := ls[0]; l.phone() != "98" || l.gstin() != "29ABCDE1234F1Z5" || l.state() != "Goa" || TallyNumber(l.CreditLimit) != 50000 || TallyAmount(l.ClosingBalance) != -1250 {
+	if l := ls[0]; l.phone() != "98" || l.gstin() != "29ABCDE1234F1Z5" || l.state() != "Goa" || TallyNumber(l.CreditLimit) != 50000 || TallyAmount(*l.ClosingBalance) != -1250 {
 		t.Errorf("%+v", l)
 	}
 }

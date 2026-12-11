@@ -287,6 +287,7 @@ function Directory({ title, subtitle, tabs, extras }: DirectoryPageProps) {
                 <div>Tax: <strong className="tabular-nums ">{fmtINR(drawerVoucher.tax_amount)}</strong></div>
                 <div>Net: <strong className="tabular-nums  text-teal-700">{fmtINR(drawerVoucher.net_amount)}</strong></div>
                 <div>IRN: <strong className="font-mono">{drawerVoucher.irn_status || "N/A"}</strong></div>
+                {drawerVoucher.fields?.map((f) => <div key={f.label}>{f.label}: <strong>{f.value}</strong></div>)}
                 {drawerVoucher.customer_po && <div>Customer PO: <strong>{drawerVoucher.customer_po}</strong></div>}
                 {drawerVoucher.delivery_date && <div>Deliver by: <strong className="tabular-nums">{drawerVoucher.delivery_date}</strong></div>}
                 {drawerVoucher.delivery_note && <div className="col-span-2">Delivery note: <strong>{drawerVoucher.delivery_note}</strong></div>}
@@ -453,6 +454,11 @@ function Directory({ title, subtitle, tabs, extras }: DirectoryPageProps) {
                     {printVoucher.party_pan && !printVoucher.party_gstin ? ` · PAN: ${printVoucher.party_pan}` : ""}
                     {printVoucher.party_phone ? ` · Ph: ${printVoucher.party_phone}` : ""}
                   </div>
+                  {printVoucher.fields?.some((f) => f.on_print) && (
+                    <div className="mt-1 text-xs text-slate-600">
+                      {printVoucher.fields.filter((f) => f.on_print).map((f) => `${f.label}: ${f.value}`).join(" · ")}
+                    </div>
+                  )}
                   {(printVoucher.customer_po || printVoucher.delivery_date || printVoucher.delivery_note) && (
                     <div className="mt-1 text-xs text-slate-600">
                       {[

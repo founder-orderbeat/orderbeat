@@ -114,6 +114,8 @@ export interface Voucher {
 }
 
 export interface VoucherDetail extends Voucher {
+  /** The company's own order fields. */
+  fields?: { label: string; value: string; on_print: boolean }[];
   cancelled_reason?: string;
   /** The order may already be billed in Tally: ask before billing it here. */
   check_tally_billing?: boolean;
