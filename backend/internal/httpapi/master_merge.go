@@ -399,5 +399,12 @@ func isSwitchedName(name string) bool {
 			return true
 		}
 	}
+	for _, d := range stdTallyFields {
+		for _, c := range d.Columns {
+			if c == name {
+				return true
+			}
+		}
+	}
 	return false
 }

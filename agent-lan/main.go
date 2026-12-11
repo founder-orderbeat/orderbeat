@@ -253,7 +253,7 @@ type agentSyncConfig struct {
 
 func fetchSyncConfig(cfg Config) agentSyncConfig {
 	var out agentSyncConfig
-	u := fmt.Sprintf("%s/v1/sync/agent/config?company_id=%s", cfg.CloudBaseURL, url.QueryEscape(cfg.CompanyID))
+	u := fmt.Sprintf("%s/v1/sync/agent/config?reads=2&company_id=%s", cfg.CloudBaseURL, url.QueryEscape(cfg.CompanyID))
 	req, err := http.NewRequest(http.MethodGet, u, nil)
 	if err != nil {
 		return out
@@ -503,6 +503,19 @@ func pullTallyDeltas(cfg Config, watermarks map[string]int64, alterID *int64, ma
 					"credit_limit": math.Abs(TallyNumber(l.CreditLimit)),
 					"fields":       extraValues(tf.Fields, "CUSTOMER", l.Rest),
 				}
+				for _, f := range tf.Fields {
+					if f.Entity != "CUSTOMER" || f.Custom {
+						continue
+					}
+					// Blank is left out: Tally may simply not have said.
+					v := map[string]string{"ADDRESS": strings.Join(l.address(), "\n"), "PINCODE": l.pincode()}[f.Tag]
+					if f.Tag == "ADDRESS" || f.Tag == "PINCODE" {
+						delete(snap["fields"].(map[string]any), f.ID)
+					}
+					if v != "" {
+						snap["fields"].(map[string]any)[f.ID] = v
+					}
+				}
 				if l.ClosingBalance != nil {
 					snap["closing_balance"] = TallyAmount(*l.ClosingBalance)
 				}
@@ -588,6 +601,7 @@ func pullTallyDeltas(cfg Config, watermarks map[string]int64, alterID *int64, ma
 				if v := it.price(); v != "" {
 					snap["wholesale_rate"] = TallyNumber(v)
 				}
+				snap["rates"] = it.rates()
 				batch = append(batch, map[string]any{
 					"company_id":      cfg.CompanyID,
 					"stream_name":     "STOCK_ITEM",

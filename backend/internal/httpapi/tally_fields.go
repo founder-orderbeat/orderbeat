@@ -56,15 +56,15 @@ func extraStd(entity, key, label, tally, fetch, tag string) stdTallyField {
 }
 
 var stdTallyFields = []stdTallyField{
-	{Key: "address", Entity: "CUSTOMER", Label: "Address", Tally: "Mailing address", Columns: []string{"address_line1", "address_line2"}, Modes: []string{modeOff, modeTo}, Default: modeTo},
-	{Key: "pincode", Entity: "CUSTOMER", Label: "PIN code", Tally: "Pincode", Fetch: "PINCODE", Columns: []string{"pincode"}, Modes: []string{modeOff, modeFrom, modeTo, modeBoth}, Default: modeTo},
+	{Key: "address", Entity: "CUSTOMER", Label: "Address", Tally: "Mailing address", Fetch: "ADDRESS", Columns: []string{"address_line1", "address_line2"}, Modes: []string{modeOff, modeFrom, modeTo, modeBoth}, Default: modeBoth},
+	{Key: "pincode", Entity: "CUSTOMER", Label: "PIN code", Tally: "Pincode", Fetch: "PINCODE", Columns: []string{"pincode"}, Modes: []string{modeOff, modeFrom, modeTo, modeBoth}, Default: modeBoth},
 	{Key: "email", Entity: "CUSTOMER", Label: "Email", Tally: "E-mail", Fetch: "EMAIL", Columns: []string{"email"}, Modes: []string{modeOff, modeFrom, modeTo, modeBoth}, Default: modeTo},
 	{Key: "contact_person", Entity: "CUSTOMER", Label: "Contact person", Tally: "Contact person", Fetch: "LEDGERCONTACT", Columns: []string{"contact_person"}, Modes: []string{modeOff, modeFrom, modeTo, modeBoth}, Default: modeTo},
 	{Key: "pan", Entity: "CUSTOMER", Label: "PAN", Tally: "PAN/IT No.", Fetch: "INCOMETAXNUMBER", Columns: []string{"pan"}, Modes: []string{modeOff, modeFrom, modeTo, modeBoth}, Default: modeTo},
 	{Key: "credit_days", Entity: "CUSTOMER", Label: "Credit days", Tally: "Default credit period", Fetch: "BILLCREDITPERIOD", Columns: []string{"credit_days"}, Modes: []string{modeOff, modeFrom}, Default: modeOff},
 	extraStd("CUSTOMER", "landline", "Landline", "Phone no.", "LEDGERPHONE", ""),
 	extraStd("CUSTOMER", "country", "Country", "Country", "COUNTRYNAME", ""),
-	extraStd("CUSTOMER", "price_level", "Price level", "Price level", "PRICELEVEL", ""),
+	{Key: "price_level", Entity: "CUSTOMER", Label: "Price list", Tally: "Price level", Fetch: "PRICELEVEL", Columns: []string{"price_list"}, Modes: []string{modeOff, modeFrom}, Default: modeFrom, NoAddon: true},
 	extraStd("CUSTOMER", "opening_balance", "Opening balance", "Opening balance", "OPENINGBALANCE", ""),
 	extraStd("CUSTOMER", "narration", "Notes", "Notes", "NARRATION", ""),
 	{Key: "mrp", Entity: "ITEM", Label: "MRP", Tally: "MRP", Fetch: "MRPDETAILS", Tag: "MRPRATE", Columns: []string{"mrp"}, Modes: []string{modeOff, modeFrom}, Default: modeOff, NoAddon: true},
@@ -270,10 +270,12 @@ func loadExtraValues(ctx context.Context, tx pgx.Tx, table, id string, row *mast
 		}
 	} else {
 		var days int
-		if err := tx.QueryRow(ctx, `SELECT credit_days, extra_fields, tally_name IS NOT NULL FROM parties WHERE id = $1`, id).
-			Scan(&days, &raw, &row.InTally); err != nil {
+		var list string
+		if err := tx.QueryRow(ctx, `SELECT credit_days, COALESCE(price_list,''), extra_fields, tally_name IS NOT NULL FROM parties WHERE id = $1`, id).
+			Scan(&days, &list, &raw, &row.InTally); err != nil {
 			return err
 		}
+		row.Values["price_list"] = list
 		row.Values["credit_days"] = normField(masterField{Numeric: true}, days)
 	}
 	extra := map[string]string{}
@@ -301,8 +303,9 @@ func saveExtraValues(ctx context.Context, tx pgx.Tx, table, id string, v map[str
 	}
 	_, err := tx.Exec(ctx, `
 		UPDATE parties SET credit_days = COALESCE(NULLIF($2,'')::numeric::int, credit_days),
+		       price_list = NULLIF($4,''),
 		       extra_fields = extra_fields || $3::jsonb WHERE id = $1
-	`, id, v["credit_days"], string(raw))
+	`, id, v["credit_days"], string(raw), v["price_list"])
 	return err
 }
 
@@ -333,6 +336,10 @@ func cleanTallyValue(key, v string) (string, bool) {
 		v, err = cleanBarcode(v)
 	case "contact_person":
 		v = clip(v, 80)
+	case "price_list":
+		if v = clip(v, 80); strings.Contains(strings.ToLower(v), "not applicable") {
+			v = ""
+		}
 	case "brand":
 		v = clip(v, 60)
 		if strings.Contains(strings.ToLower(v), "not applicable") {
@@ -365,6 +372,14 @@ func applyTallyFieldValues(ctx context.Context, tx pgx.Tx, companyID, table, id 
 	for _, f := range all {
 		raw, ok := sent[f.ID]
 		if !ok || f.Entity != entityOf(table) || !f.reads() {
+			continue
+		}
+		if !f.Custom && f.std.Key == "address" {
+			var area, city string
+			if err := tx.QueryRow(ctx, `SELECT COALESCE(area_name,''), COALESCE(city_name,'') FROM parties WHERE id = $1`, id).Scan(&area, &city); err != nil {
+				return err
+			}
+			tally["address_line1"], tally["address_line2"] = tallyAddress(fmt.Sprint(raw), area, city)
 			continue
 		}
 		for _, k := range f.keys() {
@@ -509,7 +524,22 @@ type agentTallyField struct {
 }
 
 // agentFieldConfig is the Tally Fields part of the connector's settings.
-func agentFieldConfig(ctx context.Context, tx pgx.Tx) (map[string]any, error) {
+// reads says what the connector can read (see agentReads): the first time one
+// that can read more calls in, it is asked to read every record again.
+func agentFieldConfig(ctx context.Context, tx pgx.Tx, companyID string, reads int) (map[string]any, error) {
+	if reads > agentReads {
+		reads = agentReads
+	}
+	if reads > 1 {
+		token := uuid.NewString()
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO tally_field_state (company_id, resync_party, resync_item, reads) VALUES ($1,$2,$2,$3)
+			ON CONFLICT (company_id) DO UPDATE SET resync_party = EXCLUDED.resync_party, resync_item = EXCLUDED.resync_item, reads = EXCLUDED.reads
+			WHERE tally_field_state.reads < EXCLUDED.reads
+		`, companyID, token, reads); err != nil {
+			return nil, err
+		}
+	}
 	all, err := loadTallyFields(ctx, tx)
 	if err != nil {
 		return nil, err

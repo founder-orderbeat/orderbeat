@@ -219,7 +219,7 @@ export function SuggestionReport({ token, role, toast }: Props) {
 
 /** Item 5: price lists by shop type. */
 export function PriceListSection({ token, toast }: Props) {
-  const [lists, setLists] = useState<{ name: string; description: string; items: number; customers: number }[]>([]);
+  const [lists, setLists] = useState<{ name: string; description: string; items: number; customers: number; source: string; upcoming: number }[]>([]);
   const [active, setActive] = useState("");
   const [items, setItems] = useState<StockItem[]>([]);
   const [rates, setRates] = useState<Record<string, { rate: string; disc: string }>>({});
@@ -235,6 +235,7 @@ export function PriceListSection({ token, toast }: Props) {
   useEffect(() => {
     void load();
   }, [load]);
+  const fromTally = lists.find((l) => l.name === active)?.source === "TALLY";
   async function open(name: string) {
     setActive(name);
     const res = await apiFetch<{ items: { item_id: string; rate: number; discount_pct: number }[] }>(`/v1/price-lists/${encodeURIComponent(name)}/rates`, {}, token);
@@ -276,7 +277,8 @@ export function PriceListSection({ token, toast }: Props) {
       <div className="flex flex-wrap gap-2 text-xs">
         {lists.map((l) => (
           <button key={l.name} className={active === l.name ? btn : btnOutline} onClick={() => void open(l.name)}>
-            {l.name} · {l.items} items · {l.customers} customers
+            {l.name} · {l.items} items · {l.customers} customers{l.source === "TALLY" ? " · from Tally" : ""}
+            {l.upcoming > 0 ? ` · ${l.upcoming} new rates coming` : ""}
           </button>
         ))}
       </div>
@@ -291,6 +293,7 @@ export function PriceListSection({ token, toast }: Props) {
                 key="r"
                 className={`${input} w-28`}
                 type="number"
+                disabled={fromTally}
                 step="any"
                 placeholder="(item rate)"
                 value={rates[it.id]?.rate ?? ""}
@@ -300,12 +303,16 @@ export function PriceListSection({ token, toast }: Props) {
                 key="d"
                 className={`${input} w-20`}
                 type="number"
+                disabled={fromTally}
                 step="any"
                 value={rates[it.id]?.disc ?? ""}
                 onChange={(e) => setRates((r) => ({ ...r, [it.id]: { rate: r[it.id]?.rate ?? "", disc: e.target.value } }))}
               />,
             ])}
           />
+          {fromTally ? (
+            <p className="text-xs text-slate-500">This list comes from Tally. Change its rates there.</p>
+          ) : (
           <div className="flex gap-2">
             <button className={btn} onClick={() => void save()}>
               Save {active}
@@ -322,6 +329,7 @@ export function PriceListSection({ token, toast }: Props) {
               Delete list
             </button>
           </div>
+          )}
         </>
       )}
     </Section>

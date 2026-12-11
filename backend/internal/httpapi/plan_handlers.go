@@ -776,6 +776,7 @@ func (s *Server) StartPlanScheduler(ctx context.Context) {
 		t := time.NewTicker(10 * time.Minute)
 		defer t.Stop()
 		for {
+			s.applyDueRates(ctx)
 			now := time.Now().In(istZone)
 			day := todayIST().Format("2006-01-02")
 			if lastRun != day && (now.Hour() > 2 || (now.Hour() == 2 && now.Minute() >= 30)) {

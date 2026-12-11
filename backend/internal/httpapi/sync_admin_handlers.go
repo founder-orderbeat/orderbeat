@@ -190,9 +190,10 @@ func (s *Server) handleAgentSyncConfig(w http.ResponseWriter, r *http.Request) {
 	var rulesRaw, ledgerRaw json.RawMessage
 	var historyImport map[string]string
 	var fieldCfg map[string]any
+	reads, _ := strconv.Atoi(r.URL.Query().Get("reads"))
 	err := s.Store.WithTenantTx(r.Context(), companyID, func(tx pgx.Tx) error {
 		var fErr error
-		if fieldCfg, fErr = agentFieldConfig(r.Context(), tx); fErr != nil {
+		if fieldCfg, fErr = agentFieldConfig(r.Context(), tx, companyID, reads); fErr != nil {
 			return fErr
 		}
 		historyImport = historyImportRequest(r.Context(), tx, companyID)
@@ -924,6 +925,11 @@ func applySyncDeltaInner(ctx context.Context, tx pgx.Tx, companyID string, polic
 			}, masters)
 			rateUnit := units.TallyRateUnit(tallyBase, masters, ladder.Units[0].Name)
 			if err := saveItemLadder(ctx, tx, companyID, outID, ladder, rateUnit, tallyBase); err != nil {
+				return res, err
+			}
+		}
+		if rates, ok := snap["rates"].([]any); ok {
+			if err := saveTallyRates(ctx, tx, companyID, outID, rates); err != nil {
 				return res, err
 			}
 		}

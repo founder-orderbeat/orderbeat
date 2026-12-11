@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 const salesXML = `<ENVELOPE><BODY><DATA><COLLECTION>
@@ -70,5 +71,36 @@ func TestCreditNoteXML(t *testing.T) {
 		if !strings.Contains(x, want) {
 			t.Errorf("missing %s in %s", want, x)
 		}
+	}
+}
+
+func TestRatesAndAddress(t *testing.T) {
+	future := time.Now().AddDate(1, 0, 0).Format("20060102")
+	items, err := ParseTallyItemExportResponse([]byte(`<ENVELOPE><BODY><DATA><COLLECTION><STOCKITEM><NAME>Soap</NAME>
+ <STANDARDPRICELIST.LIST><DATE>20260401</DATE><RATE>10.00/Pcs</RATE></STANDARDPRICELIST.LIST>
+ <STANDARDPRICELIST.LIST><DATE>` + future + `</DATE><RATE>12.00/Pcs</RATE></STANDARDPRICELIST.LIST>
+ <FULLPRICELIST.LIST><DATE>20260401</DATE><PRICELEVEL>Wholesale</PRICELEVEL>
+  <PRICELEVELLIST.LIST><STARTINGFROM>100 Pcs</STARTINGFROM><RATE>8.00/Pcs</RATE></PRICELEVELLIST.LIST>
+  <PRICELEVELLIST.LIST><ENDINGAT>100 Pcs</ENDINGAT><RATE>9.00/Pcs</RATE><DISCOUNT>5</DISCOUNT></PRICELEVELLIST.LIST>
+ </FULLPRICELIST.LIST></STOCKITEM></COLLECTION></DATA></BODY></ENVELOPE>`))
+	if err != nil || len(items) != 1 {
+		t.Fatal(err)
+	}
+	r := items[0].rates()
+	if len(r) != 3 || items[0].price() != "10.00/Pcs" || r[1]["list"] != "Wholesale" || r[1]["rate"] != "9.00/Pcs" || r[1]["discount"] != "5" {
+		t.Errorf("price %s, rates %v", items[0].price(), r)
+	}
+	ls, err := ParseTallyLedgerExportResponse([]byte(`<ENVELOPE><BODY><DATA><COLLECTION><LEDGER><NAME>New</NAME>
+ <LEDMAILINGDETAILS.LIST><ADDRESS.LIST TYPE="String"><ADDRESS>Old place</ADDRESS></ADDRESS.LIST><APPLICABLEFROM>20250401</APPLICABLEFROM><PINCODE>411001</PINCODE></LEDMAILINGDETAILS.LIST>
+ <LEDMAILINGDETAILS.LIST><ADDRESS.LIST TYPE="String"><ADDRESS>Shop 4</ADDRESS><ADDRESS>MG Road</ADDRESS></ADDRESS.LIST><APPLICABLEFROM>20260401</APPLICABLEFROM><PINCODE>411038</PINCODE></LEDMAILINGDETAILS.LIST></LEDGER>
+ <LEDGER><NAME>Older Tally</NAME><ADDRESS.LIST><ADDRESS>12 Lane</ADDRESS><ADDRESS>Pune</ADDRESS></ADDRESS.LIST><PINCODE>411002</PINCODE></LEDGER></COLLECTION></DATA></BODY></ENVELOPE>`))
+	if err != nil || len(ls) != 2 {
+		t.Fatal(err)
+	}
+	if a := strings.Join(ls[0].address(), "|"); a != "Shop 4|MG Road" || ls[0].pincode() != "411038" {
+		t.Errorf("%s %s", a, ls[0].pincode())
+	}
+	if a := strings.Join(ls[1].address(), "|"); a != "12 Lane|Pune" || ls[1].pincode() != "411002" {
+		t.Errorf("%s %s", a, ls[1].pincode())
 	}
 }

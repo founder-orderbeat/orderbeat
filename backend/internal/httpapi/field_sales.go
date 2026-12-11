@@ -69,13 +69,16 @@ func (s *Server) handlePriceLists(w http.ResponseWriter, r *http.Request, claims
 		Description string `json:"description"`
 		Items       int    `json:"items"`
 		Customers   int    `json:"customers"`
+		Source      string `json:"source"`   // ORDERBEAT | TALLY
+		Upcoming    int    `json:"upcoming"` // Tally rates whose date has not come
 	}
 	out := []listDTO{}
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(r.Context(), `
 			SELECT pl.name, COALESCE(pl.description,''),
 			       (SELECT count(*) FROM price_list_rates r WHERE r.price_list = pl.name),
-			       (SELECT count(*) FROM parties p WHERE p.price_list = pl.name)
+			       (SELECT count(*) FROM parties p WHERE p.price_list = pl.name), pl.source,
+			       (SELECT count(*) FROM tally_rates t WHERE t.price_list = pl.name AND NOT t.applied)
 			FROM price_lists pl
 			WHERE pl.company_id = $1
 			ORDER BY pl.name
@@ -86,7 +89,7 @@ func (s *Server) handlePriceLists(w http.ResponseWriter, r *http.Request, claims
 		defer rows.Close()
 		for rows.Next() {
 			var l listDTO
-			if err := rows.Scan(&l.Name, &l.Description, &l.Items, &l.Customers); err != nil {
+			if err := rows.Scan(&l.Name, &l.Description, &l.Items, &l.Customers, &l.Source, &l.Upcoming); err != nil {
 				return err
 			}
 			out = append(out, l)
@@ -144,6 +147,9 @@ func (s *Server) handlePutPriceList(w http.ResponseWriter, r *http.Request, clai
 		return
 	}
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		if err := checkOwnPriceList(r.Context(), tx, name); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(r.Context(), `
 			INSERT INTO price_lists (company_id, name, description) VALUES ($1,$2,NULLIF($3,''))
 			ON CONFLICT (company_id, name) DO UPDATE SET description = COALESCE($4, price_lists.description)
@@ -177,6 +183,11 @@ func (s *Server) handlePutPriceList(w http.ResponseWriter, r *http.Request, clai
 		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "PRICE_LIST_SAVED", "PRICE_LIST", name, map[string]any{"rates": len(in.Rates), "removed": len(in.Remove)})
 	})
 	if err != nil {
+		var se statusError
+		if errors.As(err, &se) {
+			writeError(w, se.status, se.msg)
+			return
+		}
 		s.clientError(w, r, http.StatusBadRequest, err)
 		return
 	}
@@ -187,6 +198,9 @@ func (s *Server) handlePutPriceList(w http.ResponseWriter, r *http.Request, clai
 func (s *Server) handleDeletePriceList(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
 	name := r.PathValue("name")
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		if err := checkOwnPriceList(r.Context(), tx, name); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(r.Context(), `UPDATE parties SET price_list = NULL WHERE price_list = $1`, name); err != nil {
 			return err
 		}
@@ -196,7 +210,7 @@ func (s *Server) handleDeletePriceList(w http.ResponseWriter, r *http.Request, c
 		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "PRICE_LIST_DELETED", "PRICE_LIST", name, nil)
 	})
 	if err != nil {
-		s.internalError(w, r, err)
+		s.statusErr(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"price_list": name, "status": "DELETED"})
