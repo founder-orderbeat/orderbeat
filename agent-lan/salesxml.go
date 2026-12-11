@@ -111,6 +111,7 @@ func BuildSalesVoucherXML(v OutboxVoucher, companyName string, lm map[string]str
 		w(`
             <REFERENCE>%s</REFERENCE>`, esc(v.InvoiceNumber))
 	}
+	b.WriteString(udfXML(v.Fields))
 	sales := resolveLedgerMapping(lm, "sales_ledger", "Sales - GST")
 	for _, l := range v.Lines {
 		taxable := l.LineTotal - (l.CGSTAmount + l.SGSTAmount + l.IGSTAmount)

@@ -332,17 +332,18 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 		PaymentMode   string  `json:"payment_mode,omitempty"`
 		AgstRefNumber string  `json:"agst_ref_number,omitempty"`
 		// Invoices (029): the Tally voucher type, the order billed, the buyer's GST details.
-		TallyType     string       `json:"tally_voucher_type,omitempty"`
-		OrderNumber   string       `json:"order_number,omitempty"`
-		InvoiceNumber string       `json:"invoice_number,omitempty"` // credit notes: the invoice taken back
-		OrderDate     string       `json:"order_date,omitempty"`
-		DueDate       string       `json:"due_date,omitempty"` // orders: deliver by
-		PartyGSTIN    string       `json:"party_gstin,omitempty"`
-		PartyState    string       `json:"party_state,omitempty"`
-		PartyRegType  string       `json:"party_reg_type,omitempty"`
-		Narration     string       `json:"narration,omitempty"` // PO, delivery and payment details (027)
-		Godown        string       `json:"godown,omitempty"`    // the usual one
-		Lines         []outboxLine `json:"lines"`
+		TallyType     string             `json:"tally_voucher_type,omitempty"`
+		OrderNumber   string             `json:"order_number,omitempty"`
+		InvoiceNumber string             `json:"invoice_number,omitempty"` // credit notes: the invoice taken back
+		OrderDate     string             `json:"order_date,omitempty"`
+		DueDate       string             `json:"due_date,omitempty"` // orders: deliver by
+		PartyGSTIN    string             `json:"party_gstin,omitempty"`
+		PartyState    string             `json:"party_state,omitempty"`
+		PartyRegType  string             `json:"party_reg_type,omitempty"`
+		Narration     string             `json:"narration,omitempty"` // PO, delivery and payment details (027)
+		Godown        string             `json:"godown,omitempty"`    // the usual one
+		Fields        []outboxTallyField `json:"fields,omitempty"`    // order fields kept in Tally
+		Lines         []outboxLine       `json:"lines"`
 	}
 	out := make([]outboxItem, 0)
 	masters := []outboxMaster{}
@@ -378,15 +379,21 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		fieldsOf, err := outgoingOrderFields(r.Context(), tx)
+		if err != nil {
+			return err
+		}
 		rows, err := tx.Query(r.Context(), `
 			SELECT v.id::text, v.app_sync_txn_id, v.voucher_type, v.voucher_number, v.voucher_date::text,
 			       COALESCE(p.name, 'Cash Customer'), COALESCE(v.gross_amount, v.net_amount), COALESCE(v.tax_amount, 0), v.net_amount,
 			       COALESCE(v.customer_po,''), COALESCE(v.delivery_date::text,''), COALESCE(v.delivery_note,''),
 			       COALESCE(v.instrument_no,''), COALESCE(v.instrument_date::text,''), COALESCE(v.bank_name,''), COALESCE(v.payment_ref,''),
-			       COALESCE(o.voucher_number,''), COALESCE(o.voucher_date::text,''), COALESCE(p.gstin,''), COALESCE(p.state_code,''), COALESCE(p.gst_registration_type,'')
+			       COALESCE(o.voucher_number,''), COALESCE(o.voucher_date::text,''), COALESCE(p.gstin,''), COALESCE(p.state_code,''), COALESCE(p.gst_registration_type,''),
+			       CASE WHEN v.voucher_type = 'SALES_INVOICE' THEN COALESCE(bo.extra_fields, v.extra_fields) ELSE v.extra_fields END
 			FROM vouchers v
 			LEFT JOIN parties p ON p.id = v.party_id
 			LEFT JOIN vouchers o ON o.id = v.order_id AND o.sync_status <> 'LOCAL_ONLY'
+			LEFT JOIN vouchers bo ON bo.id = v.order_id
 			WHERE v.workflow_state = 'COMMITTED' AND v.sync_status = 'QUEUED_OUTBOX'
 			`+voucherReadyForTallySQL+`
 			ORDER BY v.created_at ASC LIMIT 25
@@ -397,9 +404,10 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 		for rows.Next() {
 			var it outboxItem
 			var po, dd, dn, ino, idt, bank, ref, gstin, state, reg string
+			var extra []byte
 			if err := rows.Scan(&it.voucherID, &it.AppSyncTxnID, &it.VoucherType, &it.VoucherNumber, &it.VoucherDate, &it.PartyName, &it.GrossAmount, &it.TaxAmount, &it.NetAmount,
 				&po, &dd, &dn, &ino, &idt, &bank, &ref,
-				&it.OrderNumber, &it.OrderDate, &gstin, &state, &reg); err != nil {
+				&it.OrderNumber, &it.OrderDate, &gstin, &state, &reg, &extra); err != nil {
 				rows.Close()
 				return err
 			}
@@ -416,6 +424,9 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			it.Godown = inv.Godown
+			if it.VoucherType == "SALES_ORDER" || it.VoucherType == "SALES_INVOICE" {
+				it.Fields = fieldsOf(extra)
+			}
 			it.Narration = voucherNarration(po, dd, dn, ino, idt, bank, ref)
 			it.Lines = make([]outboxLine, 0)
 			out = append(out, it)
@@ -678,6 +689,14 @@ func applySyncDelta(ctx context.Context, tx pgx.Tx, companyID string, policy map
 		if table != "" {
 			strict := streamPolicyRule(policy, in.StreamName) == "QUARANTINE_COLLISION"
 			if err := applyTallyFieldValues(ctx, tx, companyID, table, resOut.EntityID, sent, strict, in.TallyAlterID); err != nil {
+				return resOut, err
+			}
+		}
+	}
+	switch strings.ToUpper(in.StreamName) {
+	case "VCH_SALES_ORDER", "VCH_SALES":
+		if sent, ok := in.TallySnapshot["fields"].(map[string]any); ok && resOut.EntityID != "" {
+			if err := applyTallyOrderFields(ctx, tx, resOut.EntityID, sent); err != nil {
 				return resOut, err
 			}
 		}
@@ -1082,6 +1101,7 @@ func applySyncDeltaInner(ctx context.Context, tx pgx.Tx, companyID string, polic
 		}
 
 		if err == nil {
+			res.EntityID = vID
 			return res, markCancelledInTally(ctx, tx, vID, snap)
 		}
 		if snapStr(snap, "voucher_number") != "" {
@@ -1296,97 +1316,6 @@ func (s *Server) handleSyncResume(w http.ResponseWriter, r *http.Request, claims
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sync_halted": false, "status": "RESUMED"})
-}
-
-func (s *Server) handleListConflicts(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
-	type conflictDTO struct {
-		ID               string          `json:"id"`
-		AppSyncTxnID     string          `json:"app_sync_txn_id"`
-		TallyRemoteID    string          `json:"tally_remote_id"`
-		ReasonSummary    string          `json:"reason_summary"`
-		AppSnapshot      json.RawMessage `json:"app_snapshot"`
-		TallySnapshot    json.RawMessage `json:"tally_snapshot"`
-		ResolutionStatus string          `json:"resolution_status"`
-	}
-	var out []conflictDTO
-	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(r.Context(), `
-			SELECT id::text, app_sync_txn_id, COALESCE(tally_remote_id,''), reason_summary, app_snapshot, tally_snapshot, resolution_status
-			FROM sync_conflicts
-			WHERE sync_conflicts.company_id = $1
-			ORDER BY (resolution_status = 'OPEN') DESC, created_at DESC LIMIT 100
-		`, claims.CompanyID)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var c conflictDTO
-			if err := rows.Scan(&c.ID, &c.AppSyncTxnID, &c.TallyRemoteID, &c.ReasonSummary, &c.AppSnapshot, &c.TallySnapshot, &c.ResolutionStatus); err != nil {
-				return err
-			}
-			out = append(out, c)
-		}
-		return rows.Err()
-	})
-	if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": out})
-}
-
-func (s *Server) handleResolveConflict(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
-	if !canManageSync(claims) {
-		writeError(w, http.StatusForbidden, "sync permission required")
-		return
-	}
-	conflictID := r.PathValue("id")
-	var in struct {
-		Resolution string `json:"resolution"` // KEPT_APP | KEPT_TALLY
-	}
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || (in.Resolution != "KEPT_APP" && in.Resolution != "KEPT_TALLY") {
-		writeError(w, http.StatusBadRequest, "resolution must be KEPT_APP or KEPT_TALLY")
-		return
-	}
-	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
-		var voucherID, entityType, entityID, field string
-		var tallySnap []byte
-		if err := tx.QueryRow(r.Context(), `
-			UPDATE sync_conflicts
-			SET resolution_status = $2, resolved_by = $3, resolved_at = NOW()
-			WHERE id = $1 AND resolution_status = 'OPEN'
-			RETURNING COALESCE(voucher_id::text, ''), COALESCE(entity_type,''), COALESCE(entity_id::text,''),
-			          COALESCE(field_name,''), tally_snapshot
-		`, conflictID, in.Resolution, claims.UserID).Scan(&voucherID, &entityType, &entityID, &field, &tallySnap); err != nil {
-			return fmt.Errorf("open conflict not found")
-		}
-		if entityID != "" && field != "" {
-			if err := resolveMasterConflict(r.Context(), tx, entityType, entityID, field, in.Resolution, tallySnap); err != nil {
-				return err
-			}
-		}
-		if voucherID != "" {
-			nextSync := "SYNCED"
-			if in.Resolution == "KEPT_APP" {
-				nextSync = "QUEUED_OUTBOX"
-			}
-			_, err := tx.Exec(r.Context(), `
-				UPDATE vouchers SET workflow_state = 'COMMITTED', sync_status = $2, updated_at = NOW() WHERE id = $1
-			`, voucherID, nextSync)
-			if err != nil {
-				return err
-			}
-		}
-		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "CONFLICT_RESOLVED", "SYNC_CONFLICT", conflictID, map[string]any{
-			"resolution": in.Resolution,
-		})
-	})
-	if err != nil {
-		s.clientError(w, r, http.StatusBadRequest, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"conflict_id": conflictID, "resolution_status": in.Resolution})
 }
 
 func (s *Server) handleListDLQ(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {

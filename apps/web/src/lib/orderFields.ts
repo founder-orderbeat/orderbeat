@@ -10,4 +10,7 @@ export interface OrderField {
   rule_op: string;
   rule_value: string;
   rule_action: string;
+  /** Its name in Tally, and OFF | FROM_TALLY | TO_TALLY | BOTH. */
+  tally_name: string;
+  tally_mode: string;
 }

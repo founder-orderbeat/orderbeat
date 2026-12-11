@@ -34,6 +34,8 @@ type orderField struct {
 	RuleOp     string   `json:"rule_op"` // "" | IS | ABOVE
 	RuleValue  string   `json:"rule_value"`
 	RuleAction string   `json:"rule_action"` // APPROVAL | BLOCK
+	TallyName  string   `json:"tally_name"`
+	TallyMode  string   `json:"tally_mode"` // OFF | FROM_TALLY | TO_TALLY | BOTH
 	archived   bool
 }
 
@@ -47,7 +49,7 @@ func trustOrderFields(ctx context.Context) context.Context {
 
 // loadOrderFields returns every field, removed ones included.
 func loadOrderFields(ctx context.Context, tx pgx.Tx) ([]orderField, error) {
-	rows, err := tx.Query(ctx, `SELECT id::text, label, kind, options, required, office_only, on_print, rule_op, rule_value, rule_action, archived
+	rows, err := tx.Query(ctx, `SELECT id::text, label, kind, options, required, office_only, on_print, rule_op, rule_value, rule_action, archived, tally_name, tally_mode
 		FROM order_fields ORDER BY sort_order, created_at`)
 	if err != nil {
 		return nil, err
@@ -57,7 +59,7 @@ func loadOrderFields(ctx context.Context, tx pgx.Tx) ([]orderField, error) {
 	for rows.Next() {
 		f := orderField{}
 		var opts []byte
-		if err := rows.Scan(&f.ID, &f.Label, &f.Kind, &opts, &f.Required, &f.OfficeOnly, &f.OnPrint, &f.RuleOp, &f.RuleValue, &f.RuleAction, &f.archived); err != nil {
+		if err := rows.Scan(&f.ID, &f.Label, &f.Kind, &opts, &f.Required, &f.OfficeOnly, &f.OnPrint, &f.RuleOp, &f.RuleValue, &f.RuleAction, &f.archived, &f.TallyName, &f.TallyMode); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal(opts, &f.Options)
@@ -198,11 +200,15 @@ func (s *Server) handleOrderFields(w http.ResponseWriter, r *http.Request, claim
 		}
 	}
 	var fields []orderField
+	out := map[string]any{}
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		ctx := r.Context()
 		if put {
 			if _, err := s.ensureWritableCompany(r, tx, claims.CompanyID); err != nil {
 				return statusError{http.StatusForbidden, err.Error()}
+			}
+			if err := checkOrderFieldSync(ctx, tx, in.Fields); err != nil {
+				return err
 			}
 			if _, err := tx.Exec(ctx, `UPDATE order_fields SET archived = TRUE WHERE company_id = $1`, claims.CompanyID); err != nil {
 				return err
@@ -215,13 +221,13 @@ func (s *Server) handleOrderFields(w http.ResponseWriter, r *http.Request, claim
 				}
 				// The kind is fixed once made: orders already hold values of it.
 				if _, err := tx.Exec(ctx, `
-					INSERT INTO order_fields (id, company_id, label, kind, options, required, office_only, on_print, rule_op, rule_value, rule_action, sort_order)
-					VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10,$11,$12)
+					INSERT INTO order_fields (id, company_id, label, kind, options, required, office_only, on_print, rule_op, rule_value, rule_action, sort_order, tally_name, tally_mode)
+					VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10,$11,$12,$13,$14)
 					ON CONFLICT (id) DO UPDATE SET label = EXCLUDED.label, options = EXCLUDED.options, required = EXCLUDED.required,
 						office_only = EXCLUDED.office_only, on_print = EXCLUDED.on_print, rule_op = EXCLUDED.rule_op, rule_value = EXCLUDED.rule_value,
-						rule_action = EXCLUDED.rule_action, sort_order = EXCLUDED.sort_order, archived = FALSE
+						rule_action = EXCLUDED.rule_action, sort_order = EXCLUDED.sort_order, tally_name = EXCLUDED.tally_name, tally_mode = EXCLUDED.tally_mode, archived = FALSE
 					WHERE order_fields.company_id = EXCLUDED.company_id
-				`, id, claims.CompanyID, f.Label, f.Kind, string(opts), f.Required, f.OfficeOnly, f.OnPrint, f.RuleOp, f.RuleValue, f.RuleAction, i); err != nil {
+				`, id, claims.CompanyID, f.Label, f.Kind, string(opts), f.Required, f.OfficeOnly, f.OnPrint, f.RuleOp, f.RuleValue, f.RuleAction, i, f.TallyName, f.TallyMode); err != nil {
 					return err
 				}
 			}
@@ -230,14 +236,23 @@ func (s *Server) handleOrderFields(w http.ResponseWriter, r *http.Request, claim
 			}
 		}
 		all, err := loadOrderFields(ctx, tx)
+		if err != nil {
+			return err
+		}
 		fields = orderFieldsFor(all, claims.Role)
-		return err
+		if claims.Role == RoleAdmin {
+			found, err := loadTallyOrderFields(ctx, tx)
+			out["tally_fields"] = found
+			return err
+		}
+		return nil
 	})
 	if err != nil {
 		s.statusErr(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"fields": fields})
+	out["fields"] = fields
+	writeJSON(w, http.StatusOK, out)
 }
 
 func checkOrderFields(fields []orderField) string {

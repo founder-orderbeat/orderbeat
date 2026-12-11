@@ -22,6 +22,13 @@ type tallyFieldsConfig struct {
 	Fields   []tallyFieldCfg   `json:"fields"`
 	Resync   map[string]string `json:"resync"`   // stream -> token
 	Discover string            `json:"discover"` // token
+	// Custom fields to read from orders and invoices.
+	Vouchers []voucherField `json:"voucher_fields"`
+}
+
+type voucherField struct {
+	ID  string `json:"id"`
+	Tag string `json:"tag"`
 }
 
 type tallyFieldCfg struct {
@@ -243,16 +250,20 @@ type foundField struct {
 const discoverSample = 500
 
 // BuildDiscoverXML asks for every field of records changed after fromAlterID.
-func BuildDiscoverXML(tallyType string, fromAlterID int64, companyName string) string {
+func BuildDiscoverXML(tallyType string, fromAlterID int64, companyName string, only ...string) string {
+	kind, kindFormula := "", ""
+	if len(only) > 0 {
+		kind, kindFormula = ",KindFilter", `<SYSTEM TYPE="Formula" NAME="KindFilter">`+only[0]+`</SYSTEM>`
+	}
 	return fmt.Sprintf(`<ENVELOPE>
   <HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>OrderBeatDiscover%s</ID></HEADER>
   <BODY>
     <DESC>
       <STATICVARIABLES><SVCURRENTCOMPANY>%s</SVCURRENTCOMPANY><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT></STATICVARIABLES>
-      <TDL><TDLMESSAGE><COLLECTION NAME="OrderBeatDiscover%s"><TYPE>%s</TYPE><NATIVEMETHOD>*</NATIVEMETHOD><FILTER>AlterFilter</FILTER></COLLECTION><SYSTEM TYPE="Formula" NAME="AlterFilter">$AlterID > %d</SYSTEM></TDLMESSAGE></TDL>
+      <TDL><TDLMESSAGE><COLLECTION NAME="OrderBeatDiscover%s"><TYPE>%s</TYPE><NATIVEMETHOD>*</NATIVEMETHOD><FILTER>AlterFilter%s</FILTER></COLLECTION><SYSTEM TYPE="Formula" NAME="AlterFilter">$AlterID > %d</SYSTEM>%s</TDLMESSAGE></TDL>
     </DESC>
   </BODY>
-</ENVELOPE>`, tallyType, esc(companyName), tallyType, tallyType, fromAlterID)
+</ENVELOPE>`, tallyType, esc(companyName), tallyType, tallyType, kind, fromAlterID, kindFormula)
 }
 
 // ParseDiscovered lists the custom fields on the records in Tally's answer.
@@ -294,13 +305,18 @@ func ParseDiscovered(raw []byte, entity string) ([]foundField, error) {
 	return out, nil
 }
 
-// discoverFields looks for custom fields on the newest customers and items.
+// discoverFields looks for custom fields on the newest customers, items and orders.
 func discoverFields(cfg Config, token string, watermarks map[string]int64) {
 	found := []foundField{}
-	for _, k := range []struct{ entity, typ, stream string }{
-		{"CUSTOMER", "Ledger", "LEDGER_PARTY"}, {"ITEM", "StockItem", "STOCK_ITEM"},
+	for _, k := range []struct{ entity, typ, stream, only string }{
+		{"CUSTOMER", "Ledger", "LEDGER_PARTY", ""}, {"ITEM", "StockItem", "STOCK_ITEM", ""},
+		{"ORDER", "Voucher", "VCH_SALES_ORDER", voucherKinds[0].filter}, {"ORDER", "Voucher", "VCH_SALES", voucherKinds[1].filter},
 	} {
-		raw, err := queryTallyXML(cfg, BuildDiscoverXML(k.typ, max(0, watermarks[k.stream]-discoverSample), cfg.CompanyName))
+		var only []string
+		if k.only != "" {
+			only = []string{k.only}
+		}
+		raw, err := queryTallyXML(cfg, BuildDiscoverXML(k.typ, max(0, watermarks[k.stream]-discoverSample), cfg.CompanyName, only...))
 		if err != nil {
 			log.Printf("[AGENT_LAN] looking for custom fields: %v", err)
 			return // asked again next cycle

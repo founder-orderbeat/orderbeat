@@ -203,6 +203,15 @@ export interface SyncConflict {
   app_snapshot: Record<string, unknown>;
   tally_snapshot: Record<string, unknown>;
   resolution_status: string;
+  kind: "CUSTOMER" | "ITEM" | "VOUCHER";
+  record_id: string;
+  record: string;
+  field: string;
+  app_value: string;
+  tally_value: string;
+  at: string;
+  /** OrderBeat kept its own value without asking; Tally's can still be chosen. */
+  auto: boolean;
 }
 
 export interface SyncDLQItem {

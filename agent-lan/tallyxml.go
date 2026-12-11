@@ -391,7 +391,7 @@ func BuildImportVoucherXML(v OutboxVoucher, companyName string, mappings ...map[
 		html.EscapeString(vDate),
 		html.EscapeString(v.VoucherNumber),
 		html.EscapeString(v.PartyName),
-		narrationXML(v.Narration),
+		narrationXML(v.Narration)+udfXML(v.Fields),
 		v.NetAmount,
 		extraXML.String(),
 	)

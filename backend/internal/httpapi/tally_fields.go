@@ -160,7 +160,7 @@ func tableOf(entity string) string {
 func loadTallyFields(ctx context.Context, tx pgx.Tx) ([]tallyField, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT id::text, entity, std_key, tally_name, label, target, mode, udf_type, udf_index, samples, found_in_tally
-		FROM tally_fields ORDER BY created_at, tally_name`)
+		FROM tally_fields WHERE entity <> 'ORDER' ORDER BY created_at, tally_name`)
 	if err != nil {
 		return nil, err
 	}
@@ -569,7 +569,11 @@ func agentFieldConfig(ctx context.Context, tx pgx.Tx, companyID string, reads in
 	if item != "" {
 		resync["STOCK_ITEM"] = item
 	}
-	return map[string]any{"fields": fields, "resync": resync, "discover": discover}, nil
+	vouchers, err := agentVoucherFields(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"fields": fields, "resync": resync, "discover": discover, "voucher_fields": vouchers}, nil
 }
 
 // handleAgentFields: POST /v1/sync/agent/fields. The connector reports what it
@@ -609,7 +613,7 @@ func (s *Server) handleAgentFields(w http.ResponseWriter, r *http.Request) {
 		n := 0
 		for _, f := range in.Found {
 			f.Name = strings.TrimSpace(f.Name)
-			if (f.Entity != "CUSTOMER" && f.Entity != "ITEM") || !reTallyName.MatchString(f.Name) || n >= 200 || strings.HasPrefix(strings.ToUpper(f.Name), "ORDERBEAT") {
+			if (f.Entity != "CUSTOMER" && f.Entity != "ITEM" && f.Entity != "ORDER") || !reTallyName.MatchString(f.Name) || n >= 200 || strings.HasPrefix(strings.ToUpper(f.Name), "ORDERBEAT") {
 				continue
 			}
 			if len(f.Samples) > 3 {

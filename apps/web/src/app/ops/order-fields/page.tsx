@@ -24,13 +24,16 @@ export default function OrderFieldsPage() {
   const [loadError, setLoadError] = useState("");
   const [message, setMessage] = useState<{ text: string; bad?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [inTally, setInTally] = useState<{ name: string; samples: string[] }[]>([]);
 
   const show = (list: OrderField[]) => setFields(list.map((f, i) => ({ ...f, key: i, optionText: f.options.join(", ") })));
 
   const load = useCallback(async () => {
     if (!token) return;
     try {
-      show((await apiFetch<{ fields: OrderField[] }>("/v1/order-fields", {}, token)).fields);
+      const r = await apiFetch<{ fields: OrderField[]; tally_fields?: { name: string; samples: string[] }[] }>("/v1/order-fields", {}, token);
+      show(r.fields);
+      setInTally(r.tally_fields || []);
       setLoadError("");
     } catch (e) {
       setLoadError(e instanceof Error ? e.message : "Could not load the order fields.");
@@ -62,10 +65,19 @@ export default function OrderFieldsPage() {
     }
   };
 
+  const findInTally = async () => {
+    try {
+      await apiFetch("/v1/tally/fields/discover", { method: "POST" }, token);
+      setMessage({ text: "Looking in Tally. Save your changes, then open this page again in a minute or two." });
+    } catch (err) {
+      setMessage({ text: err instanceof Error ? err.message : "Could not look in Tally", bad: true });
+    }
+  };
+
   const add = () =>
     setFields((fs) => [
       ...(fs || []),
-      { key: Date.now(), id: "", label: "", kind: "TEXT", options: [], optionText: "", required: false, office_only: false, on_print: true, rule_op: "", rule_value: "", rule_action: "APPROVAL" },
+      { key: Date.now(), id: "", label: "", kind: "TEXT", options: [], optionText: "", required: false, office_only: false, on_print: true, rule_op: "", rule_value: "", rule_action: "APPROVAL", tally_name: "", tally_mode: "OFF" },
     ]);
 
   return (
@@ -101,11 +113,24 @@ export default function OrderFieldsPage() {
                 {f.rule_op && <Field label="Value" value={f.rule_value} maxLength={60} required onChange={(v) => set(f.key, { rule_value: v })} hint={f.kind === "YESNO" ? "Yes or No" : f.kind === "DATE" ? "Like 2026-12-31" : undefined} />}
                 {f.rule_op && <SelectField label="Then" value={f.rule_action} options={[["APPROVAL", "Send for approval"], ["BLOCK", "Do not allow it"]]} onChange={(v) => set(f.key, { rule_action: v })} />}
               </div>
+              <div className="grid items-end gap-4 sm:grid-cols-3">
+                <SelectField
+                  label="Keep in Tally too?"
+                  value={f.tally_mode}
+                  options={[["OFF", "No"], ["FROM_TALLY", "Read it from Tally"], ["TO_TALLY", "Send it to Tally"], ["BOTH", "Both ways"]]}
+                  onChange={(v) => set(f.key, { tally_mode: v })}
+                />
+                {f.tally_mode !== "OFF" && <Field label="Field name in Tally" value={f.tally_name} maxLength={60} required list="tally-order-fields" onChange={(v) => set(f.key, { tally_name: v })} />}
+                {f.tally_mode !== "OFF" && <button type="button" onClick={() => void findInTally()} className="btn-secondary h-10 rounded-lg px-4 text-sm">Find fields in Tally</button>}
+              </div>
               <button type="button" onClick={() => setFields(fields.filter((x) => x.key !== f.key))} className="inline-flex items-center gap-1 text-sm font-medium text-rose-700">
                 <Trash2 className="h-4 w-4" /> Remove field
               </button>
             </Section>
           ))}
+          <datalist id="tally-order-fields">
+            {inTally.map((t) => <option key={t.name} value={t.name}>{t.samples.join(", ")}</option>)}
+          </datalist>
           <div className="flex gap-2">
             <button type="button" onClick={add} disabled={fields.length >= 20} className="btn-secondary h-10 rounded-lg px-4 text-sm">Add field</button>
             <button type="submit" disabled={busy} className="btn-primary h-10 rounded-lg px-5 text-sm">{busy ? "Saving…" : "Save"}</button>

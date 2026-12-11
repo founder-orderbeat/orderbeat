@@ -24,16 +24,22 @@ var voucherKinds = []voucherKind{
 	{"VCH_CREDIT_NOTE", `$$IsCreditNote:$VoucherTypeName`},
 }
 
-func BuildVoucherDeltaXML(k voucherKind, fromAlterID int64, companyName string) string {
+func BuildVoucherDeltaXML(k voucherKind, fromAlterID int64, companyName string, fields ...voucherField) string {
+	extra := ""
+	for _, f := range fields {
+		if m := tagKey(f.Tag); reMethod.MatchString(m) {
+			extra += "," + m
+		}
+	}
 	return fmt.Sprintf(`<ENVELOPE>
   <HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>OrderBeat_%s</ID></HEADER>
   <BODY>
     <DESC>
       <STATICVARIABLES><SVCURRENTCOMPANY>%s</SVCURRENTCOMPANY><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT></STATICVARIABLES>
-      <TDL><TDLMESSAGE><COLLECTION NAME="OrderBeat_%s"><TYPE>Voucher</TYPE><FETCH>GUID,REMOTEID,ALTERID,DATE,VOUCHERNUMBER,VOUCHERTYPENAME,PARTYLEDGERNAME,NARRATION,ISCANCELLED,AMOUNT,ALLINVENTORYENTRIES.STOCKITEMNAME,ALLINVENTORYENTRIES.ACTUALQTY,ALLINVENTORYENTRIES.BILLEDQTY,ALLINVENTORYENTRIES.RATE,ALLINVENTORYENTRIES.AMOUNT,ALLINVENTORYENTRIES.BATCHALLOCATIONS.ORDERNO,ALLLEDGERENTRIES.LEDGERNAME,ALLLEDGERENTRIES.AMOUNT</FETCH><FILTER>AlterFilter,KindFilter</FILTER></COLLECTION><SYSTEM TYPE="Formula" NAME="AlterFilter">$AlterID > %d</SYSTEM><SYSTEM TYPE="Formula" NAME="KindFilter">%s</SYSTEM></TDLMESSAGE></TDL>
+      <TDL><TDLMESSAGE><COLLECTION NAME="OrderBeat_%s"><TYPE>Voucher</TYPE><FETCH>GUID,REMOTEID,ALTERID,DATE,VOUCHERNUMBER,VOUCHERTYPENAME,PARTYLEDGERNAME,NARRATION,ISCANCELLED,AMOUNT,ALLINVENTORYENTRIES.STOCKITEMNAME,ALLINVENTORYENTRIES.ACTUALQTY,ALLINVENTORYENTRIES.BILLEDQTY,ALLINVENTORYENTRIES.RATE,ALLINVENTORYENTRIES.AMOUNT,ALLINVENTORYENTRIES.BATCHALLOCATIONS.ORDERNO,ALLLEDGERENTRIES.LEDGERNAME,ALLLEDGERENTRIES.AMOUNT%s</FETCH><FILTER>AlterFilter,KindFilter</FILTER></COLLECTION><SYSTEM TYPE="Formula" NAME="AlterFilter">$AlterID > %d</SYSTEM><SYSTEM TYPE="Formula" NAME="KindFilter">%s</SYSTEM></TDLMESSAGE></TDL>
     </DESC>
   </BODY>
-</ENVELOPE>`, k.stream, esc(companyName), k.stream, fromAlterID, k.filter)
+</ENVELOPE>`, k.stream, esc(companyName), k.stream, extra, fromAlterID, k.filter)
 }
 
 // child is the text of the named element directly under nodes.
@@ -47,7 +53,7 @@ func child(nodes []xmlNode, tag string) string {
 }
 
 // ParseVoucherDeltas turns Tally's vouchers into the records OrderBeat takes.
-func ParseVoucherDeltas(raw []byte, stream, companyID string) ([]map[string]any, error) {
+func ParseVoucherDeltas(raw []byte, stream, companyID string, fields ...voucherField) ([]map[string]any, error) {
 	var env struct {
 		Coll xmlNode `xml:"BODY>DATA>COLLECTION"`
 	}
@@ -108,6 +114,17 @@ func ParseVoucherDeltas(raw []byte, stream, companyID string) ([]map[string]any,
 		}
 		snap := map[string]any{"voucher_number": get("VOUCHERNUMBER"), "voucher_kind": get("VOUCHERTYPENAME"), "party_name": party,
 			"net_amount": math.Round(net*100) / 100, "narration": get("NARRATION"), "guid": guid, "cancelled": TallyYes(get("ISCANCELLED")), "lines": lines}
+		if stream == "VCH_SALES_ORDER" || stream == "VCH_SALES" {
+			own := map[string]any{}
+			for _, f := range fields {
+				if x, ok := find(v.Nodes, tagKey(f.Tag), true); ok && x != "" {
+					own[f.ID] = x
+				}
+			}
+			if len(own) > 0 {
+				snap["fields"] = own
+			}
+		}
 		if d, err := time.Parse("20060102", get("DATE")); err == nil {
 			snap["voucher_date"] = d.Format("2006-01-02")
 		}
@@ -133,13 +150,13 @@ const vouchersEvery = time.Minute
 
 var vouchersLast time.Time
 
-func pullVouchers(cfg Config, watermarks map[string]int64) (stop bool) {
+func pullVouchers(cfg Config, watermarks map[string]int64, fields []voucherField) (stop bool) {
 	if time.Since(vouchersLast) < vouchersEvery {
 		return false
 	}
 	vouchersLast = time.Now()
 	for _, k := range voucherKinds {
-		raw, err := queryTallyXML(cfg, BuildVoucherDeltaXML(k, streamStartAlterID(watermarks, k.stream, 0), cfg.CompanyName))
+		raw, err := queryTallyXML(cfg, BuildVoucherDeltaXML(k, streamStartAlterID(watermarks, k.stream, 0), cfg.CompanyName, fields...))
 		if err != nil {
 			log.Printf("[AGENT_LAN] reading %s: %v", k.stream, err)
 			continue
@@ -148,7 +165,7 @@ func pullVouchers(cfg Config, watermarks map[string]int64) (stop bool) {
 			log.Printf("[AGENT_LAN] reading %s: %s", k.stream, tErr)
 			continue
 		}
-		recs, err := ParseVoucherDeltas(raw, k.stream, cfg.CompanyID)
+		recs, err := ParseVoucherDeltas(raw, k.stream, cfg.CompanyID, fields...)
 		if err != nil {
 			log.Printf("[AGENT_LAN] reading %s: %v", k.stream, err)
 			continue

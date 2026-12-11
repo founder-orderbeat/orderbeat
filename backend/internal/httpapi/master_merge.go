@@ -87,6 +87,7 @@ type mergeResult struct {
 	Values    map[string]string // value to keep in OrderBeat per field
 	Conflicts []string          // fields changed on both sides that need a person
 	FromTally []string          // fields taken from Tally
+	Overruled []string          // fields changed on both sides where OrderBeat's value was kept
 }
 
 // mergeMasterFields applies Tally's values field by field. tally only holds the
@@ -116,6 +117,8 @@ func mergeMasterFields(fields []masterField, baseline, app, tally map[string]str
 		}
 		if f.Money || strict {
 			res.Conflicts = append(res.Conflicts, f.Name)
+		} else {
+			res.Overruled = append(res.Overruled, f.Name)
 		}
 	}
 	return res
@@ -299,6 +302,25 @@ func applyTallyToMaster(ctx context.Context, tx pgx.Tx, companyID, table, id str
 			}
 		}
 	}
+	// Settled without waiting, but listed so a person can choose Tally's value.
+	for _, f := range res.Overruled {
+		appSnap, _ := json.Marshal(map[string]string{f: row.Values[f]})
+		tallySnap, _ := json.Marshal(map[string]string{f: tally[f]})
+		if _, err := tx.Exec(ctx, `
+			DELETE FROM sync_conflicts WHERE entity_id = $1 AND field_name = $2 AND resolution_status = 'KEPT_APP' AND resolved_by IS NULL
+		`, id, f); err != nil {
+			return res, err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO sync_conflicts (id, company_id, app_sync_txn_id, tally_remote_id, tally_alter_id, reason_summary,
+			                            app_snapshot, tally_snapshot, entity_type, entity_id, field_name, resolution_status, resolved_at)
+			VALUES ($1,$2,$3,NULLIF($4,''),$5,$6,$7::jsonb,$8::jsonb,$9,$10,$11,'KEPT_APP',NOW())
+		`, uuid.NewString(), companyID, "MASTER-"+entityTypeFor(table)+"-"+id+"-"+f, remoteID, alterID,
+			fmt.Sprintf("%s changed in both OrderBeat and Tally for %s: OrderBeat's value was kept", labels[f], row.Values["name"]),
+			string(appSnap), string(tallySnap), entityTypeFor(table), id, f); err != nil {
+			return res, err
+		}
+	}
 	baseJSON, _ := json.Marshal(newBase)
 	if _, err := tx.Exec(ctx, `
 		UPDATE `+table+` SET tally_baseline = $2::jsonb, app_changed_fields = $3,
@@ -375,7 +397,10 @@ func resolveMasterConflict(ctx context.Context, tx pgx.Tx, entityType, entityID,
 		var snap map[string]string
 		_ = json.Unmarshal(tallySnap, &snap)
 		row.Values[field] = snap[field]
-		delete(row.AppChanged, field)
+		// Tally may have been sent OrderBeat's value since: then it goes back.
+		if row.AppChanged[field] = row.Baseline[field] != snap[field]; !row.AppChanged[field] {
+			delete(row.AppChanged, field)
+		}
 		if err := saveMasterValues(ctx, tx, table, entityID, row.Values); err != nil {
 			return err
 		}

@@ -392,6 +392,7 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("POST /v1/sync/resume", s.requireAuth(s.handleSyncResume))
 	s.Mux.HandleFunc("GET /v1/sync/watermarks", s.requireAuth(requireSyncManager(s.handleSyncWatermarks)))
 	s.Mux.HandleFunc("GET /v1/sync/conflicts", s.requireAuth(requireSyncManager(s.handleListConflicts)))
+	s.Mux.HandleFunc("POST /v1/sync/conflicts/resolve", s.requireAuth(s.handleResolveConflicts))
 	s.Mux.HandleFunc("POST /v1/sync/conflicts/{id}/resolve", s.requireAuth(s.handleResolveConflict))
 	s.Mux.HandleFunc("GET /v1/sync/dlq", s.requireAuth(requireSyncManager(s.handleListDLQ)))
 	s.Mux.HandleFunc("POST /v1/sync/dlq/{id}/retry", s.requireAuth(s.handleRetryDLQ))

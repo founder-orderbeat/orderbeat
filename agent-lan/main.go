@@ -64,29 +64,30 @@ type OutboxBatch struct {
 }
 
 type OutboxVoucher struct {
-	AppSyncTxnID  string       `json:"app_sync_txn_id"`
-	VoucherType   string       `json:"voucher_type"`
-	VoucherNumber string       `json:"voucher_number"`
-	VoucherDate   string       `json:"voucher_date"`
-	PartyName     string       `json:"party_name"`
-	GrossAmount   float64      `json:"gross_amount"`
-	TaxAmount     float64      `json:"tax_amount"`
-	NetAmount     float64      `json:"net_amount"`
-	CGSTTotal     float64      `json:"cgst_total"`
-	SGSTTotal     float64      `json:"sgst_total"`
-	IGSTTotal     float64      `json:"igst_total"`
-	PaymentMode   string       `json:"payment_mode"`
-	AgstRefNumber string       `json:"agst_ref_number"`
-	Narration     string       `json:"narration"`
-	TallyType     string       `json:"tally_voucher_type"` // invoices: the Sales voucher type to use
-	OrderNumber   string       `json:"order_number"`
-	InvoiceNumber string       `json:"invoice_number"` // credit notes: the invoice taken back
-	OrderDate     string       `json:"order_date"`
-	DueDate       string       `json:"due_date"`
-	PartyGSTIN    string       `json:"party_gstin"`
-	PartyState    string       `json:"party_state"`
-	Godown        string       `json:"godown"` // the one the company usually sells from
-	Lines         []OutboxLine `json:"lines"`
+	AppSyncTxnID  string        `json:"app_sync_txn_id"`
+	VoucherType   string        `json:"voucher_type"`
+	VoucherNumber string        `json:"voucher_number"`
+	VoucherDate   string        `json:"voucher_date"`
+	PartyName     string        `json:"party_name"`
+	GrossAmount   float64       `json:"gross_amount"`
+	TaxAmount     float64       `json:"tax_amount"`
+	NetAmount     float64       `json:"net_amount"`
+	CGSTTotal     float64       `json:"cgst_total"`
+	SGSTTotal     float64       `json:"sgst_total"`
+	IGSTTotal     float64       `json:"igst_total"`
+	PaymentMode   string        `json:"payment_mode"`
+	AgstRefNumber string        `json:"agst_ref_number"`
+	Narration     string        `json:"narration"`
+	TallyType     string        `json:"tally_voucher_type"` // invoices: the Sales voucher type to use
+	OrderNumber   string        `json:"order_number"`
+	InvoiceNumber string        `json:"invoice_number"` // credit notes: the invoice taken back
+	OrderDate     string        `json:"order_date"`
+	DueDate       string        `json:"due_date"`
+	PartyGSTIN    string        `json:"party_gstin"`
+	PartyState    string        `json:"party_state"`
+	Godown        string        `json:"godown"` // the one the company usually sells from
+	Fields        []OutboxField `json:"fields"` // the company's own order fields
+	Lines         []OutboxLine  `json:"lines"`
 }
 
 // loadConfig reads the agent's settings. Outside AGENT_DEV=1 there are no demo
@@ -651,7 +652,7 @@ func pullTallyDeltas(cfg Config, watermarks map[string]int64, alterID *int64, ma
 	}
 
 	// 3. Orders, invoices, payments and credit notes; then balances and stock.
-	if pullVouchers(cfg, watermarks) {
+	if pullVouchers(cfg, watermarks, tf.Vouchers) {
 		return
 	}
 	pullFigures(cfg, syncCfg)
