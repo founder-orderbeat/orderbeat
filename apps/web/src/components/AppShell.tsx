@@ -89,6 +89,7 @@ const OPS_NAV_ITEMS: OpsNavItem[] = [
   { group: "Field team", href: "/ops/chat", label: "Team chat", icon: MessageSquare, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"], featureFlag: "team_chat" },
   { group: "Tally", href: "/ops/sync", label: "Tally sync", icon: RefreshCw, roles: ["ADMIN", "ACCOUNTANT"], requireSyncPerm: true, featureFlag: "tally_sync" },
   { group: "Tally", href: "/ops/sync/fields", label: "Tally fields", icon: ListChecks, roles: ["ADMIN", "ACCOUNTANT"], requireSyncPerm: true, featureFlag: "tally_sync" },
+  { group: "Tally", href: "/ops/invoicing", label: "Invoice settings", icon: Receipt, roles: ["ADMIN"] },
   { group: "Tally", href: "/admin?tab=sync", label: "Tally settings", icon: Sliders, roles: [], requireSyncPerm: true, hideForRoles: ["ADMIN"], featureFlag: "tally_sync" },
   { group: "Insights", href: "/ops/ai", label: "AI assistant", icon: Sparkles, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP"], featureFlag: "ai_copilot" },
   { group: "Settings", href: "/admin", label: "Settings", icon: ShieldCheck, roles: ["ADMIN"] },

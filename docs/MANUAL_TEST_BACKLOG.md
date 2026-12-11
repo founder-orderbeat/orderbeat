@@ -252,3 +252,15 @@ item above also mentions Tally or a real phone, only that part is left to check:
 - a half-filled side panel asks before it closes
 - the live map: pins, popups, and leaving it mid-zoom
 - an expense claim and its approval; team chat; the shop's reorder link
+
+## Invoices made in OrderBeat: check in a real Tally (LAN connector)
+Set up: a voucher type "OrderBeat Sales" (type Sales, numbering Manual, prevent
+duplicates), then Invoice settings > In OrderBeat.
+- [ ] An order placed after switching arrives in Tally with its order number
+- [ ] Its invoice arrives under "OrderBeat Sales", keeps its OB number, and opens as an item invoice
+- [ ] The order is no longer pending in Tally's sales order outstandings (part billed: the rest is)
+- [ ] GST, HSN summary and place of supply are right, for a customer in the same state and in another
+- [ ] Stock goes down once; the customer owes the invoice amount against the invoice number
+- [ ] The main godown is called "Main Location"; if it was renamed, note what Tally says
+- [ ] A customer's state in Tally arrives in OrderBeat
+- [ ] Ordinary Tally sales do not appear as orders in OrderBeat

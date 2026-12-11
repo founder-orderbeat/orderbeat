@@ -116,7 +116,7 @@ func (s *Server) handleTargets(w http.ResponseWriter, r *http.Request, claims *a
 			           FROM vouchers v
 			           WHERE v.company_id = u.company_id
 			             AND v.created_by = u.id
-			             AND v.voucher_type IN ('SALES_ORDER', 'SALES_INVOICE')
+			             AND `+salesValueSQL+`
 			             AND v.workflow_state = 'COMMITTED'
 			             AND TO_CHAR(v.voucher_date, 'YYYY-MM') = $2
 			       ), 0)::float8 AS achieved_rev,
@@ -126,7 +126,7 @@ func (s *Server) handleTargets(w http.ResponseWriter, r *http.Request, claims *a
 			           FROM vouchers v
 			           WHERE v.company_id = u.company_id
 			             AND v.created_by = u.id
-			             AND v.voucher_type IN ('SALES_ORDER', 'SALES_INVOICE')
+			             AND `+salesValueSQL+`
 			             AND v.workflow_state = 'COMMITTED'
 			             AND TO_CHAR(v.voucher_date, 'YYYY-MM') = $2
 			       ), 0) AS achieved_orders,

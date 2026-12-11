@@ -102,9 +102,16 @@ export interface Voucher {
   sync_status: string;
   origin_mode: string;
   net_amount: number;
+  /** Orders: "" (not billed here), PART, BILLED or CLOSED. */
+  billing?: string;
+  /** Invoices made in OrderBeat: the order they bill. */
+  order_number?: string;
 }
 
 export interface VoucherDetail extends Voucher {
+  cancelled_reason?: string;
+  /** The order may already be billed in Tally: ask before billing it here. */
+  check_tally_billing?: boolean;
   company_legal_name?: string;
   company_gstin?: string;
   company_address?: string;
@@ -151,6 +158,13 @@ export interface VoucherDetail extends Voucher {
     igst_amount: number;
     scheme_hint: string;
     line_total: number;
+    /** In base units. */
+    qty: number;
+    billed_qty: number;
+    base_unit: string;
+    rate_unit: string;
+    qty_text: string;
+    free_text: string;
   }[];
   allocations: {
     agst_ref_number: string;
@@ -299,6 +313,11 @@ async function apiFetchOnce<T>(
     );
   }
   return data as T;
+}
+
+/** To the paisa, for printed documents. */
+export function fmtExact(n: number): string {
+  return "₹" + (n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 export function fmtINR(n: number): string {

@@ -405,6 +405,55 @@ test("no company's name leaks into another's workspace", async ({ page }) => {
   expect(problems).toEqual([]);
 });
 
+test("invoices made in OrderBeat: part of an order, then the rest", async ({ page }) => {
+  const admin = await as("ADMIN");
+  const c = await newCustomer();
+  try {
+    const problems = await open(page, "ADMIN", "/ops/invoicing");
+    await expect(page.getByLabel(/^In Tally/)).toBeChecked();
+    await page.getByLabel(/^In OrderBeat/).check();
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByText("Saved.")).toBeVisible();
+
+    await page.goto("/ops/orders");
+    await fillOrder(page, c.name);
+    await page.getByRole("button", { name: "Place order" }).click();
+    await row(page, c.name).getByRole("button", { name: "Make invoice" }).click();
+    const panel = page.getByRole("dialog");
+    const box = panel.getByLabel(/^Bill Playwright Tea/);
+    const all = Number(await box.inputValue());
+    await box.fill(String(all + 1));
+    await expect(panel.getByRole("button", { name: "Make invoice" })).toBeDisabled();
+    await box.fill(String(all / 2));
+    await panel.getByRole("button", { name: "Make invoice" }).click();
+    await expect(page.getByText(/^Invoice OB\/\S+ made · ₹2,520/)).toBeVisible();
+    await expect(row(page, c.name)).toContainText("Part billed");
+    await expect(row(page, c.name).getByRole("button", { name: "Cancel" })).toHaveCount(0);
+
+    await row(page, c.name).getByRole("button", { name: "Make invoice" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Make invoice" }).click();
+    await expect(row(page, c.name)).toContainText("Billed");
+    await expect(row(page, c.name).getByRole("button", { name: "Make invoice" })).toHaveCount(0);
+
+    await page.getByRole("button", { name: /^Invoices \(/ }).click();
+    const bill = row(page, c.name).first();
+    await bill.getByRole("button", { name: "Print" }).click();
+    const sheet = page.locator(".max-w-3xl");
+    await expect(sheet).toContainText("TAX INVOICE");
+    await expect(sheet).toContainText("2,520.00");
+    await expect(sheet).toContainText(/Order: SO\//);
+    await sheet.getByRole("button", { name: "Close" }).click();
+    page.once("dialog", (d) => void d.accept("Wrong quantity"));
+    await bill.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByText(/^Cancelled OB\//)).toBeVisible();
+    await page.getByRole("button", { name: /^Orders \(/ }).click();
+    await expect(row(page, c.name)).toContainText("Part billed");
+    expect(problems).toEqual([]);
+  } finally {
+    await call("PUT", "/v1/invoicing", admin, { place: "TALLY" });
+  }
+});
+
 test.describe("Tally fields", () => {
   test("switch a field on and off, and add the company's own", async ({ page }) => {
     const problems = await open(page, "ADMIN", "/ops/sync/fields");

@@ -7,6 +7,9 @@ import { Plus, CheckCircle2, PauseCircle, Printer } from "lucide-react";
 import { apiFetch, fmtINR, Party, StockBatch, StockItem, TallyStatus, Voucher } from "@/lib/api";
 import { unitInfoOf } from "@/lib/units";
 import { useAuth } from "@/lib/auth-context";
+import type { Invoicing } from "@/lib/invoicing";
+import { BILLING_LABEL } from "@/lib/invoicing";
+import { BillPanel } from "@/components/ops/BillPanel";
 import { CustomerForm } from "@/components/ops/CustomerForm";
 import { ItemForm } from "@/components/ops/ItemForm";
 import { PaymentForm } from "@/components/ops/PaymentForm";
@@ -131,6 +134,13 @@ export function DirectoryTab({
     if (new URLSearchParams(window.location.search).get("new") === "1") router.replace("/ops/orders/new");
   }, [router]);
 
+  const [invoicing, setInvoicing] = useState<Invoicing | null>(null);
+  const [billing, setBilling] = useState("");
+  useEffect(() => {
+    apiFetch<Invoicing>("/v1/invoicing", {}, token).then(setInvoicing).catch(() => undefined);
+  }, [token]);
+  const billsHere = invoicing?.place === "ORDERBEAT";
+
   const [showReceiptForm, setShowReceiptForm] = useState(false);
   const [showPartyForm, setShowPartyForm] = useState(false);
   const [showItemForm, setShowItemForm] = useState(false);
@@ -175,6 +185,31 @@ export function DirectoryTab({
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Cancel failed");
+    }
+  }
+
+  /** One already in Tally must be cancelled there too. */
+  async function cancelInvoice(v: Voucher) {
+    const inTally = v.sync_status === "SYNCED";
+    if (inTally && !confirm(`${v.voucher_number} is in Tally. Have you cancelled it there?`)) return;
+    const reason = prompt(`Cancel invoice ${v.voucher_number}? Its number will not be used again. Reason:`);
+    if (reason === null) return;
+    try {
+      await apiFetch(`/v1/invoices/${v.id}/cancel`, { method: "POST", body: JSON.stringify({ reason, cancelled_in_tally: inTally }) }, token);
+      onToast(`Cancelled ${v.voucher_number}.`);
+      onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Cancel failed");
+    }
+  }
+
+  async function reopenBilling(v: Voucher) {
+    try {
+      await apiFetch(`/v1/vouchers/${v.id}/close-billing`, { method: "POST", body: JSON.stringify({ closed: false }) }, token);
+      onToast(`${v.voucher_number} can be billed again.`);
+      onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Could not reopen billing");
     }
   }
 
@@ -243,6 +278,19 @@ export function DirectoryTab({
         </div>
       </div>
 
+      {billing && (
+        <BillPanel
+          token={token}
+          orderId={billing}
+          office={office}
+          onClose={() => setBilling("")}
+          onDone={(msg) => {
+            setBilling("");
+            onToast(msg);
+            onRefresh();
+          }}
+        />
+      )}
       {showPartyForm && <CustomerForm token={token} onCancel={() => setShowPartyForm(false)} onDone={formDone(setShowPartyForm)} />}
 
       {showItemForm && <ItemForm token={token} onCancel={() => setShowItemForm(false)} onDone={formDone(setShowItemForm)} />}
@@ -315,7 +363,7 @@ export function DirectoryTab({
             </thead>
             <tbody className="divide-y divide-slate-100">
               {activeVouchers.length === 0 && (
-                <tr><td colSpan={8} className="px-3 py-6 text-center text-slate-500">{loadFailed ? "Could not load this list. Use Retry above." : noMatch || (subTab === "receipts" ? "No payments yet. Record one, or they arrive from Tally once it is connected." : subTab === "invoices" ? "No invoices yet. They arrive from Tally once it is connected." : "No orders yet. Create one with New order, or connect Tally to bring yours in.")}</td></tr>
+                <tr><td colSpan={8} className="px-3 py-6 text-center text-slate-500">{loadFailed ? "Could not load this list. Use Retry above." : noMatch || (subTab === "receipts" ? "No payments yet. Record one, or they arrive from Tally once it is connected." : subTab === "invoices" ? (billsHere ? "No invoices yet. Make one from an approved order." : "No invoices yet. They arrive from Tally once it is connected.") : "No orders yet. Create one with New order, or connect Tally to bring yours in.")}</td></tr>
               )}
               {activeVouchers
                 .map((v) => (
@@ -345,12 +393,23 @@ export function DirectoryTab({
                       <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${v.workflow_state === "COMMITTED" ? "bg-emerald-50 text-emerald-700" : v.workflow_state === "QUARANTINED" ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-700"}`}>
                         {v.workflow_state}
                       </span>
+                      {v.billing && <span className="ml-1 whitespace-nowrap rounded-full bg-sky-50 px-2 py-0.5 text-xs font-semibold text-sky-800">{BILLING_LABEL[v.billing]}</span>}
+                      {v.order_number && <div className="mt-0.5 text-xs text-slate-500">Order {v.order_number}</div>}
                     </td>
                     <td className="px-3 py-2 font-mono text-xs">{v.sync_status}</td>
                     <td className="tabular-nums px-3 py-2 text-right font-semibold">{fmtINR(v.net_amount)}</td>
                     <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
                       <div className="flex flex-wrap items-center gap-1">
-                        {v.voucher_type === "SALES_ORDER" && v.sync_status !== "SYNCED" && v.workflow_state !== "CANCELLED" && (
+                        {invoicing?.can_bill && v.voucher_type === "SALES_ORDER" && v.workflow_state === "COMMITTED" && (!v.billing || v.billing === "PART") && (
+                          <button onClick={() => setBilling(v.id)} className="btn-primary rounded px-2 py-0.5 text-xs">Make invoice</button>
+                        )}
+                        {billsHere && office && v.billing === "CLOSED" && (
+                          <button onClick={() => void reopenBilling(v)} className="btn-secondary rounded px-2 py-0.5 text-xs">Reopen billing</button>
+                        )}
+                        {v.voucher_type === "SALES_INVOICE" && v.order_number && v.workflow_state !== "CANCELLED" && ["ADMIN", "ACCOUNTANT"].includes(role) && (
+                          <button onClick={() => void cancelInvoice(v)} className="rounded border border-rose-200 bg-white px-2 py-0.5 text-xs font-semibold text-rose-700 hover:bg-rose-50">Cancel</button>
+                        )}
+                        {v.voucher_type === "SALES_ORDER" && v.sync_status !== "SYNCED" && v.workflow_state !== "CANCELLED" && v.billing !== "PART" && v.billing !== "BILLED" && (
                           <button
                             title="Cancel this order (only before it reaches Tally)"
                             onClick={() => void cancelOrder(v.id, v.voucher_number)}

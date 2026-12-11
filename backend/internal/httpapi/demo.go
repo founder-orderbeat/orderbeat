@@ -70,7 +70,7 @@ func demoBlockedWrite(method, path string) bool {
 	}
 	for _, p := range []string{
 		"/v1/admin/users", "/v1/admin/devices/", "/v1/admin/license", "/v1/admin/companies",
-		"/v1/auth/passkeys/register", "/v1/sync/history-import", "/v1/tdl/settings", "/v1/tally/fields",
+		"/v1/auth/passkeys/register", "/v1/sync/history-import", "/v1/tdl/settings", "/v1/tally/fields", "/v1/invoicing",
 		"/v1/media/upload", "/v1/ai/shelf-photo",
 	} {
 		if strings.HasPrefix(path, p) {

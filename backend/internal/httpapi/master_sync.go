@@ -192,7 +192,9 @@ const voucherReadyForTallySQL = `
 		SELECT 1 FROM parties mp WHERE mp.id = v.party_id AND mp.tally_status = 'IN_TALLY'))
 	AND NOT EXISTS (
 		SELECT 1 FROM voucher_lines mvl JOIN stock_items msi ON msi.id = mvl.item_id
-		WHERE mvl.voucher_id = v.id AND msi.tally_status <> 'IN_TALLY')`
+		WHERE mvl.voucher_id = v.id AND msi.tally_status <> 'IN_TALLY')
+	AND (v.order_id IS NULL OR EXISTS ( -- an invoice follows its order
+		SELECT 1 FROM vouchers mo WHERE mo.id = v.order_id AND mo.sync_status IN ('SYNCED', 'LOCAL_ONLY')))`
 
 // isTallyDuplicate reports a Tally error that means the master already exists,
 // which for us means "link to it", not a failure.

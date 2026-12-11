@@ -9,7 +9,7 @@ import { firstLoadError, LoadErrorBanner } from "@/components/LoadErrorBanner";
 import { brandFill } from "@/lib/brand";
 import { useAuth } from "@/lib/auth-context";
 import { stateName } from "@/lib/gst";
-import { apiFetch, fmtINR, Party, StockBatch, StockItem, Voucher, VoucherDetail } from "@/lib/api";
+import { apiFetch, fmtExact, fmtINR, Party, StockBatch, StockItem, Voucher, VoucherDetail } from "@/lib/api";
 
 const PAGE_SIZE = 25;
 const PAGER_LABEL: Record<DirTab, string> = { parties: "Customers", items: "Items", orders: "Sales orders", invoices: "Invoices", receipts: "Payments" };
@@ -322,7 +322,7 @@ function Directory({ title, subtitle, tabs, extras }: DirectoryPageProps) {
                         <span className="tabular-nums ">{fmtINR(l.line_total)}</span>
                       </div>
                       <div className="tabular-nums mt-1 text-xs text-slate-500">
-                        {l.boxes} Bx (+{l.free_boxes} free){l.hsn_code ? ` · HSN ${l.hsn_code}` : ""} · {l.igst_amount > 0 ? `IGST ${fmtINR(l.igst_amount)}` : `CGST ${fmtINR(l.cgst_amount)} · SGST ${fmtINR(l.sgst_amount)}`}
+                        {l.qty_text}{l.free_text ? ` (+${l.free_text} free)` : ""}{l.hsn_code ? ` · HSN ${l.hsn_code}` : ""} · {l.igst_amount > 0 ? `IGST ${fmtINR(l.igst_amount)}` : `CGST ${fmtINR(l.cgst_amount)} · SGST ${fmtINR(l.sgst_amount)}`}
                       </div>
                     </div>
                   ))}
@@ -417,6 +417,8 @@ function Directory({ title, subtitle, tabs, extras }: DirectoryPageProps) {
                   <div className="tabular-nums  text-xs text-slate-600">
                     Date: {printVoucher.voucher_date}
                   </div>
+                  {printVoucher.order_number && <div className="text-xs text-slate-600">Order: {printVoucher.order_number}</div>}
+                  {printVoucher.workflow_state === "CANCELLED" && <div className="mt-1 text-base font-bold text-rose-700">CANCELLED</div>}
                 </div>
               </div>
 
@@ -495,6 +497,7 @@ function Directory({ title, subtitle, tabs, extras }: DirectoryPageProps) {
                       <th className="border border-slate-300 px-2.5 py-2">HSN</th>
                       <th className="border border-slate-300 px-2.5 py-2 text-right">Qty (Free)</th>
                       <th className="border border-slate-300 px-2.5 py-2 text-right">Rate</th>
+                      <th className="border border-slate-300 px-2.5 py-2 text-right">Taxable</th>
                       <th className="border border-slate-300 px-2.5 py-2 text-right">GST %</th>
                       {inter ? (
                         <th className="border border-slate-300 px-2.5 py-2 text-right">IGST</th>
@@ -517,24 +520,27 @@ function Directory({ title, subtitle, tabs, extras }: DirectoryPageProps) {
                         </td>
                         <td className="border border-slate-300 px-2.5 py-2 font-mono">{l.hsn_code || "—"}</td>
                         <td className="tabular-nums border border-slate-300 px-2.5 py-2 text-right">
-                          {l.boxes} Bx{l.free_boxes > 0 ? ` (+${l.free_boxes})` : ""}
+                          {l.qty_text}{l.free_text ? ` (+${l.free_text} free)` : ""}
                         </td>
                         <td className="tabular-nums border border-slate-300 px-2.5 py-2 text-right">
-                          {fmtINR(l.unit_rate)}
+                          {fmtExact(l.unit_rate)}<span className="text-slate-500"> / {l.rate_unit}</span>
+                        </td>
+                        <td className="tabular-nums border border-slate-300 px-2.5 py-2 text-right">
+                          {fmtExact(l.line_total - l.cgst_amount - l.sgst_amount - l.igst_amount)}
                         </td>
                         <td className="tabular-nums border border-slate-300 px-2.5 py-2 text-right">
                           {l.gst_rate}%
                         </td>
                         {inter ? (
-                          <td className="tabular-nums border border-slate-300 px-2.5 py-2 text-right">{fmtINR(l.igst_amount)}</td>
+                          <td className="tabular-nums border border-slate-300 px-2.5 py-2 text-right">{fmtExact(l.igst_amount)}</td>
                         ) : (
                           <>
-                            <td className="tabular-nums border border-slate-300 px-2.5 py-2 text-right">{fmtINR(l.cgst_amount)}</td>
-                            <td className="tabular-nums border border-slate-300 px-2.5 py-2 text-right">{fmtINR(l.sgst_amount)}</td>
+                            <td className="tabular-nums border border-slate-300 px-2.5 py-2 text-right">{fmtExact(l.cgst_amount)}</td>
+                            <td className="tabular-nums border border-slate-300 px-2.5 py-2 text-right">{fmtExact(l.sgst_amount)}</td>
                           </>
                         )}
                         <td className="tabular-nums border border-slate-300 px-2.5 py-2 text-right font-bold">
-                          {fmtINR(l.line_total)}
+                          {fmtExact(l.line_total)}
                         </td>
                       </tr>
                     ))}
@@ -558,7 +564,7 @@ function Directory({ title, subtitle, tabs, extras }: DirectoryPageProps) {
                         <td className="border border-slate-300 px-3 py-2 font-mono">{a.payment_mode}</td>
                         <td className="border border-slate-300 px-3 py-2 font-mono">{a.agst_ref_number}</td>
                         <td className="tabular-nums border border-slate-300 px-3 py-2 text-right font-bold">
-                          {fmtINR(a.allocated_amount)}
+                          {fmtExact(a.allocated_amount)}
                         </td>
                       </tr>
                     ))}
@@ -570,15 +576,15 @@ function Directory({ title, subtitle, tabs, extras }: DirectoryPageProps) {
                 <div className="w-64 space-y-1.5 rounded-xl border border-slate-300 bg-slate-50 p-4 font-mono">
                   <div className="flex justify-between text-slate-600">
                     <span>Gross / Taxable:</span>
-                    <span>{fmtINR(printVoucher.gross_amount)}</span>
+                    <span>{fmtExact(printVoucher.gross_amount)}</span>
                   </div>
                   <div className="flex justify-between text-slate-600">
                     <span>Total GST Tax:</span>
-                    <span>{fmtINR(printVoucher.tax_amount)}</span>
+                    <span>{fmtExact(printVoucher.tax_amount)}</span>
                   </div>
                   <div className="flex justify-between border-t border-slate-300 pt-1.5 text-sm font-black text-brand-navy">
                     <span>Net Total:</span>
-                    <span>{fmtINR(printVoucher.net_amount)}</span>
+                    <span>{fmtExact(printVoucher.net_amount)}</span>
                   </div>
                 </div>
               </div>

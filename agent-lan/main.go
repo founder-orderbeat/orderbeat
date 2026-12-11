@@ -66,6 +66,12 @@ type OutboxVoucher struct {
 	PaymentMode   string       `json:"payment_mode"`
 	AgstRefNumber string       `json:"agst_ref_number"`
 	Narration     string       `json:"narration"`
+	TallyType     string       `json:"tally_voucher_type"` // invoices: the Sales voucher type to use
+	OrderNumber   string       `json:"order_number"`
+	OrderDate     string       `json:"order_date"`
+	DueDate       string       `json:"due_date"`
+	PartyGSTIN    string       `json:"party_gstin"`
+	PartyState    string       `json:"party_state"`
 	Lines         []OutboxLine `json:"lines"`
 }
 
@@ -496,6 +502,7 @@ func pullTallyDeltas(cfg Config, watermarks map[string]int64, alterID *int64, ma
 						"parent":          l.Parent,
 						"phone":           l.Phone,
 						"gstin":           l.GSTIN,
+						"state_name":      l.StateName,
 						"credit_limit":    l.CreditLimit,
 						"closing_balance": l.ClosingBalance,
 						"fields":          extraValues(tf.Fields, "CUSTOMER", l.Rest),

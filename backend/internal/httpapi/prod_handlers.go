@@ -122,26 +122,56 @@ func (s *Server) handleGetVoucherDetail(w http.ResponseWriter, r *http.Request, 
 			IGST      float64 `json:"igst_amount"`
 			Scheme    string  `json:"scheme_hint"`
 			LineTotal float64 `json:"line_total"`
+			Qty       float64 `json:"qty"` // in base units, like billed_qty
+			BilledQty float64 `json:"billed_qty"`
+			BaseUnit  string  `json:"base_unit"`
+			RateUnit  string  `json:"rate_unit"`
+			QtyText   string  `json:"qty_text"` // "2 Box 3 Pcs"
+			FreeText  string  `json:"free_text"`
+			itemID    string
+			free      float64
 		}
 		var lines []lineDTO
 		lRows, err := tx.Query(r.Context(), `
 			SELECT vl.line_no, si.sku, si.name, COALESCE(si.hsn_code,''), vl.boxes, vl.loose_pcs, vl.free_boxes,
 			       vl.unit_rate, vl.gst_rate, vl.cgst_amount, vl.sgst_amount, vl.igst_amount,
-			       COALESCE(vl.scheme_hint,''), vl.line_total
+			       COALESCE(vl.scheme_hint,''), vl.line_total, `+lineQtySQL+`::float8, `+billedQtySQL+`::float8,
+			       COALESCE(vl.rate_unit,''), si.id::text,
+			       (CASE WHEN vl.free_qty_base > 0 THEN vl.free_qty_base ELSE vl.free_boxes * GREATEST(si.box_qty,1) END)::float8
 			FROM voucher_lines vl
 			JOIN stock_items si ON si.id = vl.item_id
 			WHERE vl.voucher_id = $1
 			ORDER BY vl.line_no ASC
 		`, voucherID)
 		if err == nil {
-			defer lRows.Close()
 			for lRows.Next() {
 				var l lineDTO
 				if lRows.Scan(&l.LineNo, &l.SKU, &l.ItemName, &l.HSNCode, &l.Boxes, &l.LoosePcs, &l.FreeBoxes,
-					&l.UnitRate, &l.GSTRate, &l.CGST, &l.SGST, &l.IGST, &l.Scheme, &l.LineTotal) == nil {
+					&l.UnitRate, &l.GSTRate, &l.CGST, &l.SGST, &l.IGST, &l.Scheme, &l.LineTotal,
+					&l.Qty, &l.BilledQty, &l.RateUnit, &l.itemID, &l.free) == nil {
 					lines = append(lines, l)
 				}
 			}
+			lRows.Close()
+		}
+
+		for i := range lines {
+			l := &lines[i]
+			info, err := loadItemUnits(r.Context(), tx, l.itemID)
+			if err != nil {
+				return err
+			}
+			l.BaseUnit, l.QtyText = info.Ladder.Base, info.Ladder.Format(l.Qty)
+			if l.RateUnit == "" {
+				l.RateUnit = info.RateUnit
+			}
+			if l.free > 0 {
+				l.FreeText = info.Ladder.Format(l.free)
+			}
+		}
+		billing, err := voucherBilling(r.Context(), tx, claims, voucherID)
+		if err != nil {
+			return err
 		}
 
 		type allocDTO struct {
@@ -211,6 +241,9 @@ func (s *Server) handleGetVoucherDetail(w http.ResponseWriter, r *http.Request, 
 			"lines":                 lines,
 			"allocations":           allocs,
 		}
+		for k, v := range billing {
+			detail[k] = v
+		}
 		return nil
 	})
 	if err != nil {
@@ -241,7 +274,7 @@ func (s *Server) handleAnalyticsRoutes(w http.ResponseWriter, r *http.Request, c
 		}
 		rows, err := tx.Query(r.Context(), `
 			SELECT p.area_name, p.city_name,
-			       COALESCE(SUM(CASE WHEN v.voucher_type IN ('SALES_ORDER','SALES_INVOICE') AND v.workflow_state = 'COMMITTED' THEN v.net_amount ELSE 0 END), 0) AS committed_sales,
+			       COALESCE(SUM(CASE WHEN `+salesValueSQL+` AND v.workflow_state = 'COMMITTED' THEN v.net_amount ELSE 0 END), 0) AS committed_sales,
 			       COALESCE(SUM(CASE WHEN v.voucher_type = 'RECEIPT' AND v.workflow_state = 'COMMITTED' THEN v.net_amount ELSE 0 END), 0) AS collections,
 			       COALESCE(MAX(area_dues.total_due), 0) AS open_due,
 			       COUNT(CASE WHEN v.voucher_type = 'SALES_ORDER' AND v.workflow_state = 'COMMITTED' THEN 1 END)::int AS order_count
@@ -307,7 +340,7 @@ func (s *Server) handleAnalyticsTimeseries(w http.ResponseWriter, r *http.Reques
 				SELECT generate_series(CURRENT_DATE - ($1::int - 1), CURRENT_DATE, INTERVAL '1 day')::date AS d
 			)
 			SELECT day.d::text,
-			       COALESCE(SUM(v.net_amount) FILTER (WHERE v.voucher_type IN ('SALES_ORDER','SALES_INVOICE')), 0)::float8,
+			       COALESCE(SUM(v.net_amount) FILTER (WHERE `+salesValueSQL+`), 0)::float8,
 			       COALESCE(SUM(v.net_amount) FILTER (WHERE v.voucher_type = 'RECEIPT'), 0)::float8
 			FROM day
 			LEFT JOIN vouchers v

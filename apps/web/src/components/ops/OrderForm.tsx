@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { apiFetch, fmtINR, Party, StockItem } from "@/lib/api";
 import { formatQty, toBase, toQuantities, unitInfoOf, factorOf } from "@/lib/units";
+import type { Invoicing } from "@/lib/invoicing";
 import { useSearch } from "@/lib/use-search";
 import { CustomerPicker } from "@/components/ops/CustomerPicker";
 import { Field } from "@/components/ui/Field";
@@ -90,6 +91,10 @@ export function OrderForm({
   const [deliveryDate, setDeliveryDate] = useState("");
   const [customerPO, setCustomerPO] = useState("");
   const [note, setNote] = useState("");
+  const [canBill, setCanBill] = useState(false);
+  useEffect(() => {
+    apiFetch<Invoicing>("/v1/invoicing", {}, token).then((i) => setCanBill(i.can_bill)).catch(() => undefined);
+  }, [token]);
   const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
   const setLine = (key: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
@@ -117,6 +122,7 @@ export function OrderForm({
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!party) return;
+    const billNow = ((e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value === "bill";
     const body = {
       party_id: party.id,
       lines: lines
@@ -129,11 +135,13 @@ export function OrderForm({
     setBusy(true);
     setError("");
     try {
-      const res = await apiFetch<{ voucher_number: string; workflow_state: string; net_amount: number }>(
-        "/v1/orders",
+      const res = await apiFetch<{ voucher_number: string; workflow_state: string; net_amount: number; invoice_number?: string; invoice_error?: string }>(
+        billNow ? "/v1/invoices" : "/v1/orders",
         { method: "POST", body: JSON.stringify(body) },
         token
       );
+      if (res.invoice_number) return onDone(`Invoice ${res.invoice_number} made · ${fmtINR(res.net_amount)}`);
+      if (res.invoice_error) return onDone(`${res.voucher_number}: ${res.invoice_error}`);
       const held = res.workflow_state !== "COMMITTED";
       onDone(`Order ${res.voucher_number} ${held ? "saved and waiting for approval" : "placed"} · ${fmtINR(res.net_amount)}`);
     } catch (err) {
@@ -220,6 +228,11 @@ export function OrderForm({
           <button type="submit" disabled={!ready || busy} className="btn-primary h-11 w-full rounded-lg text-sm">
             {busy ? "Placing…" : "Place order"}
           </button>
+          {canBill && (
+            <button type="submit" value="bill" disabled={!ready || busy} className="btn-secondary h-11 w-full rounded-lg text-sm">
+              Place and make invoice
+            </button>
+          )}
           <button type="button" onClick={onCancel} className="btn-secondary h-10 w-full rounded-lg text-sm">
             Cancel
           </button>

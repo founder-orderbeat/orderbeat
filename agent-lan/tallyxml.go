@@ -70,7 +70,7 @@ func BuildExportDeltaXML(fromAlterID int64, companyName string) string {
   <BODY>
     <DESC>
       <STATICVARIABLES><SVCURRENTCOMPANY>%s</SVCURRENTCOMPANY><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT></STATICVARIABLES>
-      <TDL><TDLMESSAGE><COLLECTION NAME="OrderBeatDeltaVouchers"><TYPE>Voucher</TYPE><FETCH>REMOTEID,ALTERID,VOUCHERNUMBER,AMOUNT</FETCH><FILTER>AlterFilter</FILTER></COLLECTION><SYSTEM TYPE="Formula" NAME="AlterFilter">$AlterID > %d</SYSTEM></TDLMESSAGE></TDL>
+      <TDL><TDLMESSAGE><COLLECTION NAME="OrderBeatDeltaVouchers"><TYPE>Voucher</TYPE><FETCH>REMOTEID,ALTERID,VOUCHERNUMBER,VOUCHERTYPENAME,AMOUNT</FETCH><FILTER>AlterFilter,OrderFilter</FILTER></COLLECTION><SYSTEM TYPE="Formula" NAME="AlterFilter">$AlterID > %d</SYSTEM><SYSTEM TYPE="Formula" NAME="OrderFilter">$VoucherTypeName = "Sales Order" Or $Parent:VoucherType:$VoucherTypeName = "Sales Order"</SYSTEM></TDLMESSAGE></TDL>
     </DESC>
   </BODY>
 </ENVELOPE>`, html.EscapeString(companyName), fromAlterID)
@@ -90,6 +90,7 @@ type TallyDeltaLedger struct {
 	Parent         string    `xml:"PARENT"`
 	Phone          string    `xml:"LEDGERPHONE"`
 	GSTIN          string    `xml:"PARTYGSTIN"`
+	StateName      string    `xml:"LEDSTATENAME"`
 	CreditLimit    float64   `xml:"CREDITLIMIT"`
 	ClosingBalance float64   `xml:"CLOSINGBALANCE"`
 	Rest           []xmlNode `xml:",any"` // everything else: the switched-on fields
@@ -164,7 +165,7 @@ func BuildExportLedgerDeltaXML(fromAlterID int64, companyName, extraFetch string
   <BODY>
     <DESC>
       <STATICVARIABLES><SVCURRENTCOMPANY>%s</SVCURRENTCOMPANY><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT></STATICVARIABLES>
-      <TDL><TDLMESSAGE><COLLECTION NAME="OrderBeatDeltaLedgers"><TYPE>Ledger</TYPE><FETCH>GUID,ALTERID,NAME,PARENT,LEDGERPHONE,PARTYGSTIN,CREDITLIMIT,CLOSINGBALANCE%s</FETCH><FILTER>AlterFilter</FILTER></COLLECTION><SYSTEM TYPE="Formula" NAME="AlterFilter">$AlterID > %d</SYSTEM></TDLMESSAGE></TDL>
+      <TDL><TDLMESSAGE><COLLECTION NAME="OrderBeatDeltaLedgers"><TYPE>Ledger</TYPE><FETCH>GUID,ALTERID,NAME,PARENT,LEDGERPHONE,PARTYGSTIN,LEDSTATENAME,CREDITLIMIT,CLOSINGBALANCE%s</FETCH><FILTER>AlterFilter</FILTER></COLLECTION><SYSTEM TYPE="Formula" NAME="AlterFilter">$AlterID > %d</SYSTEM></TDLMESSAGE></TDL>
     </DESC>
   </BODY>
 </ENVELOPE>`, html.EscapeString(companyName), extraFetch, fromAlterID)
@@ -275,6 +276,9 @@ func BuildImportVoucherXML(v OutboxVoucher, companyName string, mappings ...map[
 	if len(mappings) > 0 {
 		lm = mappings[0]
 	}
+	if v.VoucherType == "SALES_INVOICE" {
+		return BuildSalesVoucherXML(v, companyName, lm)
+	}
 	vDate := strings.ReplaceAll(v.VoucherDate, "-", "")
 	if vDate == "" {
 		vDate = "20261128"
@@ -283,8 +287,6 @@ func BuildImportVoucherXML(v OutboxVoucher, companyName string, mappings ...map[
 	switch v.VoucherType {
 	case "RECEIPT":
 		tallyType = "Receipt"
-	case "SALES_INVOICE", "SALES":
-		tallyType = "Sales"
 	case "DELIVERY_NOTE":
 		tallyType = "Delivery Note"
 	}
@@ -303,13 +305,14 @@ func BuildImportVoucherXML(v OutboxVoucher, companyName string, mappings ...map[
               <RATE>%s</RATE>
               <ACTUALQTY>%s</ACTUALQTY>
               <BILLEDQTY>%s</BILLEDQTY>
-              <AMOUNT>%.2f</AMOUNT>
+              <AMOUNT>%.2f</AMOUNT>%s
             </ALLINVENTORYENTRIES.LIST>`,
 			html.EscapeString(line.ItemName),
 			html.EscapeString(rateText),
 			html.EscapeString(actualQty),
 			html.EscapeString(billedQty),
 			taxable,
+			orderLinkXML(v, actualQty, billedQty, taxable),
 		))
 	}
 

@@ -25,6 +25,9 @@ func FinancialYear(t time.Time) string {
 	return fmt.Sprintf("%02d-%02d", start%100, (start+1)%100)
 }
 
+// Today is the date in India, YYYY-MM-DD.
+func Today() string { return time.Now().In(istZone).Format("2006-01-02") }
+
 // NextVoucherNumber allocates the next sequential number for a prefix in the
 // current financial year, e.g. "SO/26-27/00042". The counter row is locked by the
 // upsert, so concurrent transactions never receive the same number. Must run inside

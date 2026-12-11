@@ -311,21 +311,29 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 	}
 	type outboxItem struct {
 		voucherID     string
-		AppSyncTxnID  string       `json:"app_sync_txn_id"`
-		VoucherType   string       `json:"voucher_type"`
-		VoucherNumber string       `json:"voucher_number"`
-		VoucherDate   string       `json:"voucher_date"`
-		PartyName     string       `json:"party_name"`
-		GrossAmount   float64      `json:"gross_amount"`
-		TaxAmount     float64      `json:"tax_amount"`
-		NetAmount     float64      `json:"net_amount"`
-		CGSTTotal     float64      `json:"cgst_total"`
-		SGSTTotal     float64      `json:"sgst_total"`
-		IGSTTotal     float64      `json:"igst_total"`
-		PaymentMode   string       `json:"payment_mode,omitempty"`
-		AgstRefNumber string       `json:"agst_ref_number,omitempty"`
-		Narration     string       `json:"narration,omitempty"` // PO, delivery and payment details (027)
-		Lines         []outboxLine `json:"lines"`
+		AppSyncTxnID  string  `json:"app_sync_txn_id"`
+		VoucherType   string  `json:"voucher_type"`
+		VoucherNumber string  `json:"voucher_number"`
+		VoucherDate   string  `json:"voucher_date"`
+		PartyName     string  `json:"party_name"`
+		GrossAmount   float64 `json:"gross_amount"`
+		TaxAmount     float64 `json:"tax_amount"`
+		NetAmount     float64 `json:"net_amount"`
+		CGSTTotal     float64 `json:"cgst_total"`
+		SGSTTotal     float64 `json:"sgst_total"`
+		IGSTTotal     float64 `json:"igst_total"`
+		PaymentMode   string  `json:"payment_mode,omitempty"`
+		AgstRefNumber string  `json:"agst_ref_number,omitempty"`
+		// Invoices (029): the Tally voucher type, the order billed, the buyer's GST details.
+		TallyType    string       `json:"tally_voucher_type,omitempty"`
+		OrderNumber  string       `json:"order_number,omitempty"`
+		OrderDate    string       `json:"order_date,omitempty"`
+		DueDate      string       `json:"due_date,omitempty"` // orders: deliver by
+		PartyGSTIN   string       `json:"party_gstin,omitempty"`
+		PartyState   string       `json:"party_state,omitempty"`
+		PartyRegType string       `json:"party_reg_type,omitempty"`
+		Narration    string       `json:"narration,omitempty"` // PO, delivery and payment details (027)
+		Lines        []outboxLine `json:"lines"`
 	}
 	out := make([]outboxItem, 0)
 	masters := []outboxMaster{}
@@ -357,13 +365,19 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 			return mErr
 		}
 
+		inv, err := loadInvoicing(r.Context(), tx, companyID)
+		if err != nil {
+			return err
+		}
 		rows, err := tx.Query(r.Context(), `
 			SELECT v.id::text, v.app_sync_txn_id, v.voucher_type, v.voucher_number, v.voucher_date::text,
 			       COALESCE(p.name, 'Cash Customer'), COALESCE(v.gross_amount, v.net_amount), COALESCE(v.tax_amount, 0), v.net_amount,
 			       COALESCE(v.customer_po,''), COALESCE(v.delivery_date::text,''), COALESCE(v.delivery_note,''),
-			       COALESCE(v.instrument_no,''), COALESCE(v.instrument_date::text,''), COALESCE(v.bank_name,''), COALESCE(v.payment_ref,'')
+			       COALESCE(v.instrument_no,''), COALESCE(v.instrument_date::text,''), COALESCE(v.bank_name,''), COALESCE(v.payment_ref,''),
+			       COALESCE(o.voucher_number,''), COALESCE(o.voucher_date::text,''), COALESCE(p.gstin,''), COALESCE(p.state_code,''), COALESCE(p.gst_registration_type,'')
 			FROM vouchers v
 			LEFT JOIN parties p ON p.id = v.party_id
+			LEFT JOIN vouchers o ON o.id = v.order_id AND o.sync_status <> 'LOCAL_ONLY'
 			WHERE v.workflow_state = 'COMMITTED' AND v.sync_status = 'QUEUED_OUTBOX'
 			`+voucherReadyForTallySQL+`
 			ORDER BY v.created_at ASC LIMIT 25
@@ -373,11 +387,21 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 		}
 		for rows.Next() {
 			var it outboxItem
-			var po, dd, dn, ino, idt, bank, ref string
+			var po, dd, dn, ino, idt, bank, ref, gstin, state, reg string
 			if err := rows.Scan(&it.voucherID, &it.AppSyncTxnID, &it.VoucherType, &it.VoucherNumber, &it.VoucherDate, &it.PartyName, &it.GrossAmount, &it.TaxAmount, &it.NetAmount,
-				&po, &dd, &dn, &ino, &idt, &bank, &ref); err != nil {
+				&po, &dd, &dn, &ino, &idt, &bank, &ref,
+				&it.OrderNumber, &it.OrderDate, &gstin, &state, &reg); err != nil {
 				rows.Close()
 				return err
+			}
+			switch it.VoucherType {
+			case "SALES_ORDER":
+				if !inv.Place.Here { // Tally bills it: the order goes as it always has
+					break
+				}
+				it.OrderNumber, it.OrderDate, it.DueDate = it.VoucherNumber, it.VoucherDate, dd
+			case "SALES_INVOICE":
+				it.TallyType, it.PartyGSTIN, it.PartyState, it.PartyRegType = inv.TallyType, gstin, gstStateNames[state], reg
 			}
 			it.Narration = voucherNarration(po, dd, dn, ino, idt, bank, ref)
 			it.Lines = make([]outboxLine, 0)
@@ -674,18 +698,17 @@ func applySyncDeltaInner(ctx context.Context, tx pgx.Tx, companyID string, polic
 			group = "Sundry Debtors"
 		}
 		city := snapStr(snap, "city_name", "city")
-		if city == "" {
-			city = "Bengaluru"
-		}
+		// No guesses here: these print on invoices. Blank until someone fills them in.
 		area := snapStr(snap, "area_name", "area")
-		if area == "" {
-			area = "General"
-		}
 		phone := snapStr(snap, "phone", "mobile")
 		gstin := snapStr(snap, "gstin")
 		stateCode := snapStr(snap, "state_code")
+		tallyState := stateCodeFor(snapStr(snap, "state_name"), gstin)
 		if stateCode == "" {
-			stateCode = "29"
+			stateCode = tallyState
+		}
+		if stateCode == "" { // Tally does not say: assume the seller's own state
+			_ = tx.QueryRow(ctx, `SELECT state_code FROM companies WHERE id = $1`, companyID).Scan(&stateCode)
 		}
 		creditLimit := snapFloat(snap, "credit_limit")
 		openDue := snapFloat(snap, "open_due", "closing_balance")
@@ -726,6 +749,12 @@ func applySyncDeltaInner(ctx context.Context, tx pgx.Tx, companyID string, polic
 			mres, err := applyTallyToMaster(ctx, tx, companyID, "parties", existingID, tally, rule == "QUARANTINE_COLLISION", in.TallyRemoteID, in.TallyAlterID)
 			if err != nil {
 				return res, err
+			}
+			// The state decides the GST charged: follow Tally unless it was edited here.
+			if tallyState != "" {
+				if _, err := tx.Exec(ctx, `UPDATE parties SET state_code = $2 WHERE id = $1 AND state_code <> $2 AND tally_status = 'IN_TALLY'`, existingID, tallyState); err != nil {
+					return res, err
+				}
 			}
 			// Balance due is Tally's alone.
 			if _, err := tx.Exec(ctx, `UPDATE parties SET open_due = $2 WHERE id = $1`, existingID, openDue); err != nil {

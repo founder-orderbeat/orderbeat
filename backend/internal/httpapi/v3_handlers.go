@@ -74,6 +74,13 @@ func cancelOrderTx(ctx context.Context, tx pgx.Tx, claims *auth.Claims, id, reas
 	if syncStatus == "SYNCED" {
 		return fmt.Errorf("this order is already in Tally; cancel it in Tally")
 	}
+	var billed bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM vouchers WHERE order_id = $1 AND workflow_state <> 'CANCELLED')`, id).Scan(&billed); err != nil {
+		return err
+	}
+	if billed {
+		return fmt.Errorf("this order is billed; cancel its invoice first")
+	}
 	// Give back stock reserved for the order (first batch per line).
 	if _, err := tx.Exec(ctx, `
 		UPDATE stock_batches sb SET reserved_boxes = GREATEST(0, sb.reserved_boxes - x.boxes)
@@ -766,7 +773,7 @@ func upcomingFestival(ctx context.Context, tx pgx.Tx, today time.Time, days int)
 	_ = tx.QueryRow(ctx, `
 		SELECT COALESCE(SUM(net_amount) FILTER (WHERE voucher_date BETWEEN $1::date - 14 AND $2::date), 0)::float8 / GREATEST(($2::date - ($1::date - 14)) + 1, 1),
 		       COALESCE(SUM(net_amount) FILTER (WHERE voucher_date BETWEEN $1::date - 90 AND $1::date - 30), 0)::float8 / 61
-		FROM vouchers WHERE voucher_type IN ('SALES_ORDER','SALES_INVOICE') AND workflow_state <> 'CANCELLED'
+		FROM vouchers v WHERE `+salesValueSQL+` AND workflow_state <> 'CANCELLED'
 	`, start.AddDate(-1, 0, 0).Format("2006-01-02"), end.AddDate(-1, 0, 0).Format("2006-01-02")).Scan(&festDaily, &normalDaily)
 	if normalDaily <= 0 || festDaily <= 0 {
 		return name, 1

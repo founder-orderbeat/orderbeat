@@ -1,0 +1,134 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { apiFetch, fmtINR, VoucherDetail } from "@/lib/api";
+import { SidePanel, PanelForm } from "@/components/ui/SidePanel";
+
+/** Makes an invoice for an order: everything still unbilled, or part of it. */
+export function BillPanel({ token, orderId, office, onClose, onDone }: {
+  token: string;
+  orderId: string;
+  office: boolean;
+  onClose: () => void;
+  onDone: (message: string) => void;
+}) {
+  const [order, setOrder] = useState<VoucherDetail | null>(null);
+  const [qty, setQty] = useState<Record<number, string>>({});
+  const [closeRest, setCloseRest] = useState(false);
+  const [checked, setChecked] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  // Pressing twice, or again after a lost reply, gives the same invoice.
+  const requestId = useRef(`${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`);
+
+  const left = (l: VoucherDetail["lines"][number]) => Math.round((l.qty - l.billed_qty) * 10000) / 10000;
+
+  useEffect(() => {
+    apiFetch<VoucherDetail>(`/v1/vouchers/${orderId}`, {}, token)
+      .then((d) => {
+        setOrder(d);
+        setQty(Object.fromEntries((d.lines || []).map((l) => [l.line_no, String(left(l))])));
+      })
+      .catch((e) => setError(e instanceof Error ? e.message : "Could not load the order"));
+  }, [orderId, token]);
+
+  const lines = (order?.lines || []).filter((l) => left(l) > 0);
+  const amount = (l: VoucherDetail["lines"][number]) => Number(qty[l.line_no]) || 0;
+  const bad = (l: VoucherDetail["lines"][number]) => amount(l) < 0 || amount(l) > left(l) + 1e-4;
+  const part = lines.some((l) => amount(l) < left(l));
+  const total = lines.reduce((s, l) => s + (l.qty > 0 ? (l.line_total * amount(l)) / l.qty : 0), 0);
+  const ready = Boolean(order) && lines.some((l) => amount(l) > 0) && !lines.some(bad) && (!order?.check_tally_billing || checked);
+
+  const post = async (path: string, body: unknown, done: (r: { invoice_number: string; net_amount: number }) => string) => {
+    setBusy(true);
+    setError("");
+    try {
+      onDone(done(await apiFetch(path, { method: "POST", body: JSON.stringify(body) }, token)));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not make the invoice");
+      setBusy(false);
+    }
+  };
+
+  return (
+    <SidePanel title="Make invoice" subtitle={order ? `${order.voucher_number} · ${order.party_name}` : "Loading…"} onClose={onClose}>
+      <PanelForm
+        onCancel={onClose}
+        error={error}
+        submitLabel={busy ? "Making…" : "Make invoice"}
+        submitDisabled={!ready || busy}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!ready || busy) return;
+          void post(
+            `/v1/vouchers/${orderId}/invoice`,
+            {
+              request_id: requestId.current,
+              // All of it: let the server bill whatever is left.
+              lines: part ? lines.filter((l) => amount(l) > 0).map((l) => ({ line_no: l.line_no, qty: amount(l) })) : [],
+              close_rest: part && closeRest,
+              not_billed_in_tally: checked,
+            },
+            (r) => `Invoice ${r.invoice_number} made · ${fmtINR(r.net_amount)}`
+          );
+        }}
+      >
+        {order?.check_tally_billing && (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+            <p>This order reached Tally while you were still making invoices there. Check in Tally that it is not billed already.</p>
+            <label className="mt-2 flex items-center gap-2">
+              <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} />
+              It is not billed in Tally
+            </label>
+            {office && (
+              <button type="button" disabled={busy} className="mt-2 text-sm font-semibold underline" onClick={() => void post(`/v1/vouchers/${orderId}/close-billing`, {}, () => `${order.voucher_number} marked as billed in Tally.`)}>
+                It is billed in Tally
+              </button>
+            )}
+          </div>
+        )}
+        {order && lines.length === 0 && <p className="text-sm text-slate-600">Everything on this order is billed.</p>}
+        <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+          {lines.map((l) => (
+            <li key={l.line_no} className="flex flex-wrap items-center gap-3 p-3">
+              <div className="min-w-0 flex-1 basis-40">
+                <div className="text-sm font-semibold text-slate-900">{l.item_name}</div>
+                <div className="text-xs text-slate-500">
+                  Ordered {l.qty_text}
+                  {l.billed_qty > 0 && <> · {l.billed_qty} {l.base_unit} already billed</>}
+                </div>
+              </div>
+              <label className="flex items-center gap-2 text-sm text-slate-600">
+                <input
+                  type="number"
+                  min={0}
+                  max={left(l)}
+                  step="any"
+                  aria-label={`Bill ${l.item_name}`}
+                  aria-invalid={bad(l) || undefined}
+                  value={qty[l.line_no] ?? ""}
+                  onChange={(e) => setQty((q) => ({ ...q, [l.line_no]: e.target.value }))}
+                  className="w-24"
+                />
+                of {left(l)} {l.base_unit}
+              </label>
+            </li>
+          ))}
+        </ul>
+        {part && (
+          <label className="flex items-center gap-2 text-sm text-slate-700">
+            <input type="checkbox" checked={closeRest} onChange={(e) => setCloseRest(e.target.checked)} />
+            The rest will not be billed
+          </label>
+        )}
+        {lines.length > 0 && (
+          <p className="flex justify-between text-base font-semibold text-slate-900">
+            <span>Total with GST</span>
+            <span className="tabular-nums">{fmtINR(total)}</span>
+          </p>
+        )}
+        <p className="text-xs text-slate-500">An invoice cannot be edited. If something is wrong, cancel it and make a new one; its number is not used again.</p>
+      </PanelForm>
+    </SidePanel>
+  );
+}

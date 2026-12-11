@@ -230,6 +230,12 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("GET /v1/reports/outlet-health", s.requireAuth(requireRoles(rolesBackOffice, s.handleOutletHealth)))
 	s.Mux.HandleFunc("GET /v1/reports/day", s.requireAuth(s.handleDaySummary))
 	s.Mux.HandleFunc("POST /v1/vouchers/{id}/cancel", s.requireAuth(requireRoles(rolesCustomers, s.handleCancelOrder)))
+	s.Mux.HandleFunc("GET /v1/invoicing", s.requireAuth(s.handleInvoicing))
+	s.Mux.HandleFunc("PUT /v1/invoicing", s.requireAuth(requireRoles([]string{RoleAdmin}, s.handleInvoicing)))
+	s.Mux.HandleFunc("POST /v1/invoices", s.requireAuth(requireRoles(rolesCustomers, s.handleBillNow)))
+	s.Mux.HandleFunc("POST /v1/invoices/{id}/cancel", s.requireAuth(requireRoles(rolesFinance, s.handleCancelInvoice)))
+	s.Mux.HandleFunc("POST /v1/vouchers/{id}/invoice", s.requireAuth(requireRoles(rolesCustomers, s.handleMakeInvoice)))
+	s.Mux.HandleFunc("POST /v1/vouchers/{id}/close-billing", s.requireAuth(requireRoles([]string{RoleAdmin, RoleSalesMgr, RoleAccountant}, s.handleCloseBilling)))
 	s.Mux.HandleFunc("POST /v1/vouchers/{id}/replace", s.requireAuth(requireRoles(rolesCustomers, s.handleReplaceOrder)))
 	s.Mux.HandleFunc("GET /v1/launches/targets", s.requireAuth(requireRoles(rolesBackOffice, s.handleLaunchTargets)))
 	s.Mux.HandleFunc("GET /v1/launches", s.requireAuth(requireRoles(rolesBackOffice, s.handleListLaunches)))
@@ -825,6 +831,8 @@ func (s *Server) handleListVouchers(w http.ResponseWriter, r *http.Request, clai
 		SyncStatus    string  `json:"sync_status"`
 		OriginMode    string  `json:"origin_mode"`
 		NetAmount     float64 `json:"net_amount"`
+		Billing       string  `json:"billing"`      // orders: '' | PART | BILLED | CLOSED
+		OrderNumber   string  `json:"order_number"` // invoices made here: the order billed
 	}
 	items := make([]voucherDTO, 0)
 	var total int
@@ -855,9 +863,11 @@ func (s *Server) handleListVouchers(w http.ResponseWriter, r *http.Request, clai
 		}
 		rows, err := tx.Query(r.Context(), `
 			SELECT v.id::text, v.app_sync_txn_id, v.voucher_type, v.voucher_number, v.voucher_date::text,
-			       COALESCE(p.name, ''), v.workflow_state, v.sync_status, v.origin_mode, v.net_amount
+			       COALESCE(p.name, ''), v.workflow_state, v.sync_status, v.origin_mode, v.net_amount,
+			       `+orderBillingSQL+`, COALESCE(o.voucher_number, '')
 			FROM vouchers v
 			LEFT JOIN parties p ON p.id = v.party_id
+			LEFT JOIN vouchers o ON o.id = v.order_id
 			WHERE ($1 = '' OR v.voucher_date >= $1::date)
 			  AND ($2 = '' OR v.voucher_date <= $2::date)
 			  AND ($3 = '' OR v.voucher_type = $3)
@@ -873,7 +883,7 @@ func (s *Server) handleListVouchers(w http.ResponseWriter, r *http.Request, clai
 		defer rows.Close()
 		for rows.Next() {
 			var v voucherDTO
-			if err := rows.Scan(&v.ID, &v.AppSyncTxnID, &v.VoucherType, &v.VoucherNumber, &v.VoucherDate, &v.PartyName, &v.WorkflowState, &v.SyncStatus, &v.OriginMode, &v.NetAmount); err != nil {
+			if err := rows.Scan(&v.ID, &v.AppSyncTxnID, &v.VoucherType, &v.VoucherNumber, &v.VoucherDate, &v.PartyName, &v.WorkflowState, &v.SyncStatus, &v.OriginMode, &v.NetAmount, &v.Billing, &v.OrderNumber); err != nil {
 				return err
 			}
 			items = append(items, v)

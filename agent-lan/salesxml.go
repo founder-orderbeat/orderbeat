@@ -1,0 +1,141 @@
+package main
+
+import (
+	"fmt"
+	"html"
+	"strings"
+)
+
+// Sales vouchers for invoices made in OrderBeat, and the order numbers that
+// let Tally tick an order off when it is billed.
+
+// orderLinkXML is the part of an item line that names the order it belongs to.
+// The server sends an order number only to companies that bill in OrderBeat.
+func orderLinkXML(v OutboxVoucher, actualQty, billedQty string, amount float64) string {
+	if v.OrderNumber == "" {
+		return ""
+	}
+	due := v.DueDate
+	if due == "" {
+		due = v.OrderDate
+	}
+	return fmt.Sprintf(`
+              <BATCHALLOCATIONS.LIST>
+                <GODOWNNAME>Main Location</GODOWNNAME>
+                <BATCHNAME>Primary Batch</BATCHNAME>
+                <ORDERNO>%s</ORDERNO>
+                <ORDERDUEDATE>%s</ORDERDUEDATE>
+                <AMOUNT>%.2f</AMOUNT>
+                <ACTUALQTY>%s</ACTUALQTY>
+                <BILLEDQTY>%s</BILLEDQTY>
+              </BATCHALLOCATIONS.LIST>`,
+		html.EscapeString(v.OrderNumber), strings.ReplaceAll(due, "-", ""), amount,
+		html.EscapeString(actualQty), html.EscapeString(billedQty))
+}
+
+// BuildSalesVoucherXML is an item invoice: each line carries its sales ledger,
+// then the customer and the taxes.
+func BuildSalesVoucherXML(v OutboxVoucher, companyName string, lm map[string]string) string {
+	esc := html.EscapeString
+	var b strings.Builder
+	w := func(format string, a ...any) { fmt.Fprintf(&b, format, a...) }
+	tallyType := v.TallyType
+	if tallyType == "" {
+		tallyType = "Sales"
+	}
+	date := strings.ReplaceAll(v.VoucherDate, "-", "")
+	w(`<ENVELOPE>
+  <HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER>
+  <BODY>
+    <IMPORTDATA>
+      <REQUESTDESC>
+        <REPORTNAME>Vouchers</REPORTNAME>
+        <STATICVARIABLES><SVCURRENTCOMPANY>%s</SVCURRENTCOMPANY></STATICVARIABLES>
+      </REQUESTDESC>
+      <REQUESTDATA>
+        <TALLYMESSAGE xmlns:UDF="TallyUDF">
+          <VOUCHER REMOTEID="%s" VCHTYPE="%s" ACTION="Create" OBJVIEW="Invoice Voucher View">
+            <DATE>%s</DATE>
+            <VOUCHERTYPENAME>%s</VOUCHERTYPENAME>
+            <VOUCHERNUMBER>%s</VOUCHERNUMBER>
+            <PARTYLEDGERNAME>%s</PARTYLEDGERNAME>
+            <PARTYNAME>%s</PARTYNAME>
+            <PERSISTEDVIEW>Invoice Voucher View</PERSISTEDVIEW>
+            <ISINVOICE>Yes</ISINVOICE>%s`,
+		esc(companyName), esc(v.AppSyncTxnID), esc(tallyType), date, esc(tallyType), esc(v.VoucherNumber),
+		esc(v.PartyName), esc(v.PartyName), narrationXML(v.Narration))
+	if v.PartyState != "" {
+		w(`
+            <STATENAME>%s</STATENAME>
+            <PLACEOFSUPPLY>%s</PLACEOFSUPPLY>
+            <COUNTRYOFRESIDENCE>India</COUNTRYOFRESIDENCE>`, esc(v.PartyState), esc(v.PartyState))
+	}
+	if v.PartyGSTIN != "" {
+		w(`
+            <PARTYGSTIN>%s</PARTYGSTIN>`, esc(v.PartyGSTIN))
+	}
+	if v.OrderNumber != "" {
+		w(`
+            <INVOICEORDERLIST.LIST>
+              <BASICORDERDATE>%s</BASICORDERDATE>
+              <BASICPURCHASEORDERNO>%s</BASICPURCHASEORDERNO>
+            </INVOICEORDERLIST.LIST>`, strings.ReplaceAll(v.OrderDate, "-", ""), esc(v.OrderNumber))
+	}
+	sales := resolveLedgerMapping(lm, "sales_ledger", "Sales - GST")
+	for _, l := range v.Lines {
+		taxable := l.LineTotal - (l.CGSTAmount + l.SGSTAmount + l.IGSTAmount)
+		actual, billed, rate := lineTallyQty(l)
+		w(`
+            <ALLINVENTORYENTRIES.LIST>
+              <STOCKITEMNAME>%s</STOCKITEMNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <RATE>%s</RATE>
+              <ACTUALQTY>%s</ACTUALQTY>
+              <BILLEDQTY>%s</BILLEDQTY>
+              <AMOUNT>%.2f</AMOUNT>%s
+              <ACCOUNTINGALLOCATIONS.LIST>
+                <LEDGERNAME>%s</LEDGERNAME>
+                <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+                <AMOUNT>%.2f</AMOUNT>
+              </ACCOUNTINGALLOCATIONS.LIST>
+            </ALLINVENTORYENTRIES.LIST>`,
+			esc(l.ItemName), esc(rate), esc(actual), esc(billed), taxable, orderLinkXML(v, actual, billed, taxable), esc(sales), taxable)
+	}
+	w(`
+            <LEDGERENTRIES.LIST>
+              <LEDGERNAME>%s</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <ISPARTYLEDGER>Yes</ISPARTYLEDGER>
+              <AMOUNT>-%.2f</AMOUNT>
+              <BILLALLOCATIONS.LIST>
+                <NAME>%s</NAME>
+                <BILLTYPE>New Ref</BILLTYPE>
+                <AMOUNT>-%.2f</AMOUNT>
+              </BILLALLOCATIONS.LIST>
+            </LEDGERENTRIES.LIST>`, esc(v.PartyName), v.NetAmount, esc(v.VoucherNumber), v.NetAmount)
+	for _, t := range []struct {
+		key, ledger string
+		amount      float64
+	}{
+		{"cgst_ledger", "Output CGST", v.CGSTTotal},
+		{"sgst_ledger", "Output SGST", v.SGSTTotal},
+		{"igst_ledger", "Output IGST", v.IGSTTotal},
+	} {
+		if t.amount > 0 {
+			w(`
+            <LEDGERENTRIES.LIST>
+              <LEDGERNAME>%s</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <AMOUNT>%.2f</AMOUNT>
+            </LEDGERENTRIES.LIST>`, esc(resolveLedgerMapping(lm, t.key, t.ledger)), t.amount)
+		}
+	}
+	b.WriteString(`
+          </VOUCHER>
+        </TALLYMESSAGE>
+      </REQUESTDATA>
+    </IMPORTDATA>
+  </BODY>
+</ENVELOPE>`)
+	return b.String()
+}
