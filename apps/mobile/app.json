@@ -25,9 +25,9 @@
         "backgroundColor": "#0f2744"
       },
       "permissions": [
-        "ACCESS_COARSE_LOCATION",
-        "ACCESS_FINE_LOCATION",
-        "CAMERA"
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.CAMERA"
       ],
       "versionCode": 1,
       "allowBackup": false,
@@ -52,6 +52,12 @@
       ],
       "expo-asset",
       "expo-sqlite"
-    ]
+    ],
+    "owner": "orderbeat-india",
+    "extra": {
+      "eas": {
+        "projectId": "1edacde1-f4d4-4c95-81a3-f55a83cf64b2"
+      }
+    }
   }
 }
