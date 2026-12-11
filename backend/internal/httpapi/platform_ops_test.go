@@ -8,11 +8,14 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/orderbeat/backend-api/backend/internal/ai"
 )
 
 func TestComputeMargin(t *testing.T) {
@@ -135,7 +138,8 @@ func TestPlatformBillingPaymentsFlagsAndTCPOTA(t *testing.T) {
 		_ = doReq(t, h, http.MethodPatch, "/v1/admin/users/"+repID, adminTok, map[string]any{"clear_ai_daily_credit_cap": true})
 	})
 
-	// A 0-credit daily cap blocks the admin's own AI drafts with 402.
+	// A 0-credit daily cap stops the admin's own model use. (Reading a message by
+	// rules alone costs nothing, so the cap does not apply to it.)
 	var adminID string
 	var phoned struct {
 		Items []struct {
@@ -152,10 +156,13 @@ func TestPlatformBillingPaymentsFlagsAndTCPOTA(t *testing.T) {
 	if rec := doReq(t, h, http.MethodPatch, "/v1/admin/users/"+adminID, adminTok, map[string]any{"ai_daily_credit_cap": 0}); rec.Code != http.StatusOK {
 		t.Fatalf("set own ai cap failed: %d %s", rec.Code, rec.Body.String())
 	}
-	capped := doReq(t, h, http.MethodPost, "/v1/ai/drafts/receipt", adminTok, map[string]any{"prompt_text": "Received 5000 cash from Sharma Stores"})
+	capErr := srv.Store.WithTenantTx(context.Background(), "00000000-0000-0000-0000-000000000001", func(tx pgx.Tx) error {
+		_, err := ai.ChargeModelUse(context.Background(), tx, "00000000-0000-0000-0000-000000000001", adminID, "AI_SHELF_PHOTO", "test-model", 2)
+		return err
+	})
 	_ = doReq(t, h, http.MethodPatch, "/v1/admin/users/"+adminID, adminTok, map[string]any{"clear_ai_daily_credit_cap": true})
-	if capped.Code != http.StatusPaymentRequired || !strings.Contains(capped.Body.String(), "daily AI credit cap") {
-		t.Fatalf("capped AI draft should return 402, got %d %s", capped.Code, capped.Body.String())
+	if !errors.Is(capErr, ai.ErrUserAICapExceeded) {
+		t.Fatalf("model use over the daily cap should be refused, got %v", capErr)
 	}
 
 	// Billing + NEFT pack purchase, approved by platform.

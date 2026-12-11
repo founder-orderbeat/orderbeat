@@ -226,14 +226,15 @@ func TestWorkspaceRLSIsolationAndAuthLifecycle(t *testing.T) {
 		t.Fatalf("ai draft failed: %d %s", aiRec.Code, aiRec.Body.String())
 	}
 	var aiOut struct {
-		WorkflowState string `json:"workflow_state"`
-		OriginMode    string `json:"origin_mode"`
-		Lines         []struct {
-			SchemeHint string `json:"scheme_hint"`
-		} `json:"lines"`
+		NeedsRep    bool `json:"needs_rep"`
+		PricedLines []struct {
+			SKU   string  `json:"sku"`
+			Boxes float64 `json:"boxes"`
+		} `json:"priced_lines"`
 	}
 	_ = json.Unmarshal(aiRec.Body.Bytes(), &aiOut)
-	if aiOut.WorkflowState != "DRAFT" || aiOut.OriginMode != "AI_DRAFT" || len(aiOut.Lines) != 1 {
+	// The item and quantity are read; the shop was not named, so a person must pick it.
+	if !aiOut.NeedsRep || len(aiOut.PricedLines) != 1 || aiOut.PricedLines[0].SKU != "SKU-TEA-500" || aiOut.PricedLines[0].Boxes != 10 {
 		t.Fatalf("unexpected AI draft response: %s", aiRec.Body.String())
 	}
 }
@@ -495,8 +496,8 @@ func TestPhase4CompletenessTerritoriesVansRoutesIRNPasskeysAndSuperAdmin(t *test
 	forged := doReq(t, h, http.MethodPost, "/v1/auth/passkeys/register/finish?session_id="+pkOpts.SessionID, adminToken, map[string]string{
 		"id": "cred-" + uuid.NewString()[:8], "type": "public-key",
 	})
-	if forged.Code != http.StatusUnauthorized {
-		t.Fatalf("forged passkey must be rejected with 401, got %d %s", forged.Code, forged.Body.String())
+	if forged.Code != http.StatusBadRequest { // a bad request, not a sign-out
+		t.Fatalf("forged passkey must be rejected with 400, got %d %s", forged.Code, forged.Body.String())
 	}
 	pkRec := doReq(t, h, http.MethodGet, "/v1/auth/passkeys", adminToken, nil)
 	auRec := doReq(t, h, http.MethodGet, "/v1/audit-events", adminToken, nil)

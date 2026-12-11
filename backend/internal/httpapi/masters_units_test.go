@@ -130,7 +130,8 @@ func TestMastersToTallyAndOrdersInUnits(t *testing.T) {
 			gotParty = true
 		}
 		if m.ID == item.ID && m.Kind == "STOCK_ITEM" {
-			gotItem = m.BaseUnit == "Pcs" && m.AltUnit == "Box" && m.Conversion == 12
+			// Three units go to Tally as one compound base unit.
+			gotItem = m.BaseUnit == "Case of 12 Box of 12 Pcs" && m.AltUnit == ""
 		}
 	}
 	if !gotParty || !gotItem {
@@ -163,7 +164,8 @@ func TestMastersToTallyAndOrdersInUnits(t *testing.T) {
 			t.Fatalf("lines: %+v", v.Lines)
 		}
 		l := v.Lines[0]
-		if l.QtyBase != 162 || l.TallyBilled != "13.5 Box" || l.TallyRateUnit != "Box" || l.TallyRate != 1200 {
+		// In the item's compound base unit: 162 Pcs = 1.125 Case at 14400 a case = 16200.
+		if l.QtyBase != 162 || l.TallyBilled != "1.125 Case" || l.TallyRateUnit != "Case" || l.TallyRate != 14400 {
 			t.Fatalf("tally quantity/rate wrong: %+v", l)
 		}
 	}
