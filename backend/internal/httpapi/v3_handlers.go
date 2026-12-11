@@ -730,7 +730,7 @@ func (s *Server) handleStockingAdvice(w http.ResponseWriter, r *http.Request, cl
 				GROUP BY vl.item_id
 			)
 			SELECT si.id::text, si.name, COALESCE(d.per_day,0),
-			       COALESCE((SELECT SUM(available_boxes - reserved_boxes) FROM stock_batches sb WHERE sb.item_id = si.id), 0)::float8
+			       COALESCE(item_available(si.id) / GREATEST(si.box_qty,1), (SELECT SUM(available_boxes - reserved_boxes) FROM stock_batches sb WHERE sb.item_id = si.id), 0)::float8
 			FROM stock_items si LEFT JOIN daily d ON d.item_id = si.id
 			WHERE si.company_id = $1 AND d.per_day > 0
 		`, claims.CompanyID)

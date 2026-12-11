@@ -233,6 +233,7 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("GET /v1/invoicing", s.requireAuth(s.handleInvoicing))
 	s.Mux.HandleFunc("PUT /v1/invoicing", s.requireAuth(requireRoles([]string{RoleAdmin}, s.handleInvoicing)))
 	s.Mux.HandleFunc("POST /v1/invoices", s.requireAuth(requireRoles(rolesCustomers, s.handleBillNow)))
+	s.Mux.HandleFunc("POST /v1/invoices/{id}/credit-note", s.requireAuth(requireRoles(rolesFinance, s.handleCreditNote)))
 	s.Mux.HandleFunc("POST /v1/invoices/{id}/cancel", s.requireAuth(requireRoles(rolesFinance, s.handleCancelInvoice)))
 	s.Mux.HandleFunc("POST /v1/vouchers/{id}/invoice", s.requireAuth(requireRoles(rolesCustomers, s.handleMakeInvoice)))
 	s.Mux.HandleFunc("POST /v1/vouchers/{id}/close-billing", s.requireAuth(requireRoles([]string{RoleAdmin, RoleSalesMgr, RoleAccountant}, s.handleCloseBilling)))
@@ -723,6 +724,8 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, claims 
 		Barcode       string           `json:"barcode"`
 		Brand         string           `json:"brand"`
 		ReorderLevel  *float64         `json:"reorder_level"`
+		Available     *float64         `json:"available"` // base units; null when Tally has not said
+		AvailableText string           `json:"available_text,omitempty"`
 		ExtraFields   []extraFieldView `json:"extra_fields,omitempty"`
 		itemUnitsView
 	}
@@ -739,7 +742,7 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, claims 
 		rows, err := tx.Query(r.Context(), `
 			SELECT si.id::text, si.sku, si.name, si.stock_group, si.gst_rate, si.box_qty, si.wholesale_rate,
 			       si.tally_status, COALESCE(si.tally_error,''), COALESCE(si.hsn_code,''),
-			       si.mrp::float8, si.cost_rate::float8, COALESCE(si.barcode,''), COALESCE(si.brand,''), si.reorder_level::float8, si.extra_fields, `+itemUnitColumnsSQL+`
+			       si.mrp::float8, si.cost_rate::float8, COALESCE(si.barcode,''), COALESCE(si.brand,''), si.reorder_level::float8, si.extra_fields, item_available(si.id)::float8, `+itemUnitColumnsSQL+`
 			FROM stock_items si ORDER BY si.name ASC
 		`)
 		if err != nil {
@@ -751,7 +754,7 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, claims 
 			var extra []byte
 			var su scannedItemUnits
 			if err := rows.Scan(append([]any{&it.ID, &it.SKU, &it.Name, &it.StockGroup, &it.GSTRate, &it.BoxQty, &it.WholesaleRate, &it.TallyStatus, &it.TallyError, &it.HSNCode,
-				&it.MRP, &it.CostRate, &it.Barcode, &it.Brand, &it.ReorderLevel, &extra}, su.dest()...)...); err != nil {
+				&it.MRP, &it.CostRate, &it.Barcode, &it.Brand, &it.ReorderLevel, &extra, &it.Available}, su.dest()...)...); err != nil {
 				rows.Close()
 				return err
 			}
@@ -759,6 +762,9 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, claims 
 				it.CostRate = nil
 			}
 			it.itemUnitsView = su.view(it.BoxQty)
+			if it.Available != nil {
+				it.AvailableText = it.itemUnitsView.format(*it.Available)
+			}
 			it.ExtraFields = viewExtra(extra)
 			all = append(all, it)
 		}
@@ -832,7 +838,8 @@ func (s *Server) handleListVouchers(w http.ResponseWriter, r *http.Request, clai
 		OriginMode    string  `json:"origin_mode"`
 		NetAmount     float64 `json:"net_amount"`
 		Billing       string  `json:"billing"`      // orders: '' | PART | BILLED | CLOSED
-		OrderNumber   string  `json:"order_number"` // invoices made here: the order billed
+		OrderNumber   string  `json:"order_number"` // invoices: the order billed; credit notes: the invoice
+		MadeHere      bool    `json:"made_here"`    // an invoice or credit note made in OrderBeat
 	}
 	items := make([]voucherDTO, 0)
 	var total int
@@ -853,7 +860,7 @@ func (s *Server) handleListVouchers(w http.ResponseWriter, r *http.Request, clai
 			LEFT JOIN parties p ON p.id = v.party_id
 			WHERE ($1 = '' OR v.voucher_date >= $1::date)
 			  AND ($2 = '' OR v.voucher_date <= $2::date)
-			  AND ($3 = '' OR v.voucher_type = $3)
+			  AND ($3 = '' OR v.voucher_type = ANY(string_to_array($3, ',')))
 			  AND ($4 = '' OR v.sync_status = $4)
 			  AND ($5 = '' OR v.workflow_state = $5)
 			  AND ($6 = '' OR LOWER(v.voucher_number) LIKE '%' || LOWER($6) || '%' OR LOWER(COALESCE(p.name,'')) LIKE '%' || LOWER($6) || '%')
@@ -864,13 +871,13 @@ func (s *Server) handleListVouchers(w http.ResponseWriter, r *http.Request, clai
 		rows, err := tx.Query(r.Context(), `
 			SELECT v.id::text, v.app_sync_txn_id, v.voucher_type, v.voucher_number, v.voucher_date::text,
 			       COALESCE(p.name, ''), v.workflow_state, v.sync_status, v.origin_mode, v.net_amount,
-			       `+orderBillingSQL+`, COALESCE(o.voucher_number, '')
+			       `+orderBillingSQL+`, COALESCE(o.voucher_number, ''), `+madeHereSQL+`
 			FROM vouchers v
 			LEFT JOIN parties p ON p.id = v.party_id
 			LEFT JOIN vouchers o ON o.id = v.order_id
 			WHERE ($1 = '' OR v.voucher_date >= $1::date)
 			  AND ($2 = '' OR v.voucher_date <= $2::date)
-			  AND ($3 = '' OR v.voucher_type = $3)
+			  AND ($3 = '' OR v.voucher_type = ANY(string_to_array($3, ',')))
 			  AND ($4 = '' OR v.sync_status = $4)
 			  AND ($5 = '' OR v.workflow_state = $5)
 			  AND ($6 = '' OR LOWER(v.voucher_number) LIKE '%' || LOWER($6) || '%' OR LOWER(COALESCE(p.name,'')) LIKE '%' || LOWER($6) || '%')
@@ -883,7 +890,7 @@ func (s *Server) handleListVouchers(w http.ResponseWriter, r *http.Request, clai
 		defer rows.Close()
 		for rows.Next() {
 			var v voucherDTO
-			if err := rows.Scan(&v.ID, &v.AppSyncTxnID, &v.VoucherType, &v.VoucherNumber, &v.VoucherDate, &v.PartyName, &v.WorkflowState, &v.SyncStatus, &v.OriginMode, &v.NetAmount, &v.Billing, &v.OrderNumber); err != nil {
+			if err := rows.Scan(&v.ID, &v.AppSyncTxnID, &v.VoucherType, &v.VoucherNumber, &v.VoucherDate, &v.PartyName, &v.WorkflowState, &v.SyncStatus, &v.OriginMode, &v.NetAmount, &v.Billing, &v.OrderNumber, &v.MadeHere); err != nil {
 				return err
 			}
 			items = append(items, v)

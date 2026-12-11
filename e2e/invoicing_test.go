@@ -108,6 +108,22 @@ func TestInvoicesMadeInOrderBeat(t *testing.T) {
 		t.Errorf("number reused: %v after %v", i3, made[0])
 	}
 
+	// A credit note takes part of it back; the invoice can then not be cancelled.
+	note := map[string]any{"request_id": "cn-1", "reason": "damaged", "lines": []map[string]any{{"line_no": 1, "qty": 1}}}
+	noteURL := "/v1/invoices/" + str(i1, "invoice_id") + "/credit-note"
+	rep.must(t, []int{403}, "POST", noteURL, note)
+	acc.must(t, []int{400}, "POST", noteURL, map[string]any{})
+	acc.must(t, []int{409}, "POST", noteURL, map[string]any{"reason": "x", "lines": []map[string]any{{"line_no": 1, "qty": qty}}})
+	acc.must(t, []int{404}, "POST", "/v1/invoices/"+first+"/credit-note", note)
+	cn := acc.must(t, []int{201}, "POST", noteURL, note).m(t)
+	if again := acc.must(t, []int{201}, "POST", noteURL, note).m(t); str(again, "credit_note_id") != str(cn, "credit_note_id") {
+		t.Errorf("a repeated request made a second credit note")
+	}
+	if !strings.HasPrefix(str(cn, "credit_note_number"), "CN/") || num(cn, "net_amount") <= 0 {
+		t.Errorf("credit note %v", cn)
+	}
+	acc.must(t, []int{409}, "POST", "/v1/invoices/"+str(i1, "invoice_id")+"/cancel", map[string]any{"reason": "x"})
+
 	// Closing: the rest will never be billed.
 	second := order(map[string]any{"sku": tn.Item2SKU, "quantities": []map[string]any{{"unit": "Case", "qty": 1}, {"unit": "Pcs", "qty": 5}}})
 	bill(acc, 201, second, map[string]any{"lines": []map[string]any{{"line_no": 1, "qty": 7}}, "close_rest": true})
@@ -151,7 +167,7 @@ func TestInvoicesMadeInOrderBeat(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{str(i1, "invoice_id"), str(i3, "invoice_id"), str(now, "invoice_id")} {
+	for _, id := range []string{str(i1, "invoice_id"), str(i3, "invoice_id"), str(now, "invoice_id"), str(cn, "credit_note_id")} {
 		eventually(t, 120*time.Second, "invoice in Tally", func() string {
 			if _, s := voucherState(t, admin, id); s != "SYNCED" {
 				return "sync_status " + s

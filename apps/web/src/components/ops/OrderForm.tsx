@@ -65,6 +65,7 @@ function ItemPicker({ token, value, onPick }: { token: string; value: StockItem 
               <span className="font-semibold text-brand-navy">{it.name}</span>
               <span className="ml-2 text-slate-500">
                 {it.sku} · {fmtINR(it.wholesale_rate)} / {unitInfoOf(it).rateUnit}
+                {it.available_text && <> · {it.available_text} available</>}
               </span>
             </button>
           ))}

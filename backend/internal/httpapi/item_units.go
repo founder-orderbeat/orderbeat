@@ -235,6 +235,15 @@ func (s scannedItemUnits) view(boxQty int) itemUnitsView {
 	return v
 }
 
+// format renders a base quantity for people, with a minus when negative.
+func (v itemUnitsView) format(base float64) string {
+	l := units.New(v.BaseUnit, v.Units...)
+	if base < 0 {
+		return "-" + l.Format(-base)
+	}
+	return l.Format(base)
+}
+
 // loadUnitAliases returns the company's own unit words (alias -> unit), lower-case.
 func loadUnitAliases(ctx context.Context, q dbQuerier, companyID string) (map[string]string, error) {
 	rows, err := q.Query(ctx, `SELECT lower(alias), unit_name FROM unit_aliases WHERE company_id = $1`, companyID)

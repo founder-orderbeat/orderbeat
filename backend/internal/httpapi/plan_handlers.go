@@ -33,7 +33,7 @@ func todayIST() time.Time {
 func loadPlanItems(ctx context.Context, tx pgx.Tx, priceList string) (map[string]plan.Item, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT si.id::text, si.name, si.box_qty, si.wholesale_rate::float8,
-		       COALESCE((SELECT SUM(sb.available_boxes - sb.reserved_boxes) > 0 OR count(*) = 0
+		       COALESCE(item_available(si.id) > 0, (SELECT SUM(sb.available_boxes - sb.reserved_boxes) > 0 OR count(*) = 0
 		                 FROM stock_batches sb WHERE sb.item_id = si.id), TRUE),
 		       `+itemUnitColumnsSQL+`
 		FROM stock_items si

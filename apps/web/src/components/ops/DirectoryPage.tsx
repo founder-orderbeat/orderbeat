@@ -116,7 +116,7 @@ function Directory({ title, subtitle, tabs, extras }: DirectoryPageProps) {
       apiFetch<{ items: StockItem[]; total?: number }>(buildPath("/v1/items", offsets.items), {}, tk),
       apiFetch<{ items: StockBatch[] }>("/v1/batches", {}, tk),
       apiFetch<{ items: Voucher[]; total?: number }>(buildVPath("SALES_ORDER", offsets.orders), {}, tk),
-      apiFetch<{ items: Voucher[]; total?: number }>(buildVPath("SALES_INVOICE", offsets.invoices), {}, tk),
+      apiFetch<{ items: Voucher[]; total?: number }>(buildVPath("SALES_INVOICE,CREDIT_NOTE", offsets.invoices), {}, tk),
       apiFetch<{ items: Voucher[]; total?: number }>(buildVPath("RECEIPT", offsets.receipts), {}, tk),
     ]);
     if (mine !== loadNo.current) return; // a newer search or page is on its way
@@ -181,6 +181,8 @@ function Directory({ title, subtitle, tabs, extras }: DirectoryPageProps) {
   const docTitle =
     printVoucher?.voucher_type === "SALES_INVOICE"
       ? "TAX INVOICE"
+      : printVoucher?.voucher_type === "CREDIT_NOTE"
+      ? "CREDIT NOTE"
       : printVoucher?.voucher_type === "RECEIPT"
       ? "OFFICIAL PAYMENT RECEIPT"
       : "SALES ORDER";

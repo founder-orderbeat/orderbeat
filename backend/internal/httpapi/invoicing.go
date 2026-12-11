@@ -52,20 +52,21 @@ func findInvoicePlace(key string) (invoicePlace, bool) {
 }
 
 type invoicing struct {
-	Place     invoicePlace
-	Since     *time.Time
-	Prefix    string
-	TallyType string
-	Direct    bool
+	Place      invoicePlace
+	Since      *time.Time
+	Prefix     string
+	TallyType  string
+	Direct     bool
+	CreditType string // Tally voucher type of credit notes
 }
 
 func loadInvoicing(ctx context.Context, tx pgx.Tx, companyID string) (invoicing, error) {
-	out := invoicing{Place: invoicePlaces[0], Prefix: "OB", TallyType: "OrderBeat Sales"}
+	out := invoicing{Place: invoicePlaces[0], Prefix: "OB", TallyType: "OrderBeat Sales", CreditType: "Credit Note"}
 	var place string
 	err := tx.QueryRow(ctx, `
-		SELECT invoice_place, invoice_place_since, invoice_prefix, invoice_tally_type, direct_invoice
+		SELECT invoice_place, invoice_place_since, invoice_prefix, invoice_tally_type, direct_invoice, credit_note_tally_type
 		FROM company_policies WHERE company_id = $1 LIMIT 1
-	`, companyID).Scan(&place, &out.Since, &out.Prefix, &out.TallyType, &out.Direct)
+	`, companyID).Scan(&place, &out.Since, &out.Prefix, &out.TallyType, &out.Direct, &out.CreditType)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, nil
 	}
@@ -111,6 +112,9 @@ const orderBillingSQL = `CASE
 		WHERE vl.voucher_id = v.id AND ` + lineQtySQL + ` - ` + billedQtySQL + ` > 0.0001) THEN 'BILLED'
 	ELSE 'PART' END`
 
+// madeHereSQL: voucher v is an invoice or credit note made in OrderBeat.
+const madeHereSQL = `v.app_sync_txn_id LIKE ANY (ARRAY['inv-%', 'crn-%'])`
+
 // statusError is an error with the HTTP status to answer with.
 type statusError struct {
 	status int
@@ -138,10 +142,11 @@ func (s *Server) statusErr(w http.ResponseWriter, r *http.Request, err error) {
 // handleInvoicing: GET /v1/invoicing (anyone) and PUT (admin) the company's choice.
 func (s *Server) handleInvoicing(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
 	var in struct {
-		Place     *string `json:"place"`
-		Prefix    *string `json:"prefix"`
-		TallyType *string `json:"tally_type"`
-		Direct    *bool   `json:"direct"`
+		Place      *string `json:"place"`
+		Prefix     *string `json:"prefix"`
+		TallyType  *string `json:"tally_type"`
+		Direct     *bool   `json:"direct"`
+		CreditType *string `json:"credit_note_type"`
 	}
 	write := r.Method == http.MethodPut
 	if write {
@@ -182,6 +187,11 @@ func (s *Server) handleInvoicing(w http.ResponseWriter, r *http.Request, claims 
 				return inputError{"enter the voucher type's name in Tally"}
 			}
 		}
+		if in.CreditType != nil {
+			if cur.CreditType = clip(*in.CreditType, 60); cur.CreditType == "" {
+				return inputError{"enter the credit note voucher type's name in Tally"}
+			}
+		}
 		if in.Direct != nil {
 			cur.Direct = *in.Direct
 		}
@@ -197,11 +207,11 @@ func (s *Server) handleInvoicing(w http.ResponseWriter, r *http.Request, claims 
 			cur.Since = &now
 		}
 		if _, err := tx.Exec(r.Context(), `
-			INSERT INTO company_policies (company_id, invoice_place, invoice_place_since, invoice_prefix, invoice_tally_type, direct_invoice)
-			VALUES ($1,$2,$3,$4,$5,$6)
+			INSERT INTO company_policies (company_id, invoice_place, invoice_place_since, invoice_prefix, invoice_tally_type, direct_invoice, credit_note_tally_type)
+			VALUES ($1,$2,$3,$4,$5,$6,$7)
 			ON CONFLICT (company_id) DO UPDATE SET invoice_place = EXCLUDED.invoice_place, invoice_place_since = EXCLUDED.invoice_place_since,
-			    invoice_prefix = EXCLUDED.invoice_prefix, invoice_tally_type = EXCLUDED.invoice_tally_type, direct_invoice = EXCLUDED.direct_invoice
-		`, claims.CompanyID, cur.Place.Key, cur.Since, cur.Prefix, cur.TallyType, cur.Direct); err != nil {
+			    invoice_prefix = EXCLUDED.invoice_prefix, invoice_tally_type = EXCLUDED.invoice_tally_type, direct_invoice = EXCLUDED.direct_invoice, credit_note_tally_type = EXCLUDED.credit_note_tally_type
+		`, claims.CompanyID, cur.Place.Key, cur.Since, cur.Prefix, cur.TallyType, cur.Direct, cur.CreditType); err != nil {
 			return err
 		}
 		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "INVOICING_CHANGED", "COMPANY", claims.CompanyID, map[string]any{
@@ -216,7 +226,7 @@ func (s *Server) handleInvoicing(w http.ResponseWriter, r *http.Request, claims 
 		places = append(places, map[string]string{"key": p.Key, "label": p.Label})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"place": cur.Place.Key, "places": places, "prefix": cur.Prefix, "tally_type": cur.TallyType, "direct": cur.Direct,
+		"place": cur.Place.Key, "places": places, "prefix": cur.Prefix, "tally_type": cur.TallyType, "direct": cur.Direct, "credit_note_type": cur.CreditType,
 		"next_number": cur.Prefix + "/" + db.FinancialYear(time.Now()) + "/00001",
 		"can_bill":    cur.mayBill(claims.Role),
 	})
@@ -230,7 +240,7 @@ func checkInvoicePrefix(p string) error {
 	if !reInvoicePrefix.MatchString(p) {
 		return inputError{"the number prefix must be 1 to 4 letters or digits"}
 	}
-	for _, used := range []string{"SO", "RCT", "VCH"} {
+	for _, used := range []string{"SO", "RCT", "VCH", "CN"} {
 		if p == used {
 			return inputError{"OrderBeat already uses " + p + " for other documents; choose another prefix"}
 		}
@@ -283,8 +293,7 @@ func lockOrder(ctx context.Context, tx pgx.Tx, claims *auth.Claims, id string) (
 
 func (s *Server) makeInvoice(r *http.Request, tx pgx.Tx, claims *auth.Claims, orderID string, in invoiceRequest) (map[string]any, error) {
 	ctx := r.Context()
-	companyState, err := s.ensureWritableCompany(r, tx, claims.CompanyID)
-	if err != nil {
+	if _, err := s.ensureWritableCompany(r, tx, claims.CompanyID); err != nil {
 		return nil, statusError{http.StatusForbidden, err.Error()}
 	}
 	inv, err := loadInvoicing(ctx, tx, claims.CompanyID)
@@ -324,9 +333,34 @@ func (s *Server) makeInvoice(r *http.Request, tx pgx.Tx, claims *auth.Claims, or
 	case mayBeBilledInTally(inv, o.Sync, o.CreatedAt) && !in.NotBilledInTally:
 		return nil, statusError{http.StatusConflict, "this order reached Tally before OrderBeat made invoices: check it is not already billed there"}
 	}
-	var partyState string
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(state_code,'') FROM parties WHERE id = $1`, o.PartyID).Scan(&partyState); err != nil {
+	invoiceID, number, net, left, err := s.partVoucher(ctx, tx, claims, orderID, "SALES_INVOICE", inv.Prefix, txn, in)
+	if err != nil {
 		return nil, err
+	}
+	// Billed on the spot: Tally needs the invoice only, not the order as well.
+	if _, err := tx.Exec(ctx, `
+		UPDATE vouchers SET billing_closed = billing_closed OR $2, updated_at = NOW(),
+			sync_status = CASE WHEN $3 AND sync_status = 'QUEUED_OUTBOX' THEN 'LOCAL_ONLY' ELSE sync_status END
+		WHERE id::text = $1
+	`, orderID, in.CloseRest && left, in.direct); err != nil {
+		return nil, err
+	}
+	if err := db.LogAudit(ctx, tx, claims.CompanyID, claims.UserID, "INVOICE_MADE", "VOUCHER", invoiceID, map[string]any{
+		"invoice_number": number, "order_id": orderID, "net_amount": net.Rupees(), "direct": in.direct, "part": left}); err != nil {
+		return nil, err
+	}
+	return map[string]any{"invoice_id": invoiceID, "invoice_number": number, "net_amount": net.Rupees()}, nil
+}
+
+// partVoucher makes a voucher from another: an invoice from an order, or a credit
+// note from an invoice. It takes lines in full or in part; left says whether
+// some of the source remains.
+func (s *Server) partVoucher(ctx context.Context, tx pgx.Tx, claims *auth.Claims, sourceID, vType, prefix, txn string, in invoiceRequest) (invoiceID, number string, net money.Paise, left bool, err error) {
+	var companyState, partyState string
+	if err = tx.QueryRow(ctx, `
+		SELECT c.state_code, COALESCE(p.state_code,'') FROM vouchers v JOIN companies c ON c.id = v.company_id LEFT JOIN parties p ON p.id = v.party_id
+		WHERE v.id::text = $1`, sourceID).Scan(&companyState, &partyState); err != nil {
+		return
 	}
 
 	type orderLine struct {
@@ -350,22 +384,22 @@ func (s *Server) makeInvoice(r *http.Request, tx pgx.Tx, claims *auth.Claims, or
 			FROM voucher_lines il JOIN vouchers iv ON iv.id = il.voucher_id
 			WHERE il.order_line_id = vl.id AND iv.workflow_state <> 'CANCELLED') b ON TRUE
 		WHERE vl.voucher_id = $1 ORDER BY vl.line_no
-	`, orderID)
+	`, sourceID)
 	if err != nil {
-		return nil, err
+		return invoiceID, number, net, left, err
 	}
 	for rows.Next() {
 		var l orderLine
 		if err := rows.Scan(&l.id, &l.no, &l.itemID, &l.batchID, &l.qty, &l.free, &l.rate, &l.gstRate, &l.rateUnit, &l.hint, &l.priceList,
 			&l.discPct, &l.repDisc, &l.taxable, &l.billedQty, &l.billedFree, &l.done); err != nil {
 			rows.Close()
-			return nil, err
+			return invoiceID, number, net, left, err
 		}
 		lines = append(lines, l)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return invoiceID, number, net, left, err
 	}
 
 	want := map[int]float64{}
@@ -380,34 +414,34 @@ func (s *Server) makeInvoice(r *http.Request, tx pgx.Tx, claims *auth.Claims, or
 	}
 	for _, l := range in.Lines {
 		if !known[l.LineNo] || l.Qty < 0 || math.IsNaN(l.Qty) || math.IsInf(l.Qty, 0) {
-			return nil, inputError{"a quantity to bill is not valid"}
+			return invoiceID, number, net, left, inputError{"a quantity to bill is not valid"}
 		}
 		want[l.LineNo] += l.Qty
 	}
 
-	invoiceID := uuid.NewString()
-	number, err := db.NextVoucherNumber(ctx, tx, claims.CompanyID, inv.Prefix, time.Now())
+	invoiceID = uuid.NewString()
+	number, err = db.NextVoucherNumber(ctx, tx, claims.CompanyID, prefix, time.Now())
 	if err != nil {
-		return nil, err
+		return invoiceID, number, net, left, err
 	}
 	// The rep who sold it sees it too; approved_by and the audit log say who billed.
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO vouchers (id, company_id, app_sync_txn_id, voucher_type, voucher_number, voucher_date, party_id, workflow_state, sync_status,
 			origin_mode, gross_amount, tax_amount, net_amount, created_by, credited_user_id, approved_by, approved_at, customer_po, order_id)
-		SELECT $1, company_id, $2, 'SALES_INVOICE', $3, $4::date, party_id, 'COMMITTED', 'QUEUED_OUTBOX',
+		SELECT $1, company_id, $2, $7, $3, $4::date, party_id, 'COMMITTED', 'QUEUED_OUTBOX',
 			'MANUAL', 0, 0, 0, created_by, credited_user_id, $5, NOW(), customer_po, id
 		FROM vouchers WHERE id::text = $6
-	`, invoiceID, txn, number, db.Today(), claims.UserID, orderID); err != nil {
-		return nil, err
+	`, invoiceID, txn, number, db.Today(), claims.UserID, sourceID, vType); err != nil {
+		return invoiceID, number, net, left, err
 	}
 
-	var gross, tax, net money.Paise
-	n, left := 0, false
+	var gross, tax money.Paise
+	n := 0
 	for _, l := range lines {
 		q := math.Round(want[l.no]*10000) / 10000
 		rest := l.qty - l.billedQty
 		if q > rest+1e-4 {
-			return nil, statusError{http.StatusConflict, "more than is left to bill on line " + strconv.Itoa(l.no)}
+			return invoiceID, number, net, left, statusError{http.StatusConflict, "more than is left on line " + strconv.Itoa(l.no)}
 		}
 		if q <= 0 {
 			left = left || rest > 1e-4
@@ -428,7 +462,7 @@ func (s *Server) makeInvoice(r *http.Request, tx pgx.Tx, claims *auth.Claims, or
 		gst := rules.ComputeGSTPaise(companyState, partyState, taxable, l.gstRate)
 		info, err := loadItemUnits(ctx, tx, l.itemID)
 		if err != nil {
-			return nil, err
+			return invoiceID, number, net, left, err
 		}
 		rateUnit := l.rateUnit
 		if rateUnit == "" {
@@ -447,31 +481,19 @@ func (s *Server) makeInvoice(r *http.Request, tx pgx.Tx, claims *auth.Claims, or
 		`, claims.CompanyID, invoiceID, n+1, l.itemID, l.batchID, int(boxes), int(math.Round(q-boxes*per)), int(free/per), l.rate, l.gstRate,
 			gst.CGST, gst.SGST, gst.IGST, l.hint, gst.GrossTotal, q, free, string(mustJSON([]units.Qty{{Unit: info.Ladder.Base, Qty: q}})), rateUnit, l.priceList,
 			l.discPct, l.repDisc, l.id); err != nil {
-			return nil, err
+			return invoiceID, number, net, left, err
 		}
 		n++
 		gross, tax, net = gross+gst.TaxablePaise, tax+gst.TaxPaise, net+gst.GrossPaise
 	}
 	if n == 0 {
-		return nil, statusError{http.StatusConflict, "there is nothing left to bill on this order"}
+		return invoiceID, number, net, left, statusError{http.StatusConflict, "there is nothing left on it"}
 	}
 	if _, err := tx.Exec(ctx, `UPDATE vouchers SET gross_amount = $2, tax_amount = $3, net_amount = $4 WHERE id = $1`,
 		invoiceID, gross.Rupees(), tax.Rupees(), net.Rupees()); err != nil {
-		return nil, err
+		return invoiceID, number, net, left, err
 	}
-	// Billed on the spot: Tally needs the invoice only, not the order as well.
-	if _, err := tx.Exec(ctx, `
-		UPDATE vouchers SET billing_closed = billing_closed OR $2, updated_at = NOW(),
-			sync_status = CASE WHEN $3 AND sync_status = 'QUEUED_OUTBOX' THEN 'LOCAL_ONLY' ELSE sync_status END
-		WHERE id::text = $1
-	`, orderID, in.CloseRest && left, in.direct); err != nil {
-		return nil, err
-	}
-	if err := db.LogAudit(ctx, tx, claims.CompanyID, claims.UserID, "INVOICE_MADE", "VOUCHER", invoiceID, map[string]any{
-		"invoice_number": number, "order_id": orderID, "net_amount": net.Rupees(), "direct": in.direct, "part": left}); err != nil {
-		return nil, err
-	}
-	return map[string]any{"invoice_id": invoiceID, "invoice_number": number, "net_amount": net.Rupees()}, nil
+	return invoiceID, number, net, left, nil
 }
 
 // mayBeBilledInTally: the order reached Tally while invoices were made there.
@@ -545,6 +567,73 @@ func (s *Server) handleBillNow(w http.ResponseWriter, r *http.Request, claims *a
 	writeJSON(w, rec.Code, order)
 }
 
+// handleCreditNote: POST /v1/invoices/{id}/credit-note {reason, lines} takes back
+// all or part of an invoice made in OrderBeat.
+func (s *Server) handleCreditNote(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	var in struct {
+		invoiceRequest
+		Reason string `json:"reason"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	in.Reason = clip(in.Reason, 200)
+	if in.Reason == "" {
+		writeError(w, http.StatusBadRequest, "a reason is required")
+		return
+	}
+	id := r.PathValue("id")
+	var out map[string]any
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		ctx := r.Context()
+		if _, err := s.ensureWritableCompany(r, tx, claims.CompanyID); err != nil {
+			return statusError{http.StatusForbidden, err.Error()}
+		}
+		var state, number string
+		err := tx.QueryRow(ctx, `SELECT workflow_state, voucher_number FROM vouchers v
+			WHERE id::text = $1 AND voucher_type = 'SALES_INVOICE' AND `+madeHereSQL+` FOR UPDATE`, id).Scan(&state, &number)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return statusError{http.StatusNotFound, "make credit notes in Tally for invoices made there"}
+		}
+		if err != nil {
+			return err
+		}
+		if state != "COMMITTED" {
+			return statusError{http.StatusConflict, "this invoice is cancelled"}
+		}
+		txn := "crn-" + uuid.NewString()
+		if x := clip(in.RequestID, 80); x != "" {
+			txn = "crn-" + x
+			var old, no string
+			var net float64
+			err := tx.QueryRow(ctx, `SELECT id::text, voucher_number, net_amount::float8 FROM vouchers WHERE app_sync_txn_id = $1 AND order_id::text = $2`, txn, id).Scan(&old, &no, &net)
+			if err == nil {
+				out = map[string]any{"credit_note_id": old, "credit_note_number": no, "net_amount": net}
+				return nil
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+		}
+		noteID, no, net, _, err := s.partVoucher(ctx, tx, claims, id, "CREDIT_NOTE", "CN", txn, in.invoiceRequest)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE vouchers SET delivery_note = $2 WHERE id = $1`, noteID, in.Reason); err != nil {
+			return err
+		}
+		out = map[string]any{"credit_note_id": noteID, "credit_note_number": no, "net_amount": net.Rupees()}
+		return db.LogAudit(ctx, tx, claims.CompanyID, claims.UserID, "CREDIT_NOTE_MADE", "VOUCHER", noteID,
+			map[string]any{"credit_note_number": no, "invoice_number": number, "reason": in.Reason, "net_amount": net.Rupees()})
+	})
+	if err != nil {
+		s.statusErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, out)
+}
+
 // handleCancelInvoice: POST /v1/invoices/{id}/cancel. The number stays used.
 // One that reached Tally must be cancelled there first.
 func (s *Server) handleCancelInvoice(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
@@ -563,19 +652,26 @@ func (s *Server) handleCancelInvoice(w http.ResponseWriter, r *http.Request, cla
 		var state, sync, number, orderID string
 		err := tx.QueryRow(r.Context(), `
 			SELECT workflow_state, sync_status, voucher_number, order_id::text FROM vouchers
-			WHERE id::text = $1 AND voucher_type = 'SALES_INVOICE' AND order_id IS NOT NULL FOR UPDATE
+			WHERE id::text = $1 AND app_sync_txn_id LIKE ANY (ARRAY['inv-%', 'crn-%']) FOR UPDATE
 		`, id).Scan(&state, &sync, &number, &orderID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return statusError{http.StatusNotFound, "no such OrderBeat invoice"}
+			return statusError{http.StatusNotFound, "only invoices and credit notes made in OrderBeat can be cancelled here"}
 		}
 		if err != nil {
 			return err
 		}
 		if state == "CANCELLED" {
-			return statusError{http.StatusConflict, "this invoice is already cancelled"}
+			return statusError{http.StatusConflict, "it is already cancelled"}
 		}
 		if sync == "SYNCED" && !in.CancelledInTally {
-			return statusError{http.StatusConflict, "this invoice is in Tally: cancel it there first"}
+			return statusError{http.StatusConflict, "it is in Tally: cancel it there first"}
+		}
+		var credited bool
+		if err := tx.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM vouchers WHERE order_id::text = $1 AND workflow_state <> 'CANCELLED')`, id).Scan(&credited); err != nil {
+			return err
+		}
+		if credited {
+			return statusError{http.StatusConflict, "it has a credit note: cancel that first"}
 		}
 		if _, err := tx.Exec(r.Context(), `
 			UPDATE vouchers SET workflow_state = 'CANCELLED', cancelled_reason = $2, updated_at = NOW(),
@@ -625,15 +721,15 @@ func voucherBilling(ctx context.Context, tx pgx.Tx, claims *auth.Claims, id stri
 		return nil, err
 	}
 	var billing, orderNo, reason, sync string
-	var closed bool
+	var closed, madeHere bool
 	var created time.Time
 	if err := tx.QueryRow(ctx, `
-		SELECT `+orderBillingSQL+`, COALESCE(o.voucher_number,''), COALESCE(v.cancelled_reason,''), v.sync_status, v.billing_closed, v.created_at
+		SELECT `+orderBillingSQL+`, COALESCE(o.voucher_number,''), COALESCE(v.cancelled_reason,''), `+madeHereSQL+`, v.sync_status, v.billing_closed, v.created_at
 		FROM vouchers v LEFT JOIN vouchers o ON o.id = v.order_id WHERE v.id::text = $1
-	`, id).Scan(&billing, &orderNo, &reason, &sync, &closed, &created); err != nil {
+	`, id).Scan(&billing, &orderNo, &reason, &madeHere, &sync, &closed, &created); err != nil {
 		return nil, err
 	}
-	return map[string]any{"billing": billing, "billing_closed": closed, "order_number": orderNo, "cancelled_reason": reason,
+	return map[string]any{"billing": billing, "billing_closed": closed, "order_number": orderNo, "made_here": madeHere, "cancelled_reason": reason,
 		"check_tally_billing": mayBeBilledInTally(inv, sync, created)}, nil
 }
 

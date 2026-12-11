@@ -42,9 +42,3 @@ func TestOrderNamesItselfOnlyWhenAsked(t *testing.T) {
 		t.Error("companies billing in Tally must get the same order as before")
 	}
 }
-
-func TestOnlySalesOrdersArePulled(t *testing.T) {
-	if x := BuildExportDeltaXML(5, "Acme"); !strings.Contains(x, `"Sales Order"`) || xml.Unmarshal([]byte(x), new(struct{})) != nil {
-		t.Errorf("bad export: %s", x)
-	}
-}

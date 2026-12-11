@@ -34,7 +34,8 @@ func orderLinkXML(v OutboxVoucher, actualQty, billedQty string, amount float64) 
 }
 
 // BuildSalesVoucherXML is an item invoice: each line carries its sales ledger,
-// then the customer and the taxes.
+// then the customer and the taxes. A credit note is the same with the signs
+// turned round.
 func BuildSalesVoucherXML(v OutboxVoucher, companyName string, lm map[string]string) string {
 	esc := html.EscapeString
 	var b strings.Builder
@@ -42,6 +43,14 @@ func BuildSalesVoucherXML(v OutboxVoucher, companyName string, lm map[string]str
 	tallyType := v.TallyType
 	if tallyType == "" {
 		tallyType = "Sales"
+	}
+	// Tally's signs: what the customer owes is a debit, which is negative.
+	credit := v.VoucherType == "CREDIT_NOTE"
+	sign, goodsIn, partyIn := 1.0, "No", "Yes"
+	billName, billType := v.VoucherNumber, "New Ref"
+	if credit {
+		sign, goodsIn, partyIn = -1, "Yes", "No"
+		billName, billType = v.InvoiceNumber, "Agst Ref"
 	}
 	date := strings.ReplaceAll(v.VoucherDate, "-", "")
 	w(`<ENVELOPE>
@@ -81,6 +90,10 @@ func BuildSalesVoucherXML(v OutboxVoucher, companyName string, lm map[string]str
               <BASICPURCHASEORDERNO>%s</BASICPURCHASEORDERNO>
             </INVOICEORDERLIST.LIST>`, strings.ReplaceAll(v.OrderDate, "-", ""), esc(v.OrderNumber))
 	}
+	if credit {
+		w(`
+            <REFERENCE>%s</REFERENCE>`, esc(v.InvoiceNumber))
+	}
 	sales := resolveLedgerMapping(lm, "sales_ledger", "Sales - GST")
 	for _, l := range v.Lines {
 		taxable := l.LineTotal - (l.CGSTAmount + l.SGSTAmount + l.IGSTAmount)
@@ -88,31 +101,31 @@ func BuildSalesVoucherXML(v OutboxVoucher, companyName string, lm map[string]str
 		w(`
             <ALLINVENTORYENTRIES.LIST>
               <STOCKITEMNAME>%s</STOCKITEMNAME>
-              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <ISDEEMEDPOSITIVE>%s</ISDEEMEDPOSITIVE>
               <RATE>%s</RATE>
               <ACTUALQTY>%s</ACTUALQTY>
               <BILLEDQTY>%s</BILLEDQTY>
               <AMOUNT>%.2f</AMOUNT>%s
               <ACCOUNTINGALLOCATIONS.LIST>
                 <LEDGERNAME>%s</LEDGERNAME>
-                <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+                <ISDEEMEDPOSITIVE>%s</ISDEEMEDPOSITIVE>
                 <AMOUNT>%.2f</AMOUNT>
               </ACCOUNTINGALLOCATIONS.LIST>
             </ALLINVENTORYENTRIES.LIST>`,
-			esc(l.ItemName), esc(rate), esc(actual), esc(billed), taxable, orderLinkXML(v, actual, billed, taxable), esc(sales), taxable)
+			esc(l.ItemName), goodsIn, esc(rate), esc(actual), esc(billed), sign*taxable, orderLinkXML(v, actual, billed, taxable), esc(sales), goodsIn, sign*taxable)
 	}
 	w(`
             <LEDGERENTRIES.LIST>
               <LEDGERNAME>%s</LEDGERNAME>
-              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+              <ISDEEMEDPOSITIVE>%s</ISDEEMEDPOSITIVE>
               <ISPARTYLEDGER>Yes</ISPARTYLEDGER>
-              <AMOUNT>-%.2f</AMOUNT>
+              <AMOUNT>%.2f</AMOUNT>
               <BILLALLOCATIONS.LIST>
                 <NAME>%s</NAME>
-                <BILLTYPE>New Ref</BILLTYPE>
-                <AMOUNT>-%.2f</AMOUNT>
+                <BILLTYPE>%s</BILLTYPE>
+                <AMOUNT>%.2f</AMOUNT>
               </BILLALLOCATIONS.LIST>
-            </LEDGERENTRIES.LIST>`, esc(v.PartyName), v.NetAmount, esc(v.VoucherNumber), v.NetAmount)
+            </LEDGERENTRIES.LIST>`, esc(v.PartyName), partyIn, -sign*v.NetAmount, esc(billName), billType, -sign*v.NetAmount)
 	for _, t := range []struct {
 		key, ledger string
 		amount      float64
@@ -125,9 +138,9 @@ func BuildSalesVoucherXML(v OutboxVoucher, companyName string, lm map[string]str
 			w(`
             <LEDGERENTRIES.LIST>
               <LEDGERNAME>%s</LEDGERNAME>
-              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+              <ISDEEMEDPOSITIVE>%s</ISDEEMEDPOSITIVE>
               <AMOUNT>%.2f</AMOUNT>
-            </LEDGERENTRIES.LIST>`, esc(resolveLedgerMapping(lm, t.key, t.ledger)), t.amount)
+            </LEDGERENTRIES.LIST>`, esc(resolveLedgerMapping(lm, t.key, t.ledger)), goodsIn, sign*t.amount)
 		}
 	}
 	b.WriteString(`

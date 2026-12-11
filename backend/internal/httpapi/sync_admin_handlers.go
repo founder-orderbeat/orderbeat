@@ -216,7 +216,7 @@ func (s *Server) handleAgentSyncConfig(w http.ResponseWriter, r *http.Request) {
 		"salesVch":   {"GST Sales - B2B", "Van Sales", "Sales Order", "Credit Note"},
 		"receiptVch": {"Receipt", "Bank Receipt", "UPI / NEFT Receipt", "Stock Journal"},
 		"ledger":     {"Sundry Debtors"},
-		"stock":      {"Finished Goods"},
+		"stock":      {}, // all
 		"godown":     {"Main Godown", "Delivery Van 01"},
 	}
 	ledgerMap := map[string]any{}
@@ -325,15 +325,16 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 		PaymentMode   string  `json:"payment_mode,omitempty"`
 		AgstRefNumber string  `json:"agst_ref_number,omitempty"`
 		// Invoices (029): the Tally voucher type, the order billed, the buyer's GST details.
-		TallyType    string       `json:"tally_voucher_type,omitempty"`
-		OrderNumber  string       `json:"order_number,omitempty"`
-		OrderDate    string       `json:"order_date,omitempty"`
-		DueDate      string       `json:"due_date,omitempty"` // orders: deliver by
-		PartyGSTIN   string       `json:"party_gstin,omitempty"`
-		PartyState   string       `json:"party_state,omitempty"`
-		PartyRegType string       `json:"party_reg_type,omitempty"`
-		Narration    string       `json:"narration,omitempty"` // PO, delivery and payment details (027)
-		Lines        []outboxLine `json:"lines"`
+		TallyType     string       `json:"tally_voucher_type,omitempty"`
+		OrderNumber   string       `json:"order_number,omitempty"`
+		InvoiceNumber string       `json:"invoice_number,omitempty"` // credit notes: the invoice taken back
+		OrderDate     string       `json:"order_date,omitempty"`
+		DueDate       string       `json:"due_date,omitempty"` // orders: deliver by
+		PartyGSTIN    string       `json:"party_gstin,omitempty"`
+		PartyState    string       `json:"party_state,omitempty"`
+		PartyRegType  string       `json:"party_reg_type,omitempty"`
+		Narration     string       `json:"narration,omitempty"` // PO, delivery and payment details (027)
+		Lines         []outboxLine `json:"lines"`
 	}
 	out := make([]outboxItem, 0)
 	masters := []outboxMaster{}
@@ -400,8 +401,11 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 					break
 				}
 				it.OrderNumber, it.OrderDate, it.DueDate = it.VoucherNumber, it.VoucherDate, dd
-			case "SALES_INVOICE":
+			case "SALES_INVOICE", "CREDIT_NOTE":
 				it.TallyType, it.PartyGSTIN, it.PartyState, it.PartyRegType = inv.TallyType, gstin, gstStateNames[state], reg
+				if it.VoucherType == "CREDIT_NOTE" {
+					it.TallyType, it.InvoiceNumber, it.OrderNumber, it.OrderDate = inv.CreditType, it.OrderNumber, "", ""
+				}
 			}
 			it.Narration = voucherNarration(po, dd, dn, ino, idt, bank, ref)
 			it.Lines = make([]outboxLine, 0)
@@ -628,7 +632,7 @@ func streamPolicyRule(policy map[string]string, stream string) string {
 		return policy["ledger_master"]
 	case "STOCK_ITEM":
 		return policy["stock_rate"]
-	case "VCH_SALES":
+	case "VCH_SALES", "VCH_CREDIT_NOTE":
 		return policy["sales_invoice"]
 	case "VCH_RECEIPT":
 		return policy["receipt"]
@@ -659,6 +663,9 @@ func applySyncDelta(ctx context.Context, tx pgx.Tx, companyID string, policy map
 			}
 		}
 	}
+	if figureStreams[strings.ToUpper(in.StreamName)] {
+		return resOut, nil
+	}
 	if _, wmErr := tx.Exec(ctx, `
 		INSERT INTO sync_stream_watermarks (company_id, stream_name, last_alter_id, filter_hash, updated_at)
 		VALUES ($1, $2, $3, NULLIF($4,''), NOW())
@@ -681,6 +688,13 @@ func applySyncDeltaInner(ctx context.Context, tx pgx.Tx, companyID string, polic
 	rule := streamPolicyRule(policy, in.StreamName)
 
 	switch strings.ToUpper(in.StreamName) {
+	case "BALANCE", "STOCK":
+		id, err := applyTallyFigure(ctx, tx, companyID, in, snap)
+		if id != "" {
+			res.EntityID, res.Action = id, "UPDATED_FIGURE"
+		}
+		return res, err
+
 	case "LEDGER_PARTY":
 		name := snapStr(snap, "name", "party_name", "LEDGERNAME")
 		code := snapStr(snap, "party_code", "code", "PARENT", "guid")
@@ -711,7 +725,11 @@ func applySyncDeltaInner(ctx context.Context, tx pgx.Tx, companyID string, polic
 			_ = tx.QueryRow(ctx, `SELECT state_code FROM companies WHERE id = $1`, companyID).Scan(&stateCode)
 		}
 		creditLimit := snapFloat(snap, "credit_limit")
-		openDue := snapFloat(snap, "open_due", "closing_balance")
+		// Tally shows what a customer owes as a debit, which is negative.
+		openDue := -snapFloat(snap, "closing_balance")
+		if _, ok := snap["open_due"]; ok {
+			openDue = snapFloat(snap, "open_due")
+		}
 
 		// Link to a customer we already have instead of creating a duplicate: first
 		// by Tally GUID, then a customer created in OrderBeat with the same name.
@@ -757,8 +775,10 @@ func applySyncDeltaInner(ctx context.Context, tx pgx.Tx, companyID string, polic
 				}
 			}
 			// Balance due is Tally's alone.
-			if _, err := tx.Exec(ctx, `UPDATE parties SET open_due = $2 WHERE id = $1`, existingID, openDue); err != nil {
-				return res, err
+			if _, ok := snap["closing_balance"]; ok {
+				if err := setBalance(ctx, tx, existingID, openDue); err != nil {
+					return res, err
+				}
 			}
 			res.EntityID = existingID
 			res.Action = "UPSERTED_PARTY"
@@ -952,14 +972,29 @@ func applySyncDeltaInner(ctx context.Context, tx pgx.Tx, companyID string, polic
 
 	// Voucher streams: VCH_SALES_ORDER, VCH_SALES, VCH_RECEIPT (and legacy AppSyncTxnID reconciliation)
 	if in.AppSyncTxnID != "" || in.TallyRemoteID != "" {
-		var vID, vNum string
+		var vID, vNum, txnID string
 		var appNet float64
+		vType := tallyVoucherTypes[strings.ToUpper(in.StreamName)]
+		if vType == "" {
+			vType = "SALES_ORDER"
+		}
 		err := tx.QueryRow(ctx, `
-			SELECT id::text, voucher_number, net_amount
+			SELECT id::text, voucher_number, net_amount, app_sync_txn_id
 			FROM vouchers
-			WHERE company_id = $1 AND (($2 <> '' AND app_sync_txn_id = $2) OR ($3 <> '' AND tally_remote_id = $3))
-			LIMIT 1
-		`, companyID, in.AppSyncTxnID, in.TallyRemoteID).Scan(&vID, &vNum, &appNet)
+			WHERE company_id = $1 AND (($2 <> '' AND app_sync_txn_id = $2) OR ($3 <> '' AND (tally_remote_id = $3 OR app_sync_txn_id IN ($3, 'TALLY-' || $3)))
+				-- One made here whose reference Tally did not keep: our numbers are our own.
+				OR ($4 <> '' AND voucher_type = $5 AND voucher_number = $4 AND sync_status = 'SYNCED' AND app_sync_txn_id NOT LIKE 'TALLY-%'))
+			ORDER BY (app_sync_txn_id = $2 OR tally_remote_id = $3) DESC NULLS LAST LIMIT 1
+		`, companyID, in.AppSyncTxnID, in.TallyRemoteID, snapStr(snap, "voucher_number"), vType).Scan(&vID, &vNum, &appNet, &txnID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return res, err
+		}
+		if err == nil && strings.HasPrefix(txnID, "TALLY-") && snapStr(snap, "voucher_number") != "" {
+			// Entered in Tally: OrderBeat only follows.
+			res.EntityID, res.Action = vID, "UPDATED_TALLY_VOUCHER"
+			_, err := saveTallyVoucher(ctx, tx, companyID, vType, vID, in, snap)
+			return res, err
+		}
 		if err == nil && in.TallyNetAmt > 0 && math.Abs(appNet-in.TallyNetAmt) > 0.01 {
 			switch rule {
 			case "TALLY_WINS":
@@ -1015,69 +1050,16 @@ func applySyncDeltaInner(ctx context.Context, tx pgx.Tx, companyID string, polic
 			}
 		}
 
-		if err != nil {
-			// Insert new Tally-direct voucher if voucher_number is present in snapshot
-			vNum = snapStr(snap, "voucher_number")
-			if vNum != "" {
-				vDate := snapStr(snap, "voucher_date")
-				if vDate == "" {
-					vDate = "CURRENT_DATE"
-				}
-				vType := snapStr(snap, "voucher_type")
-				if vType == "" {
-					switch strings.ToUpper(in.StreamName) {
-					case "VCH_SALES":
-						vType = "SALES"
-					case "VCH_RECEIPT":
-						vType = "RECEIPT"
-					default:
-						vType = "SALES_ORDER"
-					}
-				}
-				partyName := snapStr(snap, "party_name")
-				var partyID *string
-				if partyName != "" {
-					var pid string
-					if pErr := tx.QueryRow(ctx, `SELECT id::text FROM parties WHERE company_id = $1 AND LOWER(name) = LOWER($2) LIMIT 1`, companyID, partyName).Scan(&pid); pErr == nil {
-						partyID = &pid
-					}
-				}
-				txn := in.AppSyncTxnID
-				if txn == "" {
-					txn = "TALLY-" + in.TallyRemoteID
-					if in.TallyRemoteID == "" {
-						txn = "TALLY-" + uuid.NewString()
-					}
-				}
-				netAmt := in.TallyNetAmt
-				if netAmt == 0 {
-					netAmt = snapFloat(snap, "net_amount")
-				}
-				var outID string
-				q := `
-					INSERT INTO vouchers (
-						id, company_id, app_sync_txn_id, tally_remote_id, tally_alter_id,
-						voucher_type, voucher_number, voucher_date, party_id,
-						workflow_state, sync_status, origin_mode, net_amount
-					) VALUES ($1,$2,$3,NULLIF($4,''),$5,$6,$7,COALESCE(NULLIF($8,'')::date, CURRENT_DATE),$9,'COMMITTED','SYNCED','MANUAL',$10)
-					ON CONFLICT (company_id, app_sync_txn_id) DO UPDATE SET
-						tally_alter_id = GREATEST(COALESCE(vouchers.tally_alter_id, 0), EXCLUDED.tally_alter_id),
-						sync_status = 'SYNCED',
-						updated_at = NOW()
-					RETURNING id::text
-				`
-				dateParam := vDate
-				if dateParam == "CURRENT_DATE" {
-					dateParam = ""
-				}
-				if insErr := tx.QueryRow(ctx, q, uuid.NewString(), companyID, txn, in.TallyRemoteID, in.TallyAlterID,
-					vType, vNum, dateParam, partyID, netAmt).Scan(&outID); insErr != nil {
-					return res, insErr
-				}
-				res.EntityID = outID
-				res.Action = "UPSERTED_TALLY_VOUCHER"
-				return res, nil
+		if err == nil {
+			return res, markCancelledInTally(ctx, tx, vID, snap)
+		}
+		if snapStr(snap, "voucher_number") != "" {
+			id, err := saveTallyVoucher(ctx, tx, companyID, vType, "", in, snap)
+			if err != nil {
+				return res, err
 			}
+			res.EntityID = id
+			res.Action = "UPSERTED_TALLY_VOUCHER"
 		}
 	}
 	return res, nil
@@ -1129,6 +1111,7 @@ func (s *Server) handleSyncPull(w http.ResponseWriter, r *http.Request) {
 		if !strings.EqualFold(d.StreamName, "LEDGER_PARTY") &&
 			!strings.EqualFold(d.StreamName, "STOCK_ITEM") &&
 			!strings.EqualFold(d.StreamName, "UNIT") &&
+			!figureStreams[strings.ToUpper(d.StreamName)] &&
 			!strings.EqualFold(d.StreamName, "STOCK_BATCH") {
 			hasVoucherDelta = true
 			break

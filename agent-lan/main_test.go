@@ -95,8 +95,8 @@ func TestAgentLanSyncCycleEndToEnd(t *testing.T) {
 
 	// Verify export delta parsing
 	expXML := []byte(`<ENVELOPE><BODY><DATA><COLLECTION><VOUCHER><REMOTEID>T-99</REMOTEID><ALTERID>49099</ALTERID><VOUCHERNUMBER>SO/99</VOUCHERNUMBER><AMOUNT>9900</AMOUNT></VOUCHER></COLLECTION></DATA></BODY></ENVELOPE>`)
-	deltas, err := ParseTallyExportResponse(expXML)
-	if err != nil || len(deltas) != 1 || deltas[0].RemoteID != "T-99" || deltas[0].AlterID != 49099 {
+	deltas, err := ParseVoucherDeltas(expXML, "VCH_SALES_ORDER", "c")
+	if err != nil || len(deltas) != 1 || deltas[0]["tally_remote_id"] != "T-99" || deltas[0]["tally_alter_id"] != int64(49099) {
 		t.Fatalf("unexpected export delta parse: %+v err=%v", deltas, err)
 	}
 }

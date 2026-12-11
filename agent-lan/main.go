@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -68,6 +69,7 @@ type OutboxVoucher struct {
 	Narration     string       `json:"narration"`
 	TallyType     string       `json:"tally_voucher_type"` // invoices: the Sales voucher type to use
 	OrderNumber   string       `json:"order_number"`
+	InvoiceNumber string       `json:"invoice_number"` // credit notes: the invoice taken back
 	OrderDate     string       `json:"order_date"`
 	DueDate       string       `json:"due_date"`
 	PartyGSTIN    string       `json:"party_gstin"`
@@ -365,7 +367,6 @@ func runSyncCycle(cfg Config, alterID *int64) {
 		sendHeartbeat(cfg, *alterID)
 		return
 	}
-	*alterID += 1
 	sendHeartbeat(cfg, *alterID)
 
 	outboxRes, err := fetchPendingOutbox(cfg)
@@ -454,7 +455,8 @@ func queryTallyXML(cfg Config, xmlBody string) ([]byte, error) {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "text/xml")
-	resp, err := cfg.HTTPClient.Do(req)
+	// The first read of a big company takes Tally a while.
+	resp, err := (&http.Client{Timeout: 3 * time.Minute}).Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -478,7 +480,7 @@ func pullTallyDeltas(cfg Config, watermarks map[string]int64, alterID *int64, ma
 	resyncDone := map[string]string{}
 
 	// 1. LEDGER_PARTY deltas
-	if raw, err := queryTallyXML(cfg, BuildExportLedgerDeltaXML(tf.resyncStart("LEDGER_PARTY", streamStartAlterID(watermarks, "LEDGER_PARTY", *alterID)), cfg.CompanyName, extraFetch(tf.Fields, "CUSTOMER"))); err == nil {
+	if raw, err := queryTallyXML(cfg, BuildExportLedgerDeltaXML(tf.resyncStart("LEDGER_PARTY", streamStartAlterID(watermarks, "LEDGER_PARTY", 0)), cfg.CompanyName, extraFetch(tf.Fields, "CUSTOMER"), debtorsOnly(syncCfg.IncludedGroups.Ledger))); err == nil {
 		if tErr := CheckTallyExportError(raw); tErr != "" {
 			reportSyncHalt(cfg, "TALLY_EXPORT_ERROR", tErr, "TALLY_TO_CLOUD")
 			return
@@ -489,7 +491,7 @@ func pullTallyDeltas(cfg Config, watermarks map[string]int64, alterID *int64, ma
 				if l.AlterID > *alterID {
 					*alterID = l.AlterID
 				}
-				if !matchesIncludedGroup(l.Parent, syncCfg.IncludedGroups.Ledger) {
+				if debtorsOnly(syncCfg.IncludedGroups.Ledger) == "" && !matchesIncludedGroup(l.Parent, syncCfg.IncludedGroups.Ledger) {
 					continue
 				}
 				batch = append(batch, map[string]any{
@@ -500,11 +502,11 @@ func pullTallyDeltas(cfg Config, watermarks map[string]int64, alterID *int64, ma
 					"tally_snapshot": map[string]any{
 						"name":            l.Name,
 						"parent":          l.Parent,
-						"phone":           l.Phone,
-						"gstin":           l.GSTIN,
-						"state_name":      l.StateName,
-						"credit_limit":    l.CreditLimit,
-						"closing_balance": l.ClosingBalance,
+						"phone":           l.phone(),
+						"gstin":           l.gstin(),
+						"state_name":      l.state(),
+						"credit_limit":    math.Abs(TallyNumber(l.CreditLimit)),
+						"closing_balance": TallyAmount(l.ClosingBalance),
 						"fields":          extraValues(tf.Fields, "CUSTOMER", l.Rest),
 					},
 				})
@@ -549,7 +551,7 @@ func pullTallyDeltas(cfg Config, watermarks map[string]int64, alterID *int64, ma
 	}
 
 	// 2b. STOCK_ITEM deltas
-	if raw, err := queryTallyXML(cfg, BuildExportStockItemDeltaXML(tf.resyncStart("STOCK_ITEM", streamStartAlterID(watermarks, "STOCK_ITEM", *alterID)), cfg.CompanyName, extraFetch(tf.Fields, "ITEM"))); err == nil {
+	if raw, err := queryTallyXML(cfg, BuildExportStockItemDeltaXML(tf.resyncStart("STOCK_ITEM", streamStartAlterID(watermarks, "STOCK_ITEM", 0)), cfg.CompanyName, extraFetch(tf.Fields, "ITEM"))); err == nil {
 		if tErr := CheckTallyExportError(raw); tErr != "" {
 			reportSyncHalt(cfg, "TALLY_EXPORT_ERROR", tErr, "TALLY_TO_CLOUD")
 			return
@@ -563,24 +565,32 @@ func pullTallyDeltas(cfg Config, watermarks map[string]int64, alterID *int64, ma
 				if !matchesIncludedGroup(it.Parent, syncCfg.IncludedGroups.Stock) {
 					continue
 				}
+				snap := map[string]any{
+					"name":        it.Name,
+					"stock_group": it.Parent,
+					"cost_rate":   TallyNumber(it.cost()),
+					"base_units":  strings.TrimSpace(it.BaseUnits),
+					"alt_units":   strings.TrimSpace(it.AdditionalUnits),
+					"denominator": TallyNumber(it.Denominator),
+					"conversion":  TallyNumber(it.Conversion),
+					"fields":      extraValues(tf.Fields, "ITEM", it.Rest),
+				}
+				// Only what Tally gives: a blank there must not wipe ours.
+				if v := it.hsn(); v != "" {
+					snap["hsn_code"] = v
+				}
+				if v := it.gstRate(); v != "" {
+					snap["gst_rate"] = TallyNumber(v)
+				}
+				if v := it.price(); v != "" {
+					snap["wholesale_rate"] = TallyNumber(v)
+				}
 				batch = append(batch, map[string]any{
 					"company_id":      cfg.CompanyID,
 					"stream_name":     "STOCK_ITEM",
 					"tally_remote_id": it.GUID,
 					"tally_alter_id":  it.AlterID,
-					"tally_snapshot": map[string]any{
-						"name":           it.Name,
-						"stock_group":    it.Parent,
-						"hsn_code":       it.HSNCode,
-						"gst_rate":       it.GSTRate,
-						"wholesale_rate": it.StandardPrice,
-						"cost_rate":      it.StandardCost,
-						"base_units":     strings.TrimSpace(it.BaseUnits),
-						"alt_units":      strings.TrimSpace(it.AdditionalUnits),
-						"denominator":    TallyNumber(it.Denominator),
-						"conversion":     TallyNumber(it.Conversion),
-						"fields":         extraValues(tf.Fields, "ITEM", it.Rest),
-					},
+					"tally_snapshot":  snap,
 				})
 			}
 			sent, stop := postMasterBatches(cfg, batch)
@@ -610,30 +620,11 @@ func pullTallyDeltas(cfg Config, watermarks map[string]int64, alterID *int64, ma
 		importSalesHistoryChunk(cfg, syncCfg.HistoryImport)
 	}
 
-	// 3. VCH_SALES_ORDER / voucher deltas
-	if raw, err := queryTallyXML(cfg, BuildExportDeltaXML(streamStartAlterID(watermarks, "VCH_SALES_ORDER", *alterID), cfg.CompanyName)); err == nil {
-		if tErr := CheckTallyExportError(raw); tErr != "" {
-			reportSyncHalt(cfg, "TALLY_EXPORT_ERROR", tErr, "TALLY_TO_CLOUD")
-			return
-		}
-		if deltas, pErr := ParseTallyExportResponse(raw); pErr == nil && len(deltas) > 0 {
-			batch := make([]map[string]any, 0, len(deltas))
-			for _, d := range deltas {
-				if d.AlterID > *alterID {
-					*alterID = d.AlterID
-				}
-				batch = append(batch, map[string]any{
-					"company_id":       cfg.CompanyID,
-					"stream_name":      "VCH_SALES_ORDER",
-					"tally_remote_id":  d.RemoteID,
-					"tally_alter_id":   d.AlterID,
-					"tally_net_amount": d.NetAmount,
-					"tally_snapshot":   map[string]any{"voucher_number": d.Number, "net_amount": d.NetAmount},
-				})
-			}
-			postSyncPullBatch(cfg, batch)
-		}
+	// 3. Orders, invoices, payments and credit notes; then balances and stock.
+	if pullVouchers(cfg, watermarks) {
+		return
 	}
+	pullFigures(cfg, syncCfg)
 }
 
 func main() {
@@ -641,7 +632,7 @@ func main() {
 	if err := validateConfig(cfg); err != nil {
 		log.Fatalf("[AGENT_LAN] invalid configuration: %v", err)
 	}
-	var alterID int64 = 48963
+	var alterID int64
 	if wm := fetchWatermarks(cfg); wm != nil {
 		for _, v := range wm {
 			if v > alterID {

@@ -47,8 +47,8 @@ export default function InvoicingPage() {
     setBusy(true);
     setMessage(null);
     try {
-      const { place, prefix, tally_type, direct } = data;
-      setData(await apiFetch<Invoicing>("/v1/invoicing", { method: "PUT", body: JSON.stringify({ place, prefix, tally_type, direct }) }, token));
+      const { place, prefix, tally_type, credit_note_type, direct } = data;
+      setData(await apiFetch<Invoicing>("/v1/invoicing", { method: "PUT", body: JSON.stringify({ place, prefix, tally_type, credit_note_type, direct }) }, token));
       setMessage({ text: "Saved." });
     } catch (err) {
       setMessage({ text: err instanceof Error ? err.message : "Could not save", bad: true });
@@ -89,6 +89,7 @@ export default function InvoicingPage() {
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Number prefix" value={data.prefix} maxLength={4} onChange={(v) => setData({ ...data, prefix: v.toUpperCase() })} hint={`Numbers look like ${data.prefix || "OB"}${data.next_number.slice(data.next_number.indexOf("/"))}`} />
                 <Field label="Voucher type in Tally" value={data.tally_type} maxLength={60} onChange={(v) => setData({ ...data, tally_type: v })} hint="Must match the name in Tally exactly" />
+                <Field label="Credit note type in Tally" value={data.credit_note_type} maxLength={60} onChange={(v) => setData({ ...data, credit_note_type: v })} hint="Must match the name in Tally exactly" />
               </div>
               <label className="flex items-start gap-2 text-sm text-slate-800">
                 <input type="checkbox" className="mt-1" checked={data.direct} onChange={(e) => setData({ ...data, direct: e.target.checked })} />

@@ -219,7 +219,7 @@ const DEFAULT_INCLUDED_GROUPS: IncludedGroupsState = {
   salesVch: ["GST Sales - B2B", "Van Sales", "Sales Order", "Credit Note"],
   receiptVch: ["Receipt", "Bank Receipt", "UPI / NEFT Receipt", "Stock Journal"],
   ledger: ["Sundry Debtors"],
-  stock: ["Finished Goods"],
+  stock: [],
   godown: ["Main Godown", "Delivery Van 01"],
 };
 

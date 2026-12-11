@@ -10,6 +10,7 @@ import { useAuth } from "@/lib/auth-context";
 import type { Invoicing } from "@/lib/invoicing";
 import { BILLING_LABEL } from "@/lib/invoicing";
 import { BillPanel } from "@/components/ops/BillPanel";
+import { CreditNotePanel } from "@/components/ops/CreditNotePanel";
 import { CustomerForm } from "@/components/ops/CustomerForm";
 import { ItemForm } from "@/components/ops/ItemForm";
 import { PaymentForm } from "@/components/ops/PaymentForm";
@@ -136,6 +137,7 @@ export function DirectoryTab({
 
   const [invoicing, setInvoicing] = useState<Invoicing | null>(null);
   const [billing, setBilling] = useState("");
+  const [crediting, setCrediting] = useState("");
   useEffect(() => {
     apiFetch<Invoicing>("/v1/invoicing", {}, token).then(setInvoicing).catch(() => undefined);
   }, [token]);
@@ -152,7 +154,7 @@ export function DirectoryTab({
   };
 
   const ordersList = vouchers.filter((v) => v.voucher_type === "SALES_ORDER");
-  const invoicesList = vouchers.filter((v) => v.voucher_type === "SALES_INVOICE");
+  const invoicesList = vouchers.filter((v) => ["SALES_INVOICE", "CREDIT_NOTE"].includes(v.voucher_type));
   const receiptsList = vouchers.filter((v) => v.voucher_type === "RECEIPT");
 
   const applyPreset = (preset: "today" | "7d" | "all") => {
@@ -192,7 +194,7 @@ export function DirectoryTab({
   async function cancelInvoice(v: Voucher) {
     const inTally = v.sync_status === "SYNCED";
     if (inTally && !confirm(`${v.voucher_number} is in Tally. Have you cancelled it there?`)) return;
-    const reason = prompt(`Cancel invoice ${v.voucher_number}? Its number will not be used again. Reason:`);
+    const reason = prompt(`Cancel ${v.voucher_number}? Its number will not be used again. Reason:`);
     if (reason === null) return;
     try {
       await apiFetch(`/v1/invoices/${v.id}/cancel`, { method: "POST", body: JSON.stringify({ reason, cancelled_in_tally: inTally }) }, token);
@@ -278,6 +280,18 @@ export function DirectoryTab({
         </div>
       </div>
 
+      {crediting && (
+        <CreditNotePanel
+          token={token}
+          invoiceId={crediting}
+          onClose={() => setCrediting("")}
+          onDone={(msg) => {
+            setCrediting("");
+            onToast(msg);
+            onRefresh();
+          }}
+        />
+      )}
       {billing && (
         <BillPanel
           token={token}
@@ -394,7 +408,7 @@ export function DirectoryTab({
                         {v.workflow_state}
                       </span>
                       {v.billing && <span className="ml-1 whitespace-nowrap rounded-full bg-sky-50 px-2 py-0.5 text-xs font-semibold text-sky-800">{BILLING_LABEL[v.billing]}</span>}
-                      {v.order_number && <div className="mt-0.5 text-xs text-slate-500">Order {v.order_number}</div>}
+                      {v.order_number && <div className="mt-0.5 text-xs text-slate-500">{v.voucher_type === "CREDIT_NOTE" ? "Credit note for" : "Order"} {v.order_number}</div>}
                     </td>
                     <td className="px-3 py-2 font-mono text-xs">{v.sync_status}</td>
                     <td className="tabular-nums px-3 py-2 text-right font-semibold">{fmtINR(v.net_amount)}</td>
@@ -406,7 +420,10 @@ export function DirectoryTab({
                         {billsHere && office && v.billing === "CLOSED" && (
                           <button onClick={() => void reopenBilling(v)} className="btn-secondary rounded px-2 py-0.5 text-xs">Reopen billing</button>
                         )}
-                        {v.voucher_type === "SALES_INVOICE" && v.order_number && v.workflow_state !== "CANCELLED" && ["ADMIN", "ACCOUNTANT"].includes(role) && (
+                        {v.made_here && v.voucher_type === "SALES_INVOICE" && v.workflow_state === "COMMITTED" && ["ADMIN", "ACCOUNTANT"].includes(role) && (
+                          <button onClick={() => setCrediting(v.id)} className="btn-secondary rounded px-2 py-0.5 text-xs">Credit note</button>
+                        )}
+                        {v.made_here && v.workflow_state !== "CANCELLED" && ["ADMIN", "ACCOUNTANT"].includes(role) && (
                           <button onClick={() => void cancelInvoice(v)} className="rounded border border-rose-200 bg-white px-2 py-0.5 text-xs font-semibold text-rose-700 hover:bg-rose-50">Cancel</button>
                         )}
                         {v.voucher_type === "SALES_ORDER" && v.sync_status !== "SYNCED" && v.workflow_state !== "CANCELLED" && v.billing !== "PART" && v.billing !== "BILLED" && (
@@ -513,11 +530,11 @@ export function DirectoryTab({
           <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 text-slate-500">
-                <tr><th className="px-3 py-2">SKU</th><th className="px-3 py-2">Item</th><th className="px-3 py-2">GST</th><th className="px-3 py-2 text-right">Rate</th></tr>
+                <tr><th className="px-3 py-2">SKU</th><th className="px-3 py-2">Item</th><th className="px-3 py-2">GST</th><th className="px-3 py-2 text-right">Available</th><th className="px-3 py-2 text-right">Rate</th></tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {items.length === 0 && (
-                  <tr><td colSpan={4} className="px-3 py-6 text-center text-slate-500">{loadFailed ? "Could not load this list. Use Retry above." : noMatch || "No items yet. Add one with New item, or connect Tally to bring in your stock items."}</td></tr>
+                  <tr><td colSpan={5} className="px-3 py-6 text-center text-slate-500">{loadFailed ? "Could not load this list. Use Retry above." : noMatch || "No items yet. Add one with New item, or connect Tally to bring in your stock items."}</td></tr>
                 )}
                 {items.map((it) => (
                   <tr
@@ -533,6 +550,7 @@ export function DirectoryTab({
                           ["MRP", it.mrp != null ? fmtINR(it.mrp) : "—"],
                           ["Barcode", it.barcode || "—"],
                           ["Units", describeUnits(it)],
+                          ["Available", it.available_text || "—"],
                           ["Wholesale Rate", fmtINR(it.wholesale_rate)],
                           ["Tally", tallyStatusText(it.tally_status, it.tally_error)],
                         ],
@@ -551,6 +569,7 @@ export function DirectoryTab({
                       />
                     </td>
                     <td className="tabular-nums px-3 py-2">{it.gst_rate}%</td>
+                    <td className={`tabular-nums px-3 py-2 text-right ${it.available != null && it.available <= 0 ? "font-semibold text-rose-700" : ""}`}>{it.available_text || "—"}</td>
                     <td className="tabular-nums px-3 py-2 text-right">{fmtINR(it.wholesale_rate)}/{unitInfoOf(it).rateUnit}</td>
                   </tr>
                 ))}

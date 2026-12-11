@@ -4,6 +4,7 @@ export interface Invoicing {
   places: { key: string; label: string }[];
   prefix: string;
   tally_type: string;
+  credit_note_type: string;
   /** Reps may make invoices. */
   direct: boolean;
   /** The first number of this year's series, as an example. */

@@ -686,7 +686,13 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 					bRows.Close()
 				}
 				var firstBatchID *string
-				if len(batches) > 0 {
+				var avail *float64
+				_ = tx.QueryRow(r.Context(), `SELECT item_available($1)::float8`, itemID).Scan(&avail)
+				if avail != nil { // Tally's stock decides
+					if *avail < qtyBase {
+						reasonCodes = append(reasonCodes, rules.ReasonInsufficientStock)
+					}
+				} else if len(batches) > 0 {
 					allocs, ok := rules.AllocateFEFO(equivBoxes, batches)
 					if ok && len(allocs) > 0 {
 						firstBatchID = &allocs[0].BatchID

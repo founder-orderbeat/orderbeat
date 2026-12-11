@@ -61,28 +61,6 @@ func BuildCompanyInfoXML() string {
 	return `<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Data</TYPE><ID>OrderBeatCompanyInfo</ID></HEADER></ENVELOPE>`
 }
 
-func BuildExportDeltaXML(fromAlterID int64, companyName string) string {
-	if companyName == "" {
-		companyName = "Acme Distribution Pvt Ltd"
-	}
-	return fmt.Sprintf(`<ENVELOPE>
-  <HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>OrderBeatDeltaVouchers</ID></HEADER>
-  <BODY>
-    <DESC>
-      <STATICVARIABLES><SVCURRENTCOMPANY>%s</SVCURRENTCOMPANY><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT></STATICVARIABLES>
-      <TDL><TDLMESSAGE><COLLECTION NAME="OrderBeatDeltaVouchers"><TYPE>Voucher</TYPE><FETCH>REMOTEID,ALTERID,VOUCHERNUMBER,VOUCHERTYPENAME,AMOUNT</FETCH><FILTER>AlterFilter,OrderFilter</FILTER></COLLECTION><SYSTEM TYPE="Formula" NAME="AlterFilter">$AlterID > %d</SYSTEM><SYSTEM TYPE="Formula" NAME="OrderFilter">$VoucherTypeName = "Sales Order" Or $Parent:VoucherType:$VoucherTypeName = "Sales Order"</SYSTEM></TDLMESSAGE></TDL>
-    </DESC>
-  </BODY>
-</ENVELOPE>`, html.EscapeString(companyName), fromAlterID)
-}
-
-type TallyDeltaVoucher struct {
-	RemoteID  string  `xml:"REMOTEID"`
-	AlterID   int64   `xml:"ALTERID"`
-	Number    string  `xml:"VOUCHERNUMBER"`
-	NetAmount float64 `xml:"AMOUNT"`
-}
-
 type TallyDeltaLedger struct {
 	GUID           string    `xml:"GUID"`
 	AlterID        int64     `xml:"ALTERID"`
@@ -91,20 +69,21 @@ type TallyDeltaLedger struct {
 	Phone          string    `xml:"LEDGERPHONE"`
 	GSTIN          string    `xml:"PARTYGSTIN"`
 	StateName      string    `xml:"LEDSTATENAME"`
-	CreditLimit    float64   `xml:"CREDITLIMIT"`
-	ClosingBalance float64   `xml:"CLOSINGBALANCE"`
+	Mobile         string    `xml:"LEDGERMOBILE"`
+	CreditLimit    string    `xml:"CREDITLIMIT"`
+	ClosingBalance string    `xml:"CLOSINGBALANCE"`
 	Rest           []xmlNode `xml:",any"` // everything else: the switched-on fields
 }
 
 type TallyDeltaItem struct {
-	GUID          string  `xml:"GUID"`
-	AlterID       int64   `xml:"ALTERID"`
-	Name          string  `xml:"NAME"`
-	Parent        string  `xml:"PARENT"`
-	HSNCode       string  `xml:"HSNCODE"`
-	GSTRate       float64 `xml:"GSTRATE"`
-	StandardPrice float64 `xml:"STANDARDPRICE"`
-	StandardCost  float64 `xml:"STANDARDCOST"`
+	GUID          string `xml:"GUID"`
+	AlterID       int64  `xml:"ALTERID"`
+	Name          string `xml:"NAME"`
+	Parent        string `xml:"PARENT"`
+	HSNCode       string `xml:"HSNCODE"`
+	GSTRate       string `xml:"GSTRATE"`
+	StandardPrice string `xml:"STANDARDPRICE"`
+	StandardCost  string `xml:"STANDARDCOST"`
 	// Unit fields. Tally renders numbers with padding/units (" 12", "12 Pcs"),
 	// so they are kept as strings and parsed with TallyNumber.
 	BaseUnits       string    `xml:"BASEUNITS"`
@@ -146,17 +125,7 @@ func TallyNumber(s string) float64 {
 // TallyYes reports whether a Tally logical field is set ("Yes").
 func TallyYes(s string) bool { return strings.EqualFold(strings.TrimSpace(s), "yes") }
 
-func ParseTallyExportResponse(raw []byte) ([]TallyDeltaVoucher, error) {
-	var env struct {
-		Vouchers []TallyDeltaVoucher `xml:"BODY>DATA>COLLECTION>VOUCHER"`
-	}
-	if err := xml.Unmarshal(bytes.TrimSpace(raw), &env); err != nil {
-		return nil, err
-	}
-	return env.Vouchers, nil
-}
-
-func BuildExportLedgerDeltaXML(fromAlterID int64, companyName, extraFetch string) string {
+func BuildExportLedgerDeltaXML(fromAlterID int64, companyName, extraFetch string, scope ...string) string {
 	if companyName == "" {
 		companyName = "Acme Distribution Pvt Ltd"
 	}
@@ -165,10 +134,10 @@ func BuildExportLedgerDeltaXML(fromAlterID int64, companyName, extraFetch string
   <BODY>
     <DESC>
       <STATICVARIABLES><SVCURRENTCOMPANY>%s</SVCURRENTCOMPANY><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT></STATICVARIABLES>
-      <TDL><TDLMESSAGE><COLLECTION NAME="OrderBeatDeltaLedgers"><TYPE>Ledger</TYPE><FETCH>GUID,ALTERID,NAME,PARENT,LEDGERPHONE,PARTYGSTIN,LEDSTATENAME,CREDITLIMIT,CLOSINGBALANCE%s</FETCH><FILTER>AlterFilter</FILTER></COLLECTION><SYSTEM TYPE="Formula" NAME="AlterFilter">$AlterID > %d</SYSTEM></TDLMESSAGE></TDL>
+      <TDL><TDLMESSAGE><COLLECTION NAME="OrderBeatDeltaLedgers"><TYPE>Ledger</TYPE>%s<FETCH>GUID,ALTERID,NAME,PARENT,LEDGERPHONE,LEDGERMOBILE,PARTYGSTIN,LEDSTATENAME,LEDGSTREGDETAILS,LEDMAILINGDETAILS,CREDITLIMIT,CLOSINGBALANCE%s</FETCH><FILTER>AlterFilter</FILTER></COLLECTION><SYSTEM TYPE="Formula" NAME="AlterFilter">$AlterID > %d</SYSTEM></TDLMESSAGE></TDL>
     </DESC>
   </BODY>
-</ENVELOPE>`, html.EscapeString(companyName), extraFetch, fromAlterID)
+</ENVELOPE>`, html.EscapeString(companyName), strings.Join(scope, ""), extraFetch, fromAlterID)
 }
 
 func ParseTallyLedgerExportResponse(raw []byte) ([]TallyDeltaLedger, error) {
@@ -190,7 +159,7 @@ func BuildExportStockItemDeltaXML(fromAlterID int64, companyName, extraFetch str
   <BODY>
     <DESC>
       <STATICVARIABLES><SVCURRENTCOMPANY>%s</SVCURRENTCOMPANY><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT></STATICVARIABLES>
-      <TDL><TDLMESSAGE><COLLECTION NAME="OrderBeatDeltaItems"><TYPE>StockItem</TYPE><FETCH>GUID,ALTERID,NAME,PARENT,HSNCODE,GSTRATE,STANDARDPRICE,STANDARDCOST,BASEUNITS,ADDITIONALUNITS,DENOMINATOR,CONVERSION%s</FETCH><FILTER>AlterFilter</FILTER></COLLECTION><SYSTEM TYPE="Formula" NAME="AlterFilter">$AlterID > %d</SYSTEM></TDLMESSAGE></TDL>
+      <TDL><TDLMESSAGE><COLLECTION NAME="OrderBeatDeltaItems"><TYPE>StockItem</TYPE><FETCH>GUID,ALTERID,NAME,PARENT,HSNCODE,GSTRATE,STANDARDPRICE,STANDARDCOST,BASEUNITS,GSTDETAILS,HSNDETAILS,STANDARDPRICELIST.RATE,STANDARDCOSTLIST.RATE,ADDITIONALUNITS,DENOMINATOR,CONVERSION%s</FETCH><FILTER>AlterFilter</FILTER></COLLECTION><SYSTEM TYPE="Formula" NAME="AlterFilter">$AlterID > %d</SYSTEM></TDLMESSAGE></TDL>
     </DESC>
   </BODY>
 </ENVELOPE>`, html.EscapeString(companyName), extraFetch, fromAlterID)
@@ -276,7 +245,7 @@ func BuildImportVoucherXML(v OutboxVoucher, companyName string, mappings ...map[
 	if len(mappings) > 0 {
 		lm = mappings[0]
 	}
-	if v.VoucherType == "SALES_INVOICE" {
+	if v.VoucherType == "SALES_INVOICE" || v.VoucherType == "CREDIT_NOTE" {
 		return BuildSalesVoucherXML(v, companyName, lm)
 	}
 	vDate := strings.ReplaceAll(v.VoucherDate, "-", "")

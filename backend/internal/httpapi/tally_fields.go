@@ -49,6 +49,12 @@ type stdTallyField struct {
 	NoAddon bool // the Tally add-on does not send it
 }
 
+// extraStd is one of Tally's own fields OrderBeat only shows, kept in extra_fields.
+func extraStd(entity, key, label, tally, fetch, tag string) stdTallyField {
+	return stdTallyField{Key: key, Entity: entity, Label: label, Tally: tally, Fetch: fetch, Tag: tag,
+		Columns: []string{"extra.std." + entity + "." + key}, Modes: []string{modeOff, modeFrom}, Default: modeOff, NoAddon: true}
+}
+
 var stdTallyFields = []stdTallyField{
 	{Key: "address", Entity: "CUSTOMER", Label: "Address", Tally: "Mailing address", Columns: []string{"address_line1", "address_line2"}, Modes: []string{modeOff, modeTo}, Default: modeTo},
 	{Key: "pincode", Entity: "CUSTOMER", Label: "PIN code", Tally: "Pincode", Fetch: "PINCODE", Columns: []string{"pincode"}, Modes: []string{modeOff, modeFrom, modeTo, modeBoth}, Default: modeTo},
@@ -56,9 +62,17 @@ var stdTallyFields = []stdTallyField{
 	{Key: "contact_person", Entity: "CUSTOMER", Label: "Contact person", Tally: "Contact person", Fetch: "LEDGERCONTACT", Columns: []string{"contact_person"}, Modes: []string{modeOff, modeFrom, modeTo, modeBoth}, Default: modeTo},
 	{Key: "pan", Entity: "CUSTOMER", Label: "PAN", Tally: "PAN/IT No.", Fetch: "INCOMETAXNUMBER", Columns: []string{"pan"}, Modes: []string{modeOff, modeFrom, modeTo, modeBoth}, Default: modeTo},
 	{Key: "credit_days", Entity: "CUSTOMER", Label: "Credit days", Tally: "Default credit period", Fetch: "BILLCREDITPERIOD", Columns: []string{"credit_days"}, Modes: []string{modeOff, modeFrom}, Default: modeOff},
+	extraStd("CUSTOMER", "landline", "Landline", "Phone no.", "LEDGERPHONE", ""),
+	extraStd("CUSTOMER", "country", "Country", "Country", "COUNTRYNAME", ""),
+	extraStd("CUSTOMER", "price_level", "Price level", "Price level", "PRICELEVEL", ""),
+	extraStd("CUSTOMER", "opening_balance", "Opening balance", "Opening balance", "OPENINGBALANCE", ""),
+	extraStd("CUSTOMER", "narration", "Notes", "Notes", "NARRATION", ""),
 	{Key: "mrp", Entity: "ITEM", Label: "MRP", Tally: "MRP", Fetch: "MRPDETAILS", Tag: "MRPRATE", Columns: []string{"mrp"}, Modes: []string{modeOff, modeFrom}, Default: modeOff, NoAddon: true},
 	{Key: "brand", Entity: "ITEM", Label: "Brand", Tally: "Stock category", Fetch: "CATEGORY", Columns: []string{"brand"}, Modes: []string{modeOff, modeFrom}, Default: modeOff},
 	{Key: "barcode", Entity: "ITEM", Label: "Barcode", Tally: "Part no.", Fetch: "MAILINGNAME", Columns: []string{"barcode"}, Modes: []string{modeOff, modeFrom}, Default: modeOff, NoAddon: true},
+	extraStd("ITEM", "description", "Description", "Description", "DESCRIPTION", ""),
+	extraStd("ITEM", "opening_stock", "Opening stock", "Opening balance", "OPENINGBALANCE", ""),
+	extraStd("ITEM", "opening_rate", "Opening rate", "Opening rate", "OPENINGRATE", ""),
 }
 
 // Core fields, shown on the page but not switchable.
@@ -449,7 +463,7 @@ func extraFieldViewer(ctx context.Context, tx pgx.Tx, table string) (func([]byte
 	}
 	var on []tallyField
 	for _, f := range all {
-		if f.Custom && f.Target == "" && f.Mode != modeOff && f.Entity == entityOf(table) {
+		if strings.HasPrefix(f.keys()[0], "extra.") && f.Mode != modeOff && f.Entity == entityOf(table) {
 			on = append(on, f)
 		}
 	}

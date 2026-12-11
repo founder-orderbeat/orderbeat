@@ -73,6 +73,9 @@ export interface StockItem {
   barcode?: string;
   brand?: string;
   reorder_level?: number | null;
+  /** Stock still to sell, in base units; null when Tally has not said. */
+  available?: number | null;
+  available_text?: string;
   tally_status?: TallyStatus;
   tally_error?: string;
   /** The company's own Tally fields that are switched on. */
@@ -104,8 +107,10 @@ export interface Voucher {
   net_amount: number;
   /** Orders: "" (not billed here), PART, BILLED or CLOSED. */
   billing?: string;
-  /** Invoices made in OrderBeat: the order they bill. */
+  /** Invoices: the order they bill. Credit notes: the invoice they take back. */
   order_number?: string;
+  /** An invoice or credit note made in OrderBeat. */
+  made_here?: boolean;
 }
 
 export interface VoucherDetail extends Voucher {
