@@ -42,9 +42,28 @@ TallyPrime yet; see [MANUAL_TEST_BACKLOG.md](MANUAL_TEST_BACKLOG.md).
 ### Credit notes
 - [x] Take back all or part of an invoice made in OrderBeat; goes to Tally against that invoice
 
+### E-invoices and e-way bills
+- [x] IRN, signed QR on the print, e-way bill and cancelling, through the company's own ClearTax account. Not tried against the real service
+- [x] Without an account: download the invoice's file for the government portal
+
+### Stock, prices and addresses from Tally (connector)
+- [x] Stock by godown and batch; invoices take the batch that expires first, or the one chosen
+- [x] Customers' addresses, price levels as price lists, and rates that start on a date
+
+### Conflicting edits
+- [x] A screen showing OrderBeat's and Tally's values side by side, to keep one or the other
+
+### Add-on
+- [x] Invoices and credit notes made in OrderBeat (add-on 13.31.0)
+- [x] A company's own fields, read through a small second file made by OrderBeat
+
+### Reports
+- [x] Credit notes are taken off sales
+
 ### Order fields
 - [x] A company's own fields on orders: text, number, date, yes/no or a list; required; hidden from salespeople; printed
 - [x] Rules without code: send for approval, or refuse the order, when a field has a value or is above a number
+- [x] Kept in step with a custom field on Tally's orders (connector)
 - [x] On the web and the phone; shown on the order's invoice too
 
 ### Phone app
@@ -58,20 +77,11 @@ TallyPrime yet; see [MANUAL_TEST_BACKLOG.md](MANUAL_TEST_BACKLOG.md).
 
 ### Invoices
 - [ ] Third choice, **Both**: invoices in Tally and in OrderBeat. OrderBeat checks with Tally before billing ("Waiting for Tally"). Add it to `invoicePlaces` in `backend/internal/httpapi/invoicing.go`
-- [ ] E-invoice (IRN) and e-way bill: needs an account with a GST Suvidha Provider (GSP)
-- [ ] OrderBeat invoices for companies that sync through the add-on: needs a real Tally to build against
-- [ ] Reports that take credit notes off sales
-
-### Stock
-- [ ] Batches and godowns
-
-### Data from Tally
-- [ ] Customer's address from Tally; price lists; rates by date
+- [ ] Send the IRN to Tally with the invoice; cancel an e-way bill from OrderBeat
 
 ### Fields
 - [ ] "Find fields" also lists Tally's standard fields, to pick from
-- [ ] Order fields sent to and from Tally; fields on order lines and payments
+- [ ] Fields on order lines and payments; order fields through the add-on
 - [ ] Types and required for customer and item fields
 - [ ] Use a field as a discount, or to fill in another
-- [ ] A review screen when both sides changed the same field
-- [ ] Custom fields through the add-on
+- [ ] Changing a custom field in Tally through the add-on (it only reads them)

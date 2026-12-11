@@ -412,7 +412,7 @@ test("invoices made in OrderBeat: part of an order, then the rest", async ({ pag
     const problems = await open(page, "ADMIN", "/ops/invoicing");
     await expect(page.getByLabel(/^In Tally/)).toBeChecked();
     await page.getByLabel(/^In OrderBeat/).check();
-    await page.getByRole("button", { name: "Save" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText("Saved.")).toBeVisible();
 
     await page.goto("/ops/orders");
@@ -443,6 +443,17 @@ test("invoices made in OrderBeat: part of an order, then the rest", async ({ pag
     await expect(sheet).toContainText("2,520.00");
     await expect(sheet).toContainText(/Order: SO\//);
     await sheet.getByRole("button", { name: "Close" }).click();
+
+    // Its e-invoice: not connected yet, and the customer has no GSTIN.
+    await bill.getByRole("button", { name: /^OB\// }).click();
+    const opened = page.getByRole("dialog");
+    await expect(opened.getByRole("heading", { name: "E-invoice" })).toBeVisible();
+    await opened.getByRole("button", { name: "Download file for GST portal" }).click();
+    await expect(opened.getByText(/has no GSTIN/)).toBeVisible();
+    // The refusal above is expected: the browser logs it as an error.
+    expect(problems.splice(0).filter((p) => !p.includes("422"))).toEqual([]);
+    await opened.getByRole("button", { name: "Close" }).click();
+
     page.once("dialog", (d) => void d.accept("Wrong quantity"));
     await bill.getByRole("button", { name: "Cancel" }).click();
     await expect(page.getByText(/^Cancelled OB\//)).toBeVisible();
@@ -452,6 +463,16 @@ test("invoices made in OrderBeat: part of an order, then the rest", async ({ pag
   } finally {
     await call("PUT", "/v1/invoicing", admin, { place: "TALLY" });
   }
+});
+
+test("conflicting edits and order fields pages", async ({ page }) => {
+  const problems = await open(page, "ADMIN", "/ops/sync/conflicts");
+  await expect(page.getByText("Nothing to settle.")).toBeVisible();
+  await page.goto("/ops/order-fields");
+  await page.getByRole("button", { name: "Add field" }).click();
+  await page.getByLabel("Keep in Tally too?").selectOption("FROM_TALLY");
+  await expect(page.getByLabel(/^Field name in Tally/)).toBeVisible();
+  expect(problems).toEqual([]);
 });
 
 test.describe("Tally fields", () => {

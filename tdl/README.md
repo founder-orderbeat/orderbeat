@@ -25,6 +25,7 @@ Every *N* minutes (set in OrderBeat; default 5), or on **Sync Now**:
    - Customers and items: created, or altered by their current Tally name (renames
      and address changes included). Items get units, HSN/GST rate and the standard selling price. Units
      are not changed on an existing item, because Tally refuses that once it has entries.
+   - Invoices and credit notes made in OrderBeat.
    - Orders and receipts with item lines (unit-aware quantities and rates), party,
      sales and GST ledgers, and the bill reference on receipts.
    - Before writing a voucher, the add-on checks that the voucher type, customer,
@@ -67,10 +68,18 @@ One `.tcp` serves every company. The add-on always sends a fixed list of extra d
 (contact, email, PIN, PAN, credit period, stock category), and OrderBeat keeps the ones
 the company switched on under **Tally fields**. So switching one needs no new `.tcp`.
 
-A company's own custom fields (UDFs), MRP and part numbers are read by the LAN connector
-only. Whether the add-on can do custom fields depends on whether TDL can read a field
-whose name arrives from a server: `tests/custom_field_test.tdl` finds out. **Run it
-first**: load it in TallyPrime Developer, follow the notes at its top.
+A company's own custom fields (UDFs) are read through a small second file. In OrderBeat,
+under **Tally fields**, add each field by its TDL name, set it to From Tally, and press
+**Download fields file**. Load `orderbeat_fields.tdl` in Tally next to the add-on, and
+download it again when those fields change. It only reads. A wrong name makes Tally show
+an error when it loads the file. MRP and part numbers need the LAN connector.
+
+`tests/custom_field_test.tdl` is an experiment that could one day do without the second file.
+
+## Invoices
+
+From 13.31.0 the add-on writes invoices and credit notes made in OrderBeat. OrderBeat
+holds them back from older add-ons, which would book them wrongly.
 
 ## Server endpoints (agent token + `X-Workspace-Code` (or `X-Company-ID`) + `X-OrderBeat-TDL-Version`)
 

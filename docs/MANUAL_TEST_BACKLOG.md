@@ -285,3 +285,24 @@ duplicates), then Invoice settings > In OrderBeat.
 
 ## Phone app: needs a new build
 - [ ] Order fields show and save, online and offline; "Confirm and make invoice"
+
+## December 2026 build: check in a real Tally (migrations 032-035, add-on 13.31.0)
+Connector
+- [ ] Customers' addresses and PIN codes arrive; editing one in OrderBeat updates Tally
+- [ ] Price levels arrive as price lists with the right rates; a rate with a future date starts that day
+- [ ] Stock by godown and batch matches Tally (the request for it is a guess: collection type Batch)
+- [ ] An invoice takes the right godown and batch out of Tally's stock
+- [ ] Order fields > Find fields in Tally lists a custom field filled in on an order; its value goes both ways
+
+Add-on 13.31.0
+- [ ] It compiles. Orders and receipts still arrive as before
+- [ ] An invoice opens as an item invoice: order number, godown, sales ledger, GST and balance are right
+- [ ] A credit note is set against its invoice; stock and balance go the right way
+- [ ] `orderbeat_fields.tdl` loads, and a custom field's value arrives
+
+## E-invoices: check with a ClearTax test account
+- [ ] Get IRN works in test mode. Is the token in the account the one the service wants, and how long does it last?
+- [ ] A government QR app reads the printed code
+- [ ] E-way bill; cancelling an IRN; a refusal shows the portal's reason
+- [ ] The downloaded file uploads to the portal
+- [ ] An invoice with an IRN made here does not get a second one from Tally: turn e-invoicing off for that voucher type

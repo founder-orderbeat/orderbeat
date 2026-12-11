@@ -215,6 +215,7 @@ function Directory({ title, subtitle, tabs, extras }: DirectoryPageProps) {
               dateTo={dateTo}
               setDateFrom={setDateFrom}
               setDateTo={setDateTo}
+              onOpenVoucher={(id) => void openVoucherDrawer(id)}
               onPrintVoucher={(id) => void openPrintSheet(id)}
               onRefresh={() => void load()}
               onToast={showToast}
@@ -256,7 +257,7 @@ function Directory({ title, subtitle, tabs, extras }: DirectoryPageProps) {
 
       {drawerVoucher && (
         <div className="no-print fixed inset-0 z-50 flex justify-end bg-slate-900/40">
-          <div className="flex h-full w-full max-w-lg flex-col bg-white p-6 shadow-2xl">
+          <div role="dialog" aria-modal="true" aria-label={drawerVoucher.voucher_number} className="flex h-full w-full max-w-lg flex-col bg-white p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <div>
                 <h3 className="text-base font-bold text-brand-navy">{drawerVoucher.voucher_number}</h3>
@@ -274,7 +275,7 @@ function Directory({ title, subtitle, tabs, extras }: DirectoryPageProps) {
                 >
                   <Printer className="h-3.5 w-3.5" /> Print / PDF
                 </button>
-                <button onClick={() => setDrawerVoucher(null)} className="rounded-lg p-1.5 hover:bg-slate-100">
+                <button aria-label="Close" onClick={() => setDrawerVoucher(null)} className="rounded-lg p-1.5 hover:bg-slate-100">
                   <X className="h-4 w-4" />
                 </button>
               </div>

@@ -8,7 +8,7 @@ Choose one way per customer:
 | The customer allows | Use |
 |---|---|
 | A program on the Tally computer | **A. Connector** (best) |
-| A file added inside Tally, but no port | **B. Add-on** (see [tdl/README.md](../tdl/README.md)). Invoices are made in Tally. |
+| A file added inside Tally, but no port | **B. Add-on** (see [tdl/README.md](../tdl/README.md)). |
 | Neither | **C. Files**, by hand |
 
 ## A. Connector

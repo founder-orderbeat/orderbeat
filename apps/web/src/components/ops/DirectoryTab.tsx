@@ -39,6 +39,7 @@ interface Props {
   setDateFrom: (v: string) => void;
   setDateTo: (v: string) => void;
   onPrintVoucher?: (id: string) => void;
+  onOpenVoucher: (id: string) => void;
   onRefresh: () => void;
   onToast: (msg: string) => void;
   /** Lets the page show only the pager for the list on screen. */
@@ -68,6 +69,7 @@ export function DirectoryTab({
   setDateFrom,
   setDateTo,
   onPrintVoucher,
+  onOpenVoucher,
   onRefresh,
   onToast,
   onTabChange,
@@ -383,24 +385,11 @@ export function DirectoryTab({
                 .map((v) => (
                   <tr
                     key={v.id}
-                    onClick={() =>
-                      setDetail({
-                        title: `${v.voucher_type} · ${v.voucher_number}`,
-                        rows: [
-                          ["AppSyncTxnID", v.app_sync_txn_id],
-                          ["Voucher Date", v.voucher_date],
-                          ["Party", v.party_name || "—"],
-                          ["Workflow State", v.workflow_state],
-                          ["Sync Status", v.sync_status],
-                          ["Origin Mode", v.origin_mode],
-                          ["Net Amount", fmtINR(v.net_amount)],
-                        ],
-                      })
-                    }
+                    onClick={() => onOpenVoucher(v.id)}
                     className="cursor-pointer hover:bg-slate-50/70"
                   >
                     <td className="tabular-nums whitespace-nowrap px-3 py-2">{v.voucher_date}</td>
-                    <td className="px-3 py-2 font-mono font-semibold text-brand-navy">{v.voucher_number}</td>
+                    <td className="px-3 py-2 font-mono font-semibold text-brand-navy"><button type="button" onClick={(e) => { e.stopPropagation(); onOpenVoucher(v.id); }} className="text-left hover:underline">{v.voucher_number}</button></td>
                     <td className="px-3 py-2 font-mono text-xs text-slate-500">{v.origin_mode}</td>
                     <td className="px-3 py-2">{v.party_name || "—"}</td>
                     <td className="px-3 py-2">
