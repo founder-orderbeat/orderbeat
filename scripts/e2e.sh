@@ -33,8 +33,21 @@ API="http://127.0.0.1:$PORT"
 export PGOPTIONS="-c client_min_messages=warning"
 step() { printf '\n=== %s ===\n' "$*"; }
 PIDS=()
-cleanup() { for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null; done; }
+# Stops whatever listens on our test ports. A web server left over from an
+# interrupted run serves an old build, and every page then fails to load its code.
+free_port() {
+  local pids
+  pids="$(lsof -ti "tcp:$1" -sTCP:LISTEN 2>/dev/null || true)"
+  [ -n "$pids" ] && { echo "  stopping a leftover server on port $1"; kill $pids 2>/dev/null; sleep 1; }
+  return 0
+}
+cleanup() {
+  for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null; done
+  free_port "$PORT" >/dev/null; free_port "$WEB_PORT" >/dev/null
+}
 trap cleanup EXIT
+free_port "$PORT"
+free_port "$WEB_PORT"
 
 step "fresh database $DB"
 "$PSQL" -h "$PGHOST" -d postgres -v ON_ERROR_STOP=1 -q -c "DROP DATABASE IF EXISTS $DB WITH (FORCE);" -c "CREATE DATABASE $DB;" || exit 1
