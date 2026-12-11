@@ -47,8 +47,8 @@ export default function InvoicingPage() {
     setBusy(true);
     setMessage(null);
     try {
-      const { place, prefix, tally_type, credit_note_type, direct } = data;
-      setData(await apiFetch<Invoicing>("/v1/invoicing", { method: "PUT", body: JSON.stringify({ place, prefix, tally_type, credit_note_type, direct }) }, token));
+      const { place, prefix, tally_type, credit_note_type, direct, track_batches, default_godown } = data;
+      setData(await apiFetch<Invoicing>("/v1/invoicing", { method: "PUT", body: JSON.stringify({ place, prefix, tally_type, credit_note_type, direct, track_batches, default_godown }) }, token));
       setMessage({ text: "Saved." });
     } catch (err) {
       setMessage({ text: err instanceof Error ? err.message : "Could not save", bad: true });
@@ -98,6 +98,16 @@ export default function InvoicingPage() {
                   <span className="block text-xs text-slate-500">For their own orders. Anything over a credit or discount limit still needs approval first.</span>
                 </span>
               </label>
+              <label className="flex items-start gap-2 text-sm text-slate-800">
+                <input type="checkbox" className="mt-1" checked={data.track_batches} onChange={(e) => setData({ ...data, track_batches: e.target.checked })} />
+                <span>
+                  Choose godowns and batches
+                  <span className="block text-xs text-slate-500">Reads each item&apos;s stock by godown and batch from Tally. Invoices take the batch that expires first unless you choose another.</span>
+                </span>
+              </label>
+              <div className="sm:max-w-xs">
+                <Field label="Godown you sell from" value={data.default_godown} maxLength={100} onChange={(v) => setData({ ...data, default_godown: v })} hint="As named in Tally. Blank means Main Location" />
+              </div>
               <div className="rounded-xl bg-sky-50 p-3 text-sm text-sky-950">
                 <p className="font-semibold">Before the first invoice, in Tally:</p>
                 <ol className="mt-1 list-decimal space-y-0.5 pl-5">

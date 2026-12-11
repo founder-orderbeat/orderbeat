@@ -189,6 +189,7 @@ func (s *Server) handleAgentSyncConfig(w http.ResponseWriter, r *http.Request) {
 	var legalName, wsCode, tallyGUID, compGSTIN, stateCode, preset string
 	var rulesRaw, ledgerRaw json.RawMessage
 	var historyImport map[string]string
+	var trackBatches bool
 	var fieldCfg map[string]any
 	reads, _ := strconv.Atoi(r.URL.Query().Get("reads"))
 	err := s.Store.WithTenantTx(r.Context(), companyID, func(tx pgx.Tx) error {
@@ -203,9 +204,9 @@ func (s *Server) handleAgentSyncConfig(w http.ResponseWriter, r *http.Request) {
 			FROM companies WHERE id = $1
 		`, companyID).Scan(&legalName, &wsCode, &tallyGUID, &compGSTIN, &stateCode)
 		return tx.QueryRow(r.Context(), `
-			SELECT conflict_preset, conflict_priority_rules, ledger_mappings
+			SELECT conflict_preset, conflict_priority_rules, ledger_mappings, track_batches
 			FROM company_policies WHERE company_id = $1
-		`, companyID).Scan(&preset, &rulesRaw, &ledgerRaw)
+		`, companyID).Scan(&preset, &rulesRaw, &ledgerRaw, &trackBatches)
 	})
 	if err != nil {
 		writeError(w, http.StatusNotFound, "sync config not found")
@@ -262,6 +263,8 @@ func (s *Server) handleAgentSyncConfig(w http.ResponseWriter, r *http.Request) {
 		"history_import": historyImport,
 		// Switchable fields to read, and work asked for on the Tally Fields page.
 		"tally_fields": fieldCfg,
+		// Read stock by godown and batch too.
+		"track_batches": trackBatches,
 	})
 }
 
@@ -307,7 +310,10 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 		SGSTAmount float64 `json:"sgst_amount"`
 		IGSTAmount float64 `json:"igst_amount"`
 		LineTotal  float64 `json:"line_total"`
-		itemID     string
+		// Which godowns and batches the goods are from; see batches.go.
+		Batches []outboxBatch `json:"batches,omitempty"`
+		itemID  string
+		lineID  string
 		lineUnits
 	}
 	type outboxItem struct {
@@ -335,6 +341,7 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 		PartyState    string       `json:"party_state,omitempty"`
 		PartyRegType  string       `json:"party_reg_type,omitempty"`
 		Narration     string       `json:"narration,omitempty"` // PO, delivery and payment details (027)
+		Godown        string       `json:"godown,omitempty"`    // the usual one
 		Lines         []outboxLine `json:"lines"`
 	}
 	out := make([]outboxItem, 0)
@@ -408,6 +415,7 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 					it.TallyType, it.InvoiceNumber, it.OrderNumber, it.OrderDate = inv.CreditType, it.OrderNumber, "", ""
 				}
 			}
+			it.Godown = inv.Godown
 			it.Narration = voucherNarration(po, dd, dn, ino, idt, bank, ref)
 			it.Lines = make([]outboxLine, 0)
 			out = append(out, it)
@@ -426,7 +434,7 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 				       si.id::text,
 				       COALESCE(vl.qty_base, vl.boxes * GREATEST(si.box_qty,1) + vl.loose_pcs)::float8,
 				       CASE WHEN vl.free_qty_base > 0 THEN vl.free_qty_base ELSE vl.free_boxes * GREATEST(si.box_qty,1) END::float8,
-				       COALESCE(vl.rate_unit, '')
+				       COALESCE(vl.rate_unit, ''), vl.id::text
 				FROM voucher_lines vl
 				JOIN stock_items si ON si.id = vl.item_id
 				WHERE vl.voucher_id = $1
@@ -441,7 +449,7 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 				var l outboxLine
 				if err := lRows.Scan(&l.LineNo, &l.SKU, &l.ItemName, &l.Boxes, &l.LoosePcs, &l.FreeBoxes,
 					&l.UnitRate, &l.GSTRate, &l.CGSTAmount, &l.SGSTAmount, &l.IGSTAmount, &l.LineTotal,
-					&l.itemID, &l.QtyBase, &l.FreeQtyBase, &l.RateUnit); err != nil {
+					&l.itemID, &l.QtyBase, &l.FreeQtyBase, &l.RateUnit, &l.lineID); err != nil {
 					lRows.Close()
 					return err
 				}
@@ -461,6 +469,16 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 				l := &out[i].Lines[j]
 				if err := fillLineUnits(r.Context(), tx, companyID, &tallyMasters, l.itemID, l.UnitRate, &l.lineUnits); err != nil {
 					return err
+				}
+				if v := out[i].VoucherType; v == "SALES_INVOICE" || v == "CREDIT_NOTE" {
+					info, err := loadItemUnits(r.Context(), tx, l.itemID)
+					if err != nil {
+						return err
+					}
+					taxable := l.LineTotal - l.CGSTAmount - l.SGSTAmount - l.IGSTAmount
+					if l.Batches, err = outboxBatches(r.Context(), tx, info, tallyMasters, l.lineID, l.QtyBase, l.FreeQtyBase, taxable); err != nil {
+						return err
+					}
 				}
 			}
 
@@ -691,6 +709,13 @@ func applySyncDeltaInner(ctx context.Context, tx pgx.Tx, companyID string, polic
 	switch strings.ToUpper(in.StreamName) {
 	case "BALANCE", "STOCK":
 		id, err := applyTallyFigure(ctx, tx, companyID, in, snap)
+		if id != "" {
+			res.EntityID, res.Action = id, "UPDATED_FIGURE"
+		}
+		return res, err
+
+	case "BATCHES":
+		id, err := saveTallyStock(ctx, tx, companyID, snap)
 		if id != "" {
 			res.EntityID, res.Action = id, "UPDATED_FIGURE"
 		}

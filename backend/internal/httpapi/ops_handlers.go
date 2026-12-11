@@ -291,7 +291,12 @@ func (s *Server) handleListBatches(w http.ResponseWriter, r *http.Request, claim
 		ReservedBoxes  float64 `json:"reserved_boxes"`
 	}
 	var out []batchDTO
+	var fromTally []map[string]any
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		var err error
+		if fromTally, err = tallyStockList(r.Context(), tx); err != nil || len(fromTally) > 0 {
+			return err
+		}
 		rows, err := tx.Query(r.Context(), `
 			SELECT sb.id::text, sb.item_id::text, si.sku, si.name, sb.godown_name, sb.batch_code,
 			       COALESCE(sb.expiry_date::text, ''), sb.available_boxes, sb.reserved_boxes
@@ -315,6 +320,10 @@ func (s *Server) handleListBatches(w http.ResponseWriter, r *http.Request, claim
 	})
 	if err != nil {
 		s.internalError(w, r, err)
+		return
+	}
+	if len(fromTally) > 0 {
+		writeJSON(w, http.StatusOK, map[string]any{"items": fromTally})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})

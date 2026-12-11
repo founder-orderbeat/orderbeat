@@ -237,6 +237,7 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("POST /v1/invoices", s.requireAuth(requireRoles(rolesCustomers, s.handleBillNow)))
 	s.Mux.HandleFunc("POST /v1/invoices/{id}/credit-note", s.requireAuth(requireRoles(rolesFinance, s.handleCreditNote)))
 	s.Mux.HandleFunc("POST /v1/invoices/{id}/cancel", s.requireAuth(requireRoles(rolesFinance, s.handleCancelInvoice)))
+	s.Mux.HandleFunc("GET /v1/vouchers/{id}/batches", s.requireAuth(requireRoles(rolesCustomers, s.handleOrderBatches)))
 	s.Mux.HandleFunc("POST /v1/vouchers/{id}/invoice", s.requireAuth(requireRoles(rolesCustomers, s.handleMakeInvoice)))
 	s.Mux.HandleFunc("POST /v1/vouchers/{id}/close-billing", s.requireAuth(requireRoles([]string{RoleAdmin, RoleSalesMgr, RoleAccountant}, s.handleCloseBilling)))
 	s.Mux.HandleFunc("POST /v1/vouchers/{id}/replace", s.requireAuth(requireRoles(rolesCustomers, s.handleReplaceOrder)))

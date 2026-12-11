@@ -168,6 +168,7 @@ var accessRules = map[string]rule{
 	"POST /v1/invoices/{id}/cancel":           u(finance),
 	"POST /v1/invoices/{id}/credit-note":      u(finance),
 	"POST /v1/vouchers/{id}/invoice":          u(customers),
+	"GET /v1/vouchers/{id}/batches":           u(customers),
 	"POST /v1/vouchers/{id}/close-billing":    u(backOffice),
 	"POST /v1/vouchers/{id}/replace":    u(customers),
 	"POST /v1/vouchers/{id}/delivery":   u(delivery),

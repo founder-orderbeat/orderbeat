@@ -92,6 +92,19 @@ export interface StockBatch {
   expiry_date: string;
   available_boxes: number;
   reserved_boxes: number;
+  /** Set when the stock is read from Tally. */
+  qty_text?: string;
+  expired?: boolean;
+  expires_soon?: boolean;
+}
+
+/** A quantity, in base units, from one batch in one godown. */
+export interface LineBatch {
+  godown: string;
+  batch: string;
+  expiry_date: string;
+  qty: number;
+  expired?: boolean;
 }
 
 export interface Voucher {
@@ -172,6 +185,8 @@ export interface VoucherDetail extends Voucher {
     rate_unit: string;
     qty_text: string;
     free_text: string;
+    batches?: LineBatch[];
+    batch_text?: string;
   }[];
   allocations: {
     agst_ref_number: string;

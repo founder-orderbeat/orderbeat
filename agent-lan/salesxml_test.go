@@ -42,3 +42,21 @@ func TestOrderNamesItselfOnlyWhenAsked(t *testing.T) {
 		t.Error("companies billing in Tally must get the same order as before")
 	}
 }
+
+func TestInvoiceBatches(t *testing.T) {
+	v := testInvoice()
+	v.Lines[0].Batches = []OutboxBatch{{Godown: "Shop", Batch: "B1", TallyQty: "1 Box", TallyBilled: "1 Box", Amount: 2400}, {Godown: "Shop", Batch: "B2", TallyQty: "1 Box", TallyBilled: "1 Box", Amount: 2400}}
+	x := BuildImportVoucherXML(v, "Acme")
+	if strings.Count(x, "<BATCHALLOCATIONS.LIST>") != 2 || !strings.Contains(x, "<BATCHNAME>B2<") || strings.Count(x, "<ORDERNO>") != 2 || strings.Contains(x, "Main Location") {
+		t.Errorf("batches:\n%s", x)
+	}
+	v = testInvoice()
+	v.OrderNumber, v.Godown = "", "Shop"
+	if x := BuildImportVoucherXML(v, "Acme"); !strings.Contains(x, "<GODOWNNAME>Shop<") || strings.Contains(x, "<ORDERNO>") {
+		t.Errorf("usual godown:\n%s", x)
+	}
+	items, err := parseBatches([]byte(`<ENVELOPE><BODY><DATA><COLLECTION><BATCH NAME="B1"><PARENT>Tea</PARENT><GODOWNNAME>Shop</GODOWNNAME><EXPIRYPERIOD>1-Jan-27</EXPIRYPERIOD><CLOSINGBALANCE> 12 Box</CLOSINGBALANCE></BATCH><BATCH NAME="B2"><PARENT>Tea</PARENT></BATCH></COLLECTION></DATA></BODY></ENVELOPE>`))
+	if err != nil || len(items["Tea"]) != 1 || items["Tea"][0]["expiry"] != "2027-01-01" || items["Tea"][0]["batch"] != "B1" {
+		t.Errorf("%v %v", err, items)
+	}
+}

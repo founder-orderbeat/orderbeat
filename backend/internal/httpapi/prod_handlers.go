@@ -128,7 +128,11 @@ func (s *Server) handleGetVoucherDetail(w http.ResponseWriter, r *http.Request, 
 			RateUnit  string  `json:"rate_unit"`
 			QtyText   string  `json:"qty_text"` // "2 Box 3 Pcs"
 			FreeText  string  `json:"free_text"`
+			// Invoices: the godowns and batches the goods are from.
+			Batches   []lineBatch `json:"batches"`
+			BatchText string      `json:"batch_text"`
 			itemID    string
+			lineID    string
 			free      float64
 		}
 		var lines []lineDTO
@@ -136,7 +140,7 @@ func (s *Server) handleGetVoucherDetail(w http.ResponseWriter, r *http.Request, 
 			SELECT vl.line_no, si.sku, si.name, COALESCE(si.hsn_code,''), vl.boxes, vl.loose_pcs, vl.free_boxes,
 			       vl.unit_rate, vl.gst_rate, vl.cgst_amount, vl.sgst_amount, vl.igst_amount,
 			       COALESCE(vl.scheme_hint,''), vl.line_total, `+lineQtySQL+`::float8, `+billedQtySQL+`::float8,
-			       COALESCE(vl.rate_unit,''), si.id::text,
+			       COALESCE(vl.rate_unit,''), si.id::text, vl.id::text,
 			       (CASE WHEN vl.free_qty_base > 0 THEN vl.free_qty_base ELSE vl.free_boxes * GREATEST(si.box_qty,1) END)::float8
 			FROM voucher_lines vl
 			JOIN stock_items si ON si.id = vl.item_id
@@ -148,7 +152,7 @@ func (s *Server) handleGetVoucherDetail(w http.ResponseWriter, r *http.Request, 
 				var l lineDTO
 				if lRows.Scan(&l.LineNo, &l.SKU, &l.ItemName, &l.HSNCode, &l.Boxes, &l.LoosePcs, &l.FreeBoxes,
 					&l.UnitRate, &l.GSTRate, &l.CGST, &l.SGST, &l.IGST, &l.Scheme, &l.LineTotal,
-					&l.Qty, &l.BilledQty, &l.RateUnit, &l.itemID, &l.free) == nil {
+					&l.Qty, &l.BilledQty, &l.RateUnit, &l.itemID, &l.lineID, &l.free) == nil {
 					lines = append(lines, l)
 				}
 			}
@@ -161,6 +165,10 @@ func (s *Server) handleGetVoucherDetail(w http.ResponseWriter, r *http.Request, 
 			if err != nil {
 				return err
 			}
+			if l.Batches, err = loadLineBatches(r.Context(), tx, l.lineID); err != nil {
+				return err
+			}
+			l.BatchText = batchText(l.Batches)
 			l.BaseUnit, l.QtyText = info.Ladder.Base, info.Ladder.Format(l.Qty)
 			if l.RateUnit == "" {
 				l.RateUnit = info.RateUnit

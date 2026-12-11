@@ -281,7 +281,7 @@ func BuildImportVoucherXML(v OutboxVoucher, companyName string, mappings ...map[
 			html.EscapeString(actualQty),
 			html.EscapeString(billedQty),
 			taxable,
-			orderLinkXML(v, actualQty, billedQty, taxable),
+			batchesXML(v, line, actualQty, billedQty, 1, taxable),
 		))
 	}
 

@@ -22,7 +22,7 @@ var tallyVoucherTypes = map[string]string{
 }
 
 // figureStreams change without a Tally alter ID, so they keep no position.
-var figureStreams = map[string]bool{"BALANCE": true, "STOCK": true}
+var figureStreams = map[string]bool{"BALANCE": true, "STOCK": true, "BATCHES": true}
 
 type tallyLine struct {
 	item, rateUnit  string

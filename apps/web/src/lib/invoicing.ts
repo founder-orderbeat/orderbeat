@@ -5,6 +5,9 @@ export interface Invoicing {
   prefix: string;
   tally_type: string;
   credit_note_type: string;
+  /** Read stock by godown and batch, and choose them on invoices. */
+  track_batches: boolean;
+  default_godown: string;
   /** Reps may make invoices. */
   direct: boolean;
   /** The first number of this year's series, as an example. */

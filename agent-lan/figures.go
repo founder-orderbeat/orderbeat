@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"log"
 	"os"
+	"sort"
 	"strings"
 	"time"
 )
@@ -75,6 +77,9 @@ func pullFigures(cfg Config, allowed agentSyncConfig) {
 		return
 	}
 	st.last = time.Now()
+	if allowed.TrackBatches {
+		pullBatches(cfg, st)
+	}
 	for _, k := range []struct{ id, typ, stream, extra string }{
 		{"OrderBeatBalances", "Ledger", "BALANCE", debtorsOnly(allowed.IncludedGroups.Ledger)},
 		{"OrderBeatStock", "StockItem", "STOCK", ""},
@@ -145,4 +150,100 @@ func debtorsOnly(groups []string) string {
 		return "<CHILDOF>$$GroupSundryDebtors</CHILDOF><BELONGSTO>Yes</BELONGSTO>"
 	}
 	return ""
+}
+
+// pullBatches sends each item's stock by godown and batch, when it changed.
+func pullBatches(cfg Config, st *figures) {
+	raw, err := queryTallyXML(cfg, buildBatchesXML(cfg.CompanyName))
+	if err != nil || CheckTallyExportError(raw) != "" {
+		log.Printf("[AGENT_LAN] reading batches: %v %s", err, CheckTallyExportError(raw))
+		return
+	}
+	items, err := parseBatches(raw)
+	if err != nil {
+		log.Printf("[AGENT_LAN] reading batches: %v", err)
+		return
+	}
+	if len(items) == 0 {
+		return // none, or this Tally does not give them: leave what OrderBeat has
+	}
+	names := make([]string, 0, len(items))
+	for n := range items {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var batch []map[string]any
+	var keys, vals []string
+	flush := func() bool {
+		if len(batch) == 0 {
+			return true
+		}
+		halted, err := postPull(cfg, batch)
+		if err != nil || halted {
+			return false
+		}
+		for i := range keys {
+			st.sent[keys[i]] = vals[i]
+		}
+		batch, keys, vals = nil, nil, nil
+		return true
+	}
+	add := func(key string, snap map[string]any) {
+		b, _ := json.Marshal(snap)
+		if st.sent["BATCHES"+key] == string(b) {
+			return
+		}
+		batch = append(batch, map[string]any{"company_id": cfg.CompanyID, "stream_name": "BATCHES", "tally_remote_id": "", "tally_alter_id": int64(0), "tally_snapshot": snap})
+		keys, vals = append(keys, "BATCHES"+key), append(vals, string(b))
+	}
+	for _, n := range names {
+		add("|"+n, map[string]any{"name": n, "batches": items[n]})
+		if len(batch) >= 100 && !flush() {
+			return
+		}
+	}
+	add("*", map[string]any{"all_items": names})
+	flush()
+}
+
+func buildBatchesXML(companyName string) string {
+	return fmt.Sprintf(`<ENVELOPE>
+  <HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>OrderBeatBatches</ID></HEADER>
+  <BODY>
+    <DESC>
+      <STATICVARIABLES><SVCURRENTCOMPANY>%s</SVCURRENTCOMPANY><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT></STATICVARIABLES>
+      <TDL><TDLMESSAGE><COLLECTION NAME="OrderBeatBatches"><TYPE>Batch</TYPE><FETCH>NAME,PARENT,GODOWNNAME,EXPIRYPERIOD,CLOSINGBALANCE</FETCH></COLLECTION></TDLMESSAGE></TDL>
+    </DESC>
+  </BODY>
+</ENVELOPE>`, esc(companyName))
+}
+
+// parseBatches reads stock by item, godown and batch. Tally names the record
+// and its parts differently by version, so it accepts each.
+func parseBatches(raw []byte) (map[string][]map[string]string, error) {
+	var env struct {
+		Coll struct {
+			Nodes []xmlNode `xml:",any"`
+		} `xml:"BODY>DATA>COLLECTION"`
+	}
+	if err := xml.Unmarshal(bytes.TrimSpace(raw), &env); err != nil {
+		return nil, err
+	}
+	out := map[string][]map[string]string{}
+	for _, n := range env.Coll.Nodes {
+		item := firstText(child(n.Nodes, "STOCKITEMNAME"), child(n.Nodes, "PARENT"))
+		closing := child(n.Nodes, "CLOSINGBALANCE")
+		if item == "" || closing == "" {
+			continue
+		}
+		expiry := ""
+		for _, layout := range []string{"20060102", "2-Jan-2006", "2-Jan-06"} {
+			if d, err := time.Parse(layout, child(n.Nodes, "EXPIRYPERIOD")); err == nil {
+				expiry = d.Format("2006-01-02")
+			}
+		}
+		out[item] = append(out[item], map[string]string{"godown": child(n.Nodes, "GODOWNNAME"),
+			"batch": firstText(child(n.Nodes, "BATCHNAME"), child(n.Nodes, "NAME"), n.attr("NAME")), "expiry": expiry, "closing": closing})
+	}
+	return out, nil
 }

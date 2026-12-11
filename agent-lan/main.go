@@ -50,6 +50,17 @@ type OutboxLine struct {
 	TallyBilled   string  `json:"tally_billed_qty"`
 	TallyRate     float64 `json:"tally_rate"`
 	TallyRateUnit string  `json:"tally_rate_unit"`
+	// The godowns and batches the goods are from; none means Tally's main one.
+	Batches []OutboxBatch `json:"batches"`
+}
+
+// OutboxBatch is the part of a line from one batch in one godown.
+type OutboxBatch struct {
+	Godown      string  `json:"godown"`
+	Batch       string  `json:"batch"`
+	TallyQty    string  `json:"tally_qty"`
+	TallyBilled string  `json:"tally_billed_qty"`
+	Amount      float64 `json:"amount"`
 }
 
 type OutboxVoucher struct {
@@ -74,6 +85,7 @@ type OutboxVoucher struct {
 	DueDate       string       `json:"due_date"`
 	PartyGSTIN    string       `json:"party_gstin"`
 	PartyState    string       `json:"party_state"`
+	Godown        string       `json:"godown"` // the one the company usually sells from
 	Lines         []OutboxLine `json:"lines"`
 }
 
@@ -249,6 +261,7 @@ type agentSyncConfig struct {
 	} `json:"included_groups"`
 	HistoryImport *historyImportReq `json:"history_import"`
 	TallyFields   tallyFieldsConfig `json:"tally_fields"`
+	TrackBatches  bool              `json:"track_batches"`
 }
 
 func fetchSyncConfig(cfg Config) agentSyncConfig {

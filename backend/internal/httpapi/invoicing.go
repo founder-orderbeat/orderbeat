@@ -58,15 +58,18 @@ type invoicing struct {
 	TallyType  string
 	Direct     bool
 	CreditType string // Tally voucher type of credit notes
+	// Godowns and batches (batches.go).
+	TrackBatches bool
+	Godown       string // the usual one
 }
 
 func loadInvoicing(ctx context.Context, tx pgx.Tx, companyID string) (invoicing, error) {
 	out := invoicing{Place: invoicePlaces[0], Prefix: "OB", TallyType: "OrderBeat Sales", CreditType: "Credit Note"}
 	var place string
 	err := tx.QueryRow(ctx, `
-		SELECT invoice_place, invoice_place_since, invoice_prefix, invoice_tally_type, direct_invoice, credit_note_tally_type
+		SELECT invoice_place, invoice_place_since, invoice_prefix, invoice_tally_type, direct_invoice, credit_note_tally_type, track_batches, default_godown
 		FROM company_policies WHERE company_id = $1 LIMIT 1
-	`, companyID).Scan(&place, &out.Since, &out.Prefix, &out.TallyType, &out.Direct, &out.CreditType)
+	`, companyID).Scan(&place, &out.Since, &out.Prefix, &out.TallyType, &out.Direct, &out.CreditType, &out.TrackBatches, &out.Godown)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, nil
 	}
@@ -151,6 +154,8 @@ func (s *Server) handleInvoicing(w http.ResponseWriter, r *http.Request, claims 
 		TallyType  *string `json:"tally_type"`
 		Direct     *bool   `json:"direct"`
 		CreditType *string `json:"credit_note_type"`
+		Batches    *bool   `json:"track_batches"`
+		Godown     *string `json:"default_godown"`
 	}
 	write := r.Method == http.MethodPut
 	if write {
@@ -196,6 +201,10 @@ func (s *Server) handleInvoicing(w http.ResponseWriter, r *http.Request, claims 
 				return inputError{"enter the credit note voucher type's name in Tally"}
 			}
 		}
+		cur.TrackBatches = jsonBool(in.Batches, cur.TrackBatches)
+		if in.Godown != nil {
+			cur.Godown = clip(*in.Godown, 100)
+		}
 		if in.Direct != nil {
 			cur.Direct = *in.Direct
 		}
@@ -211,11 +220,12 @@ func (s *Server) handleInvoicing(w http.ResponseWriter, r *http.Request, claims 
 			cur.Since = &now
 		}
 		if _, err := tx.Exec(r.Context(), `
-			INSERT INTO company_policies (company_id, invoice_place, invoice_place_since, invoice_prefix, invoice_tally_type, direct_invoice, credit_note_tally_type)
-			VALUES ($1,$2,$3,$4,$5,$6,$7)
+			INSERT INTO company_policies (company_id, invoice_place, invoice_place_since, invoice_prefix, invoice_tally_type, direct_invoice, credit_note_tally_type, track_batches, default_godown)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
 			ON CONFLICT (company_id) DO UPDATE SET invoice_place = EXCLUDED.invoice_place, invoice_place_since = EXCLUDED.invoice_place_since,
-			    invoice_prefix = EXCLUDED.invoice_prefix, invoice_tally_type = EXCLUDED.invoice_tally_type, direct_invoice = EXCLUDED.direct_invoice, credit_note_tally_type = EXCLUDED.credit_note_tally_type
-		`, claims.CompanyID, cur.Place.Key, cur.Since, cur.Prefix, cur.TallyType, cur.Direct, cur.CreditType); err != nil {
+			    invoice_prefix = EXCLUDED.invoice_prefix, invoice_tally_type = EXCLUDED.invoice_tally_type, direct_invoice = EXCLUDED.direct_invoice, credit_note_tally_type = EXCLUDED.credit_note_tally_type,
+			    track_batches = EXCLUDED.track_batches, default_godown = EXCLUDED.default_godown
+		`, claims.CompanyID, cur.Place.Key, cur.Since, cur.Prefix, cur.TallyType, cur.Direct, cur.CreditType, cur.TrackBatches, cur.Godown); err != nil {
 			return err
 		}
 		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "INVOICING_CHANGED", "COMPANY", claims.CompanyID, map[string]any{
@@ -231,6 +241,7 @@ func (s *Server) handleInvoicing(w http.ResponseWriter, r *http.Request, claims 
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"place": cur.Place.Key, "places": places, "prefix": cur.Prefix, "tally_type": cur.TallyType, "direct": cur.Direct, "credit_note_type": cur.CreditType,
+		"track_batches": cur.TrackBatches, "default_godown": cur.Godown,
 		"next_number": cur.Prefix + "/" + db.FinancialYear(time.Now()) + "/00001",
 		"can_bill":    cur.mayBill(claims.Role),
 	})
@@ -261,6 +272,8 @@ type invoiceRequest struct {
 	Lines []struct {
 		LineNo int     `json:"line_no"`
 		Qty    float64 `json:"qty"`
+		// Batches to take it from; none means the server chooses.
+		Batches []lineBatch `json:"batches"`
 	} `json:"lines"`
 	// CloseRest: what is left on the order will not be billed.
 	CloseRest bool `json:"close_rest"`
@@ -412,6 +425,7 @@ func (s *Server) partVoucher(ctx context.Context, tx pgx.Tx, claims *auth.Claims
 			want[l.no] = l.qty - l.billedQty
 		}
 	}
+	picked := map[int][]lineBatch{}
 	known := map[int]bool{}
 	for _, l := range lines {
 		known[l.no] = true
@@ -421,6 +435,7 @@ func (s *Server) partVoucher(ctx context.Context, tx pgx.Tx, claims *auth.Claims
 			return invoiceID, number, net, left, inputError{"a quantity to bill is not valid"}
 		}
 		want[l.LineNo] += l.Qty
+		picked[l.LineNo] = append(picked[l.LineNo], l.Batches...)
 	}
 
 	invoiceID = uuid.NewString()
@@ -477,14 +492,18 @@ func (s *Server) partVoucher(ctx context.Context, tx pgx.Tx, claims *auth.Claims
 			per = u.Factor
 		}
 		boxes := math.Floor(q/per + 1e-9)
-		if _, err := tx.Exec(ctx, `
+		var lineID string
+		if err := tx.QueryRow(ctx, `
 			INSERT INTO voucher_lines (company_id, voucher_id, line_no, item_id, batch_id, boxes, loose_pcs, free_boxes, unit_rate, gst_rate,
 				cgst_amount, sgst_amount, igst_amount, scheme_hint, line_total, qty_base, free_qty_base, qty_entered, rate_unit, price_list,
 				discount_pct, rep_discount_pct, order_line_id)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19,NULLIF($20,''),$21,$22,$23)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19,NULLIF($20,''),$21,$22,$23) RETURNING id::text
 		`, claims.CompanyID, invoiceID, n+1, l.itemID, l.batchID, int(boxes), int(math.Round(q-boxes*per)), int(free/per), l.rate, l.gstRate,
 			gst.CGST, gst.SGST, gst.IGST, l.hint, gst.GrossTotal, q, free, string(mustJSON([]units.Qty{{Unit: info.Ladder.Base, Qty: q}})), rateUnit, l.priceList,
-			l.discPct, l.repDisc, l.id); err != nil {
+			l.discPct, l.repDisc, l.id).Scan(&lineID); err != nil {
+			return invoiceID, number, net, left, err
+		}
+		if err := setLineBatches(ctx, tx, claims.CompanyID, vType, lineID, l.id, l.itemID, q+free, picked[l.no]); err != nil {
 			return invoiceID, number, net, left, err
 		}
 		n++

@@ -325,7 +325,7 @@ function Directory({ title, subtitle, tabs, extras }: DirectoryPageProps) {
                         <span className="tabular-nums ">{fmtINR(l.line_total)}</span>
                       </div>
                       <div className="tabular-nums mt-1 text-xs text-slate-500">
-                        {l.qty_text}{l.free_text ? ` (+${l.free_text} free)` : ""}{l.hsn_code ? ` · HSN ${l.hsn_code}` : ""} · {l.igst_amount > 0 ? `IGST ${fmtINR(l.igst_amount)}` : `CGST ${fmtINR(l.cgst_amount)} · SGST ${fmtINR(l.sgst_amount)}`}
+                        {l.batches?.length ? `${l.batches.map((b) => [b.godown, b.batch].filter(Boolean).join(" / ")).join(", ")} · ` : ""}{l.qty_text}{l.free_text ? ` (+${l.free_text} free)` : ""}{l.hsn_code ? ` · HSN ${l.hsn_code}` : ""} · {l.igst_amount > 0 ? `IGST ${fmtINR(l.igst_amount)}` : `CGST ${fmtINR(l.cgst_amount)} · SGST ${fmtINR(l.sgst_amount)}`}
                       </div>
                     </div>
                   ))}
@@ -525,6 +525,7 @@ function Directory({ title, subtitle, tabs, extras }: DirectoryPageProps) {
                         <td className="border border-slate-300 px-2.5 py-2">
                           <div className="font-semibold">{l.item_name}</div>
                           <div className="font-mono text-[12px] text-slate-500">{l.sku}</div>
+                          {l.batch_text && <div className="text-[12px] text-slate-600">Batch: {l.batch_text}</div>}
                         </td>
                         <td className="border border-slate-300 px-2.5 py-2 font-mono">{l.hsn_code || "—"}</td>
                         <td className="tabular-nums border border-slate-300 px-2.5 py-2 text-right">

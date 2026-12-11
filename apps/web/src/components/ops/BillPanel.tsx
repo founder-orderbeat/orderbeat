@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { apiFetch, fmtINR, VoucherDetail } from "@/lib/api";
+import { apiFetch, fmtINR, LineBatch, VoucherDetail } from "@/lib/api";
 import { SidePanel, PanelForm } from "@/components/ui/SidePanel";
 
 /** Makes an invoice for an order: everything still unbilled, or part of it. */
@@ -14,6 +14,9 @@ export function BillPanel({ token, orderId, office, onClose, onDone }: {
 }) {
   const [order, setOrder] = useState<VoucherDetail | null>(null);
   const [qty, setQty] = useState<Record<number, string>>({});
+  const [stock, setStock] = useState<Record<number, LineBatch[]>>({});
+  // Lines where the person chooses batches: line number -> quantity per batch.
+  const [picks, setPicks] = useState<Record<number, Record<string, string>>>({});
   const [closeRest, setCloseRest] = useState(false);
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -30,8 +33,15 @@ export function BillPanel({ token, orderId, office, onClose, onDone }: {
         setQty(Object.fromEntries((d.lines || []).map((l) => [l.line_no, String(left(l))])));
       })
       .catch((e) => setError(e instanceof Error ? e.message : "Could not load the order"));
+    // Only companies that track batches get any; billing works without them.
+    apiFetch<{ lines: { line_no: number; batches: LineBatch[] }[] }>(`/v1/vouchers/${orderId}/batches`, {}, token)
+      .then((r) => setStock(Object.fromEntries(r.lines.map((l) => [l.line_no, l.batches]))))
+      .catch(() => {});
   }, [orderId, token]);
 
+  const batchKey = (b: LineBatch) => `${b.godown}|${b.batch}`;
+  const chosen = (no: number) =>
+    picks[no] ? (stock[no] || []).map((b) => ({ godown: b.godown, batch: b.batch, qty: Number(picks[no][batchKey(b)]) || 0 })).filter((b) => b.qty !== 0) : [];
   const lines = (order?.lines || []).filter((l) => left(l) > 0);
   const amount = (l: VoucherDetail["lines"][number]) => Number(qty[l.line_no]) || 0;
   const bad = (l: VoucherDetail["lines"][number]) => amount(l) < 0 || amount(l) > left(l) + 1e-4;
@@ -65,7 +75,7 @@ export function BillPanel({ token, orderId, office, onClose, onDone }: {
             {
               request_id: requestId.current,
               // All of it: let the server bill whatever is left.
-              lines: part ? lines.filter((l) => amount(l) > 0).map((l) => ({ line_no: l.line_no, qty: amount(l) })) : [],
+              lines: part || Object.keys(picks).length > 0 ? lines.filter((l) => amount(l) > 0).map((l) => ({ line_no: l.line_no, qty: amount(l), batches: chosen(l.line_no) })) : [],
               close_rest: part && closeRest,
               not_billed_in_tally: checked,
             },
@@ -112,6 +122,45 @@ export function BillPanel({ token, orderId, office, onClose, onDone }: {
                 />
                 of {left(l)} {l.base_unit}
               </label>
+              {(stock[l.line_no] || []).length > 0 && (
+                <div className="basis-full text-xs">
+                  {!picks[l.line_no] ? (
+                    <button type="button" className="font-semibold text-teal-700 underline" onClick={() => setPicks((p) => ({ ...p, [l.line_no]: {} }))}>
+                      Choose godown and batch
+                    </button>
+                  ) : (
+                    <fieldset className="space-y-1.5 rounded-lg bg-slate-50 p-2">
+                      <legend className="sr-only">Godowns and batches for {l.item_name}</legend>
+                      {stock[l.line_no].map((b) => (
+                        <label key={batchKey(b)} className={`flex items-center justify-between gap-2 ${b.expired ? "text-slate-400" : "text-slate-700"}`}>
+                          <span>
+                            {[b.batch, b.godown].filter(Boolean).join(" · ")}
+                            {b.expiry_date && ` · ${b.expired ? "expired" : "expires"} ${b.expiry_date}`}
+                          </span>
+                          <span className="flex shrink-0 items-center gap-1">
+                            <input
+                              type="number"
+                              min={0}
+                              max={b.qty}
+                              step="any"
+                              placeholder="0"
+                              disabled={b.expired}
+                              className="w-20"
+                              value={picks[l.line_no][batchKey(b)] ?? ""}
+                              onChange={(e) => setPicks((p) => ({ ...p, [l.line_no]: { ...p[l.line_no], [batchKey(b)]: e.target.value } }))}
+                            />
+                            of {b.qty}
+                          </span>
+                        </label>
+                      ))}
+                      <p className="text-slate-500">These must add up to the quantity billed, free goods included.</p>
+                      <button type="button" className="font-semibold text-teal-700 underline" onClick={() => setPicks((p) => Object.fromEntries(Object.entries(p).filter(([k]) => k !== String(l.line_no))))}>
+                        Choose for me
+                      </button>
+                    </fieldset>
+                  )}
+                </div>
+              )}
             </li>
           ))}
         </ul>

@@ -9,28 +9,45 @@ import (
 // Sales vouchers for invoices made in OrderBeat, and the order numbers that
 // let Tally tick an order off when it is billed.
 
-// orderLinkXML is the part of an item line that names the order it belongs to.
-// The server sends an order number only to companies that bill in OrderBeat.
-func orderLinkXML(v OutboxVoucher, actualQty, billedQty string, amount float64) string {
-	if v.OrderNumber == "" {
-		return ""
+// batchesXML is the part of an item line that says which godown and batch it
+// is from and which order it belongs to. The server sends an order number only
+// to companies that bill in OrderBeat, and batches only to those that asked.
+func batchesXML(v OutboxVoucher, l OutboxLine, actualQty, billedQty string, sign, amount float64) string {
+	list := l.Batches
+	if len(list) == 0 {
+		if v.OrderNumber == "" && (v.Godown == "" || v.VoucherType == "SALES_ORDER") {
+			return ""
+		}
+		godown := v.Godown
+		if godown == "" {
+			godown = "Main Location"
+		}
+		list = []OutboxBatch{{Godown: godown, Batch: "Primary Batch", TallyQty: actualQty, TallyBilled: billedQty, Amount: amount}}
 	}
-	due := v.DueDate
-	if due == "" {
-		due = v.OrderDate
-	}
-	return fmt.Sprintf(`
-              <BATCHALLOCATIONS.LIST>
-                <GODOWNNAME>Main Location</GODOWNNAME>
-                <BATCHNAME>Primary Batch</BATCHNAME>
+	order := ""
+	if v.OrderNumber != "" {
+		due := v.DueDate
+		if due == "" {
+			due = v.OrderDate
+		}
+		order = fmt.Sprintf(`
                 <ORDERNO>%s</ORDERNO>
-                <ORDERDUEDATE>%s</ORDERDUEDATE>
+                <ORDERDUEDATE>%s</ORDERDUEDATE>`, html.EscapeString(v.OrderNumber), strings.ReplaceAll(due, "-", ""))
+	}
+	out := ""
+	for _, b := range list {
+		out += fmt.Sprintf(`
+              <BATCHALLOCATIONS.LIST>
+                <GODOWNNAME>%s</GODOWNNAME>
+                <BATCHNAME>%s</BATCHNAME>%s
                 <AMOUNT>%.2f</AMOUNT>
                 <ACTUALQTY>%s</ACTUALQTY>
                 <BILLEDQTY>%s</BILLEDQTY>
               </BATCHALLOCATIONS.LIST>`,
-		html.EscapeString(v.OrderNumber), strings.ReplaceAll(due, "-", ""), amount,
-		html.EscapeString(actualQty), html.EscapeString(billedQty))
+			html.EscapeString(b.Godown), html.EscapeString(b.Batch), order, sign*b.Amount,
+			html.EscapeString(b.TallyQty), html.EscapeString(b.TallyBilled))
+	}
+	return out
 }
 
 // BuildSalesVoucherXML is an item invoice: each line carries its sales ledger,
@@ -112,7 +129,7 @@ func BuildSalesVoucherXML(v OutboxVoucher, companyName string, lm map[string]str
                 <AMOUNT>%.2f</AMOUNT>
               </ACCOUNTINGALLOCATIONS.LIST>
             </ALLINVENTORYENTRIES.LIST>`,
-			esc(l.ItemName), goodsIn, esc(rate), esc(actual), esc(billed), sign*taxable, orderLinkXML(v, actual, billed, taxable), esc(sales), goodsIn, sign*taxable)
+			esc(l.ItemName), goodsIn, esc(rate), esc(actual), esc(billed), sign*taxable, batchesXML(v, l, actual, billed, sign, taxable), esc(sales), goodsIn, sign*taxable)
 	}
 	w(`
             <LEDGERENTRIES.LIST>

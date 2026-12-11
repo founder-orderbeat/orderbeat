@@ -579,15 +579,16 @@ export function DirectoryTab({
           <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 text-slate-500">
-                <tr><th className="px-3 py-2">Batch (earliest expiry first)</th><th className="px-3 py-2">Item</th><th className="px-3 py-2">Expiry</th><th className="px-3 py-2 text-right">Avail / Res</th></tr>
+                <tr><th className="px-3 py-2">Batch (earliest expiry first)</th><th className="px-3 py-2">Item</th><th className="px-3 py-2">Godown</th><th className="px-3 py-2">Expiry</th><th className="px-3 py-2 text-right">In stock</th></tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {batches.map((b) => (
                   <tr key={b.id}>
-                    <td className="px-3 py-2 font-mono">{b.batch_code}</td>
+                    <td className="px-3 py-2 font-mono">{b.batch_code || "—"}</td>
                     <td className="px-3 py-2">{b.item_name}</td>
-                    <td className="tabular-nums px-3 py-2">{b.expiry_date || "—"}</td>
-                    <td className="tabular-nums px-3 py-2 text-right">{b.available_boxes} / {b.reserved_boxes} Bx</td>
+                    <td className="px-3 py-2">{b.godown_name}</td>
+                    <td className={`tabular-nums px-3 py-2 ${b.expired ? "font-semibold text-rose-700" : b.expires_soon ? "font-semibold text-amber-700" : ""}`}>{b.expiry_date || "—"}{b.expired ? " · expired" : ""}</td>
+                    <td className="tabular-nums px-3 py-2 text-right">{b.qty_text ?? `${b.available_boxes} Box${b.reserved_boxes ? ` (${b.reserved_boxes} reserved)` : ""}`}</td>
                   </tr>
                 ))}
               </tbody>
