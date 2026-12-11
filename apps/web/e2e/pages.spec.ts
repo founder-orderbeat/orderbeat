@@ -47,7 +47,7 @@ test("sign in through the sign-in page", async ({ page }) => {
   await page.getByPlaceholder("Enter 6-digit OTP").fill(process.env.E2E_OTP || "849201");
   await page.getByRole("button", { name: /Verify & Sign In/ }).click();
   await expect(page).toHaveURL(/\/ops/);
-  await expect(page.getByText("Tally not connected").or(page.getByText("Overview")).first()).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 });
 
 test("wrong code is refused", async ({ page }) => {

@@ -27,8 +27,11 @@ import {
   Wallet,
   Store,
   Package,
+  Plus,
+  Search,
+  MoreHorizontal,
 } from "lucide-react";
-import { brandFill } from "@/lib/brand";
+import { CommandPalette } from "@/components/CommandPalette";
 import { useAuth } from "@/lib/auth-context";
 import { apiFetch, ApiError } from "@/lib/api";
 
@@ -204,127 +207,130 @@ export function AppShell({
     }
   }
 
+  const initials = session.full_name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase())
+    .join("");
+  const canOrder = ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP"].includes(session.role);
+  const isPlatform = ["SUPER_ADMIN", "PLATFORM_ADMIN", "PLATFORM_SUPPORT", "PLATFORM_SALES"].includes(session.role);
+  // Field roles on a phone get a bottom tab bar with their first screens; the rest is under More.
+  const fieldRole = session.role === "FIELD_REP" || session.role === "DELIVERY_EXEC";
+  const tabItems = fieldRole ? navItems.slice(0, 4) : [];
+  const isActive = (href: string) => {
+    const baseHref = href.split("#")[0].split("?")[0];
+    return baseHref === "/ops"
+      ? pathname === "/ops"
+      : href === "/super-admin"
+      ? pathname === "/super-admin"
+      : !href.includes("#") && pathname.startsWith(baseHref);
+  };
+
   return (
-    <div className="flex min-h-screen bg-slate-50 text-slate-900">
+    <div className="flex min-h-screen bg-[#f6f7f9] text-slate-900">
       {sidebarOpen && (
         <div
-          className="no-print fixed inset-0 z-30 bg-slate-950/50 lg:hidden"
+          className="no-print fixed inset-0 z-30 bg-slate-950/40 lg:hidden"
           onClick={() => setSidebarOpen(false)}
         />
       )}
 
-      {/* Sticky Sidebar (100vh pinned on desktop) */}
       <aside
-        className={`no-print fixed inset-y-0 left-0 z-40 flex h-screen w-64 shrink-0 flex-col overflow-y-auto bg-brand-navy text-white transition-transform lg:sticky lg:top-0 lg:translate-x-0 ${
+        className={`no-print fixed inset-y-0 left-0 z-40 flex h-screen w-64 shrink-0 flex-col overflow-y-auto border-r border-slate-200 bg-white transition-transform lg:sticky lg:top-0 lg:translate-x-0 ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
-        <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
+        <div className="flex items-center justify-between px-5 pb-3 pt-5">
           <Link
             href={session.role === "SUPER_ADMIN" ? "/super-admin" : session.role === "PLATFORM_SUPPORT" ? "/admin?tab=tenants" : "/ops"}
             className="flex items-center gap-2.5"
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/brand-icon.svg"
-              alt="OrderBeat"
-              className="h-8 w-8 rounded-lg border border-white/10 object-cover"
-            />
-            <div>
-              <div className="text-sm font-bold leading-none">OrderBeat</div>
-              <div className="mt-0.5 text-xs text-teal-300">AI Distribution for Tally</div>
-            </div>
+            <img src="/brand-icon.svg" alt="" className="h-8 w-8 rounded-lg object-cover" />
+            <span className="text-base font-bold text-brand-navy">OrderBeat</span>
           </Link>
           <button
             onClick={() => setSidebarOpen(false)}
             aria-label="Close navigation menu"
-            className="rounded p-1 text-slate-300 hover:bg-white/10 lg:hidden"
+            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 lg:hidden"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="border-b border-white/10 px-4 py-3">
-          <div className="flex items-center gap-2.5 rounded-lg bg-white/5 px-3 py-2 text-xs">
+        <div className="px-3 pb-2">
+          <div className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5">
             {branding?.logo_url ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={branding.logo_url}
-                alt={branding.legal_name || session.legal_name}
+                alt=""
                 className="h-8 w-8 shrink-0 rounded-lg bg-white object-contain p-0.5"
               />
             ) : (
-              <Building2 className="h-4 w-4 shrink-0 text-teal-300" />
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-slate-500">
+                <Building2 className="h-4 w-4" />
+              </span>
             )}
             <div className="min-w-0">
-              <div className="truncate font-semibold">{branding?.legal_name || session.legal_name}</div>
-              {branding?.brand_tagline && (
-                <div className="truncate text-[12px] text-teal-300">{branding.brand_tagline}</div>
-              )}
-              <div className="font-mono text-[12px] text-slate-300">
-                {session.workspace_code} · {session.role}
+              <div className="truncate text-sm font-semibold">{branding?.legal_name || session.legal_name}</div>
+              <div className="truncate text-[12px] text-slate-500">
+                {branding?.brand_tagline || `${session.workspace_code}`}
               </div>
             </div>
           </div>
         </div>
 
-        <nav className="flex-1 space-y-1 px-3 py-4">
+        <nav className="flex-1 space-y-0.5 px-3 py-2" aria-label="Main">
           {navItems.map((item, idx) => {
             const group = (item as OpsNavItem).group;
             const showGroup = group && group !== (navItems[idx - 1] as OpsNavItem | undefined)?.group;
-            const baseHref = item.href.split("#")[0].split("?")[0];
-            const active =
-              baseHref === "/ops"
-                ? pathname === "/ops"
-                : item.href === "/super-admin"
-                ? pathname === "/super-admin"
-                : !item.href.includes("#") && pathname.startsWith(baseHref);
+            const active = isActive(item.href);
             const Icon = item.icon;
             return (
-              <div key={item.href}>
-              {showGroup && (
-                <div className="px-3 pb-1 pt-3 text-[12px] font-semibold uppercase tracking-wide text-slate-400">{group}</div>
-              )}
-              <Link
-                href={item.href}
-                onClick={() => setSidebarOpen(false)}
-                style={active ? brandFill(branding?.brand_color) : undefined}
-                className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-semibold transition ${
-                  active
-                    ? "bg-teal-700 text-white shadow-sm"
-                    : "text-slate-300 hover:bg-white/10 hover:text-white"
-                }`}
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span>{item.label}</span>
-              </Link>
+              <div key={item.href + item.label}>
+                {showGroup && (
+                  <div className="px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-slate-500">{group}</div>
+                )}
+                <Link
+                  href={item.href}
+                  onClick={() => setSidebarOpen(false)}
+                  aria-current={active ? "page" : undefined}
+                  className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition ${
+                    active ? "bg-teal-50 font-semibold text-teal-700" : "text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  <Icon className={`h-4 w-4 shrink-0 ${active ? "text-teal-700" : "text-slate-400"}`} />
+                  <span>{item.label}</span>
+                </Link>
               </div>
             );
           })}
         </nav>
 
-        <div className="border-t border-white/10 p-4 pb-6 text-xs">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <span className="truncate font-semibold">{session.full_name}</span>
+        <div className="border-t border-slate-200 p-3 pb-5 text-sm">
+          <div className="mb-2 flex items-center gap-2.5 px-2 py-1.5">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-navy text-[12px] font-semibold text-white">
+              {initials}
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="truncate font-semibold">{session.full_name}</div>
+              <div className="truncate text-[12px] text-slate-500">{roleLabel(session.role)}</div>
+            </div>
             {["FIELD_REP", "DELIVERY_EXEC", "SALES_MGR"].includes(session.role) && (
               <button
                 onClick={() => void handleToggleShift()}
                 disabled={shiftBusy}
-                className={`shrink-0 rounded-full px-2 py-0.5 text-[12px] font-bold ${
-                  shiftActive
-                    ? "bg-emerald-500/20 text-emerald-300"
-                    : "bg-slate-700 text-slate-300"
+                className={`shrink-0 rounded-full px-2.5 py-1 text-[12px] font-semibold ${
+                  shiftActive ? "bg-teal-50 text-teal-700" : "bg-slate-100 text-slate-600"
                 }`}
               >
-                {shiftActive ? "SHIFT ACTIVE" : "START SHIFT"}
+                {shiftActive ? "On shift" : "Start shift"}
               </button>
             )}
           </div>
-          {logoutError && (
-            <div className="mb-2 rounded bg-amber-500/20 p-2 text-xs text-amber-200">
-              {logoutError}
-            </div>
-          )}
+          {logoutError && <div className="mb-2 rounded-lg bg-amber-50 p-2 text-[12px] text-amber-800">{logoutError}</div>}
           {hasSupportReturn && (
             <button
               onClick={() => {
@@ -335,59 +341,65 @@ export function AppShell({
                   window.location.href = "/admin?tab=support";
                 }
               }}
-              className="mb-2 flex w-full items-center justify-center gap-2 rounded-lg bg-amber-500 py-2 text-xs font-bold text-slate-950 hover:bg-amber-400"
+              className="mb-2 flex w-full items-center justify-center gap-2 rounded-lg bg-amber-500 py-2 text-sm font-semibold text-slate-950 hover:bg-amber-400"
             >
-              Exit Support Session
+              Exit support session
             </button>
           )}
-          <Link
-            href="/account"
-            className="mb-2 flex w-full items-center justify-center gap-2 rounded-lg py-2 text-xs font-semibold text-slate-300 hover:bg-white/10"
-          >
-            <Key className="h-3.5 w-3.5" aria-hidden /> Account &amp; passkeys
-          </Link>
-          <button
-            onClick={() => void handleLogout(Boolean(logoutError))}
-            className="flex w-full items-center justify-center gap-2 rounded-lg border border-white/15 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            {logoutError ? "Confirm Sign Out" : "Sign Out"}
-          </button>
+          <div className="flex gap-2">
+            <Link
+              href="/account"
+              className="flex flex-1 items-center justify-center gap-2 rounded-lg py-2 text-[13px] text-slate-600 hover:bg-slate-100"
+            >
+              <Key className="h-3.5 w-3.5" aria-hidden /> Account
+            </Link>
+            <button
+              onClick={() => void handleLogout(Boolean(logoutError))}
+              className="flex flex-1 items-center justify-center gap-2 rounded-lg py-2 text-[13px] text-slate-600 hover:bg-slate-100"
+            >
+              <LogOut className="h-3.5 w-3.5" aria-hidden />
+              {logoutError ? "Confirm" : "Sign out"}
+            </button>
+          </div>
         </div>
       </aside>
 
-      {/* Main Content */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="no-print sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 sm:px-6 sm:py-3.5">
-          <div className="flex items-center gap-3">
+        <header className="no-print sticky top-0 z-20 flex items-center gap-3 border-b border-slate-200 bg-white/95 px-4 py-2.5 backdrop-blur sm:px-6">
+          <button
+            onClick={() => setSidebarOpen(true)}
+            aria-label="Open navigation menu"
+            className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
+          {!isPlatform && (
             <button
-              onClick={() => setSidebarOpen(true)}
-              aria-label="Open navigation menu"
-              className="btn-secondary rounded-lg p-2 lg:hidden"
+              onClick={() => window.dispatchEvent(new Event("orderbeat:open-search"))}
+              className="flex min-w-0 max-w-md flex-1 items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-left text-sm text-slate-500 hover:border-slate-300"
             >
-              <Menu className="h-4 w-4" />
+              <Search className="h-4 w-4 shrink-0" aria-hidden />
+              <span className="truncate">Search customers, items, orders…</span>
+              <kbd className="ml-auto hidden rounded border border-slate-200 bg-white px-1.5 text-[11px] text-slate-500 sm:inline">⌘K</kbd>
             </button>
-            <div>
-              <h1 className="text-lg font-bold text-brand-navy">{title}</h1>
-              {subtitle && <p className="hidden text-xs text-slate-500 sm:block">{subtitle}</p>}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {actions}
-            <div className="hidden items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs sm:flex">
-              <span className="max-w-[140px] truncate font-semibold text-brand-navy">
-                {session.full_name}
-              </span>
-              <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[12px] text-slate-700">
-                {session.role}
-              </span>
-            </div>
+          )}
+          <div className="ml-auto flex items-center gap-2">
+            {canOrder && (
+              <Link href="/ops/orders?new=1" className="btn-primary hidden h-9 items-center gap-1.5 rounded-lg px-3.5 text-sm sm:inline-flex">
+                <Plus className="h-4 w-4" aria-hidden /> New order
+              </Link>
+            )}
+            <span
+              title={`${session.full_name} · ${roleLabel(session.role)}`}
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-brand-navy text-[12px] font-semibold text-white"
+            >
+              {initials}
+            </span>
           </div>
         </header>
 
         {session.workspace_code === "DEMO" && (
-          <div className="no-print flex flex-wrap items-center justify-between gap-2 border-b border-teal-200 bg-teal-50 px-4 py-2 text-xs text-teal-900 sm:px-6">
+          <div className="no-print flex flex-wrap items-center justify-between gap-2 border-b border-teal-200 bg-teal-50 px-4 py-2 text-sm text-teal-900 sm:px-6">
             <span>
               <strong>Demo workspace.</strong> Sample data, rebuilt every night. Changes here reach no real customer or
               Tally.
@@ -398,8 +410,66 @@ export function AppShell({
           </div>
         )}
 
-        <main className="min-w-0 flex-1 p-3 sm:p-6">{children}</main>
+        <main className={`min-w-0 flex-1 px-3 py-5 sm:px-8 sm:py-7 ${tabItems.length ? "pb-24 lg:pb-7" : ""}`}>
+          <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+            <div className="min-w-0">
+              <h1 className="text-2xl font-bold tracking-tight text-slate-900">{title}</h1>
+              {subtitle && <p className="mt-1 text-sm text-slate-500">{subtitle}</p>}
+            </div>
+            {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+          </div>
+          {children}
+        </main>
       </div>
+
+      {tabItems.length > 0 && (
+        <nav
+          aria-label="Quick"
+          className="no-print fixed inset-x-0 bottom-0 z-30 grid border-t border-slate-200 bg-white pb-[max(env(safe-area-inset-bottom),8px)] pt-1.5 lg:hidden"
+          style={{ gridTemplateColumns: `repeat(${tabItems.length + 1}, minmax(0, 1fr))` }}
+        >
+          {tabItems.map((item) => {
+            const Icon = item.icon;
+            const active = isActive(item.href);
+            return (
+              <Link
+                key={item.href + item.label}
+                href={item.href}
+                aria-current={active ? "page" : undefined}
+                className={`flex flex-col items-center gap-0.5 py-1.5 text-[11px] ${active ? "font-semibold text-teal-700" : "text-slate-500"}`}
+              >
+                <Icon className="h-5 w-5" aria-hidden />
+                <span className="max-w-full truncate px-1">{item.label}</span>
+              </Link>
+            );
+          })}
+          <button
+            onClick={() => setSidebarOpen(true)}
+            className="flex flex-col items-center gap-0.5 py-1.5 text-[11px] text-slate-500"
+          >
+            <MoreHorizontal className="h-5 w-5" aria-hidden />
+            <span>More</span>
+          </button>
+        </nav>
+      )}
+      <CommandPalette pages={navItems.map((i) => ({ href: i.href, label: i.label }))} />
     </div>
   );
+}
+
+const ROLE_LABELS: Record<string, string> = {
+  ADMIN: "Admin",
+  SALES_MGR: "Sales manager",
+  ACCOUNTANT: "Accountant",
+  FIELD_REP: "Field rep",
+  DELIVERY_EXEC: "Delivery",
+  WAREHOUSE: "Warehouse",
+  SUPER_ADMIN: "Super admin",
+  PLATFORM_ADMIN: "Platform admin",
+  PLATFORM_SUPPORT: "Platform support",
+  PLATFORM_SALES: "Platform sales",
+};
+
+function roleLabel(role: string) {
+  return ROLE_LABELS[role] || role;
 }

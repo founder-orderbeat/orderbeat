@@ -152,7 +152,7 @@ export function OrderForm({
   return (
     <form onSubmit={submit} className="space-y-4 rounded-2xl border border-teal-200 bg-white p-4 shadow-sm">
       <div className="flex items-center justify-between">
-        <h3 className="text-sm font-bold text-brand-navy">New order</h3>
+        <h3 className="text-base font-semibold text-slate-900">New order</h3>
         <button type="button" onClick={onCancel} aria-label="Close" className="rounded p-1 text-slate-500 hover:bg-slate-100">
           <X className="h-4 w-4" />
         </button>
@@ -259,7 +259,7 @@ export function OrderForm({
         <div className="text-xs text-slate-600">
           <div>Items: {fmtINR(subtotal)}</div>
           <div>GST: {fmtINR(gst)}</div>
-          <div className="text-sm font-bold text-brand-navy">Estimated total: {fmtINR(subtotal + gst)}</div>
+          <div className="text-base font-semibold text-slate-900">Estimated total: {fmtINR(subtotal + gst)}</div>
           <div className="text-slate-400">Final amount after price list, schemes and discounts.</div>
           {overLimit && <div className="mt-1 font-semibold text-amber-700">This takes the customer over their credit limit; the order may need approval.</div>}
         </div>

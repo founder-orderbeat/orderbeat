@@ -389,7 +389,7 @@ export function DirectoryPage({
                   >
                     {docTitle}
                   </div>
-                  <div className="mt-2 font-mono text-sm font-bold text-brand-navy">
+                  <div className="mt-2 font-mono text-base font-semibold text-slate-900">
                     {printVoucher.voucher_number}
                   </div>
                   <div className="tabular-nums  text-xs text-slate-600">
@@ -403,7 +403,7 @@ export function DirectoryPage({
                   <div className="text-[12px] font-bold uppercase tracking-wider text-slate-400">
                     Billed To / Party Ledger
                   </div>
-                  <div className="mt-1 text-sm font-bold text-brand-navy">
+                  <div className="mt-1 text-base font-semibold text-slate-900">
                     {printVoucher.party_name || "Cash Customer"}
                   </div>
                   {(printVoucher.party_city || printVoucher.party_area) && (

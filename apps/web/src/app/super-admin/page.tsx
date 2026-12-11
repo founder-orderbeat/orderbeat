@@ -298,7 +298,7 @@ export default function SuperAdminPage() {
           {/* Demo workspace for prospects */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200 bg-white p-5 text-xs shadow-xs">
             <div className="min-w-0">
-              <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
+              <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
                 <Sparkles className="h-4 w-4 text-teal-700" /> Demo workspace (DEMO)
               </div>
               <p className="mt-1 max-w-xl text-slate-600">
@@ -325,7 +325,7 @@ export default function SuperAdminPage() {
             onSubmit={onboardTenant}
             className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs"
           >
-            <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
+            <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
               <Crown className="h-4 w-4 text-teal-700" /> Onboard New Distributor Tenant
             </div>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -435,7 +435,7 @@ export default function SuperAdminPage() {
           {/* All Tenants Directory */}
           <div id="licensing" className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
+              <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
                 <Building2 className="h-4 w-4 text-teal-700" /> Provisioned Workspaces (
                 {filteredTenants.filter((t) => !t.is_platform_hq).length} customers
                 {filteredTenants.some((t) => t.is_platform_hq) ? " + OrderBeat HQ" : ""})

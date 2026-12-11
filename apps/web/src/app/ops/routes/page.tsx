@@ -99,7 +99,7 @@ export default function OpsRoutesPage() {
           {flags.pjp_adherence !== false && (
           <>
           {canManage && <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-            <h2 className="text-sm font-bold text-brand-navy">Today&apos;s Beat Adherence (Planned vs. Visited)</h2>
+            <h2 className="text-base font-semibold text-slate-900">Today&apos;s Beat Adherence (Planned vs. Visited)</h2>
             <p className="mb-3 text-xs text-slate-500">
               Compares route stop plans against actual 150m-verified outlet visits today.
             </p>
@@ -137,7 +137,7 @@ export default function OpsRoutesPage() {
 
           {/* PJP Approval Queue */}
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-            <h2 className="text-sm font-bold text-brand-navy">PJP (Permanent Journey Plan) Requests</h2>
+            <h2 className="text-base font-semibold text-slate-900">PJP (Permanent Journey Plan) Requests</h2>
             <p className="mb-3 text-xs text-slate-500">
               Submit and approve date-specific beat changes or deviations.
             </p>

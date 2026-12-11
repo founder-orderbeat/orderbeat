@@ -188,7 +188,7 @@ export function RoutesTab({
     <div className="space-y-4">
       <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
+          <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
             <MapPin className="h-4 w-4 text-teal-700" /> Territories (city &rarr; area &rarr; shops)
           </div>
           <form onSubmit={addTerritoryNode} className="flex gap-2">
@@ -469,7 +469,7 @@ export function AnalyticsTab({
   return (
     <div className="space-y-5">
       <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
+        <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
           <BarChart3 className="h-4 w-4 text-teal-700" /> Multi-Route Analytics Studio &amp; Pinned Dashboard
         </div>
         <button onClick={pinStudioView} className="btn-primary flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs">

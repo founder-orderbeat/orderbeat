@@ -123,7 +123,7 @@ export function SyncCenterTab({
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-sm font-bold text-brand-navy">
+          <h3 className="text-base font-semibold text-slate-900">
             Tally sync status
           </h3>
           <p className="text-xs text-slate-500">

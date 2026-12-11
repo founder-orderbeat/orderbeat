@@ -10,3 +10,4 @@ dist/
 .expo/
 Claude outputs/
 apps/web/e2e/.state.json
+apps/web/test-results/

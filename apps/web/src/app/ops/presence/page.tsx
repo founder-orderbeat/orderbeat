@@ -94,7 +94,7 @@ export default function OpsPresencePage() {
                 ) : (
                   <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                 )}
-                <h2 className="text-sm font-bold text-brand-navy">
+                <h2 className="text-base font-semibold text-slate-900">
                   GPS &amp; App Compliance Status
                 </h2>
               </div>

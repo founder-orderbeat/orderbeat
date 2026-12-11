@@ -91,7 +91,7 @@ export default function OpsFormsPage() {
               }}
               className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
             >
-              <h2 className="text-sm font-bold text-brand-navy">Create Survey / Merchandising Form</h2>
+              <h2 className="text-base font-semibold text-slate-900">Create Survey / Merchandising Form</h2>
               <div className="mt-3 grid gap-3 sm:grid-cols-3">
                 <input
                   value={title}
@@ -134,7 +134,7 @@ export default function OpsFormsPage() {
                 <div key={f.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <h3 className="text-sm font-bold text-brand-navy">{f.title}</h3>
+                      <h3 className="text-base font-semibold text-slate-900">{f.title}</h3>
                       <p className="mt-0.5 text-xs text-slate-500">{f.description || "Custom field checklist"}</p>
                     </div>
                     <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
@@ -162,7 +162,7 @@ export default function OpsFormsPage() {
           {activeForm && (
             <div className="rounded-2xl border border-teal-200 bg-white p-5 shadow-xs space-y-5">
               <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-brand-navy">{activeForm.title}</h3>
+                <h3 className="text-base font-semibold text-slate-900">{activeForm.title}</h3>
                 <button
                   type="button"
                   onClick={() => setActiveForm(null)}

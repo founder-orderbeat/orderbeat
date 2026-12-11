@@ -7,7 +7,7 @@ export function Section({ title, hint, children, actions }: { title: string; hin
     <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-sm font-bold text-brand-navy">{title}</h2>
+          <h2 className="text-base font-semibold text-slate-900">{title}</h2>
           {hint && <p className="text-xs text-slate-500">{hint}</p>}
         </div>
         {actions}

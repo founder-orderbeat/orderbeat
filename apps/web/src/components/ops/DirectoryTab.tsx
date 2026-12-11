@@ -96,6 +96,13 @@ export function DirectoryTab({
   }
 
   const [showOrderForm, setShowOrderForm] = useState(false);
+  // Links from the top bar and search: ?new=1 opens a new order, ?q= pre-fills the search.
+  useEffect(() => {
+    const qs = new URLSearchParams(window.location.search);
+    if (qs.get("new") === "1") setShowOrderForm(true);
+    const q = qs.get("q");
+    if (q) setSearch(q);
+  }, []);
 
   const [showReceiptForm, setShowReceiptForm] = useState(false);
   const [rcpPartyId, setRcpPartyId] = useState(parties[0]?.id || "");

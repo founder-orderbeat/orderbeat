@@ -177,7 +177,7 @@ export function LiveFieldMap({
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-sm font-bold text-brand-navy">Live Field &amp; Outlet Map (OpenStreetMap)</h3>
+          <h3 className="text-base font-semibold text-slate-900">Live Field &amp; Outlet Map (OpenStreetMap)</h3>
           <p className="text-xs text-slate-500">
             Showing {mappedReps} rep pin(s), {mappedOutlets} outlet pin(s) with 150m geofence, and {trail.length} visit point(s) today.
           </p>

@@ -27,6 +27,14 @@ const fmtAxisINR = (v: number) =>
 const fmtDay = (iso: string) =>
   new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 
+/** "Good morning, Meera" by the local hour. */
+function greeting(fullName?: string) {
+  const h = new Date().getHours();
+  const part = h < 12 ? "morning" : h < 17 ? "afternoon" : "evening";
+  const first = (fullName || "").trim().split(/\s+/)[0];
+  return first ? `Good ${part}, ${first}` : "Overview";
+}
+
 export default function OpsOverviewPage() {
   const router = useRouter();
   const { session, loading } = useAuth();
@@ -119,13 +127,15 @@ export default function OpsOverviewPage() {
 
   return (
     <AppShell
-      title="Overview"
+      title={greeting(session?.full_name)}
       subtitle={
-        summary?.scope === "own"
-          ? "Your orders, collections and customers"
+        new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" }) +
+        " · " +
+        (summary?.scope === "own"
+          ? "your orders and collections"
           : summary?.scope === "team"
-          ? "Your team's orders, collections and customers"
-          : "Company-wide orders, collections and receivables (approved orders only)"
+          ? "your team's orders and collections"
+          : "company-wide, approved orders only")
       }
       actions={
         <>
@@ -146,61 +156,12 @@ export default function OpsOverviewPage() {
     >
       <div className="space-y-6">
         <LoadErrorBanner message={loadError} onRetry={() => void load()} />
-        {/* Needs Attention Today Strip */}
-        <div className="grid gap-3 sm:grid-cols-3">
-          <Link
-            href="/ops/orders"
-            className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs shadow-xs transition hover:border-teal-300"
-          >
-            <div>
-              <div className="font-semibold text-slate-600">Orders Awaiting Approval</div>
-              <div className="mt-0.5 text-lg font-bold text-brand-navy">{summary?.draft_or_pending ?? 0}</div>
-            </div>
-            <ArrowRight className="h-4 w-4 text-slate-400" />
-          </Link>
-          {summary?.open_conflicts !== undefined && (
-          <>
-          <Link
-            href="/ops/sync"
-            className={`flex items-center justify-between rounded-xl border px-4 py-3 text-xs shadow-xs transition ${
-              (summary?.open_conflicts ?? 0) > 0
-                ? "border-amber-300 bg-amber-50 hover:border-amber-400"
-                : "border-slate-200 bg-white hover:border-teal-300"
-            }`}
-          >
-            <div>
-              <div className="flex items-center gap-1.5 font-semibold text-slate-700">
-                {(summary?.open_conflicts ?? 0) > 0 && <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />}
-                Mismatches with Tally
-              </div>
-              <div className="mt-0.5 text-lg font-bold text-brand-navy">{summary?.open_conflicts ?? 0}</div>
-            </div>
-            <ArrowRight className="h-4 w-4 text-slate-400" />
-          </Link>
-          <Link
-            href="/ops/sync"
-            className={`flex items-center justify-between rounded-xl border px-4 py-3 text-xs shadow-xs transition ${
-              (summary?.dlq_count ?? 0) > 0
-                ? "border-rose-300 bg-rose-50 hover:border-rose-400"
-                : "border-slate-200 bg-white hover:border-teal-300"
-            }`}
-          >
-            <div>
-              <div className="font-semibold text-slate-700">Failed syncs</div>
-              <div className="mt-0.5 text-lg font-bold text-brand-navy">{summary?.dlq_count ?? 0}</div>
-            </div>
-            <ArrowRight className="h-4 w-4 text-slate-400" />
-          </Link>
-          </>
-          )}
-        </div>
-
         {/* First-Time Getting Started Checklist */}
         {summary && summary.committed_vouchers === 0 && (
           <div className="rounded-2xl border border-teal-200 bg-teal-50/70 p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-sm font-bold text-brand-navy">Getting Started with OrderBeat</h2>
+                <h2 className="text-base font-semibold text-slate-900">Get started</h2>
                 <p className="text-xs text-slate-600">
                   Complete these 4 steps to start syncing TallyPrime and capturing field orders.
                 </p>
@@ -239,8 +200,8 @@ export default function OpsOverviewPage() {
 
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-            <div className="text-xs font-medium text-slate-500">Committed Sales Orders</div>
-            <div className="tabular-nums mt-2 text-2xl font-bold text-brand-navy">
+            <div className="text-[13px] text-slate-500">Orders booked</div>
+            <div className="tabular-nums mt-2 text-2xl font-bold text-slate-900">
               {fmtINR(summary?.committed_order_total ?? 0)}
             </div>
             <div className="mt-1 text-xs text-slate-400">
@@ -248,14 +209,14 @@ export default function OpsOverviewPage() {
             </div>
           </div>
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-            <div className="text-xs font-medium text-slate-500">Collections Posted</div>
+            <div className="text-[13px] text-slate-500">Collected</div>
             <div className="tabular-nums mt-2 text-2xl font-bold text-emerald-700">
               {fmtINR(summary?.receipt_total ?? 0)}
             </div>
             <div className="mt-1 text-xs text-slate-400">Payments received</div>
           </div>
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-            <div className="text-xs font-medium text-slate-500">Open Receivables</div>
+            <div className="text-[13px] text-slate-500">Outstanding</div>
             <div className="tabular-nums mt-2 text-2xl font-bold text-amber-700">
               {fmtINR(summary?.open_due_total ?? 0)}
             </div>
@@ -268,7 +229,7 @@ export default function OpsOverviewPage() {
             const connected = Boolean(summary.tally_last_seen);
             return (
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-                <div className="text-xs font-medium text-slate-500">Tally sync</div>
+                <div className="text-[13px] text-slate-500">Tally sync</div>
                 {!connected ? (
                   <>
                     <div className="mt-2 text-2xl font-bold text-slate-500">Not connected</div>
@@ -292,10 +253,59 @@ export default function OpsOverviewPage() {
           })()}
         </div>
 
+        {/* Needs you: work waiting for a decision */}
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Link
+            href="/ops/orders"
+            className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white px-5 py-4 text-sm transition hover:border-teal-300"
+          >
+            <div>
+              <div className="text-slate-600">Orders waiting for approval</div>
+              <div className="mt-0.5 text-xl font-bold text-slate-900">{summary?.draft_or_pending ?? 0}</div>
+            </div>
+            <ArrowRight className="h-4 w-4 text-slate-400" />
+          </Link>
+          {summary?.open_conflicts !== undefined && (
+          <>
+          <Link
+            href="/ops/sync"
+            className={`flex items-center justify-between rounded-2xl border px-5 py-4 text-sm transition ${
+              (summary?.open_conflicts ?? 0) > 0
+                ? "border-amber-300 bg-amber-50 hover:border-amber-400"
+                : "border-slate-200 bg-white hover:border-teal-300"
+            }`}
+          >
+            <div>
+              <div className="flex items-center gap-1.5 font-semibold text-slate-700">
+                {(summary?.open_conflicts ?? 0) > 0 && <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />}
+                Mismatches with Tally
+              </div>
+              <div className="mt-0.5 text-xl font-bold text-slate-900">{summary?.open_conflicts ?? 0}</div>
+            </div>
+            <ArrowRight className="h-4 w-4 text-slate-400" />
+          </Link>
+          <Link
+            href="/ops/sync"
+            className={`flex items-center justify-between rounded-2xl border px-5 py-4 text-sm transition ${
+              (summary?.dlq_count ?? 0) > 0
+                ? "border-rose-300 bg-rose-50 hover:border-rose-400"
+                : "border-slate-200 bg-white hover:border-teal-300"
+            }`}
+          >
+            <div>
+              <div className="font-semibold text-slate-700">Failed syncs</div>
+              <div className="mt-0.5 text-xl font-bold text-slate-900">{summary?.dlq_count ?? 0}</div>
+            </div>
+            <ArrowRight className="h-4 w-4 text-slate-400" />
+          </Link>
+          </>
+          )}
+        </div>
+
         <div className="grid gap-6 lg:grid-cols-2">
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-            <h2 className="mb-4 text-sm font-bold text-brand-navy">
-              Daily Sales &amp; Collections Trend
+            <h2 className="mb-4 text-base font-semibold text-slate-900">
+              Orders and collections by day
             </h2>
             <div className="h-64 w-full">
               {tsRows.every((r) => !r.sales && !r.collections) ? (
@@ -320,8 +330,8 @@ export default function OpsOverviewPage() {
           </div>
 
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-            <h2 className="mb-4 text-sm font-bold text-brand-navy">
-              Territory Sales vs. Open Receivables
+            <h2 className="mb-4 text-base font-semibold text-slate-900">
+              Territory Sales vs. Outstanding
             </h2>
             <div className="h-64 w-full">
               {routeRows.length === 0 ? (
@@ -348,7 +358,7 @@ export default function OpsOverviewPage() {
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-bold text-brand-navy">1-Click CSV Reports (Last 30 Days)</h2>
+              <h2 className="text-base font-semibold text-slate-900">1-Click CSV Reports (Last 30 Days)</h2>
               <p className="text-xs text-slate-500">
                 Download Tally-ready spreadsheets for Orders, Outstanding Dues, Collections, and Rep Activity.
               </p>
@@ -383,7 +393,7 @@ export default function OpsOverviewPage() {
             <div className="flex items-center gap-2">
               <Target className="h-4 w-4 text-teal-700" />
               <div>
-                <h2 className="text-sm font-bold text-brand-navy">Sales Targets &amp; Rep Leaderboard</h2>
+                <h2 className="text-base font-semibold text-slate-900">Sales Targets &amp; Rep Leaderboard</h2>
                 <p className="text-xs text-slate-500">
                   Monthly committed order revenue, order count, and outlet visit attainment.
                 </p>
@@ -515,7 +525,7 @@ export default function OpsOverviewPage() {
         )}
 
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-          <h2 className="mb-3 text-sm font-bold text-brand-navy">
+          <h2 className="mb-3 text-base font-semibold text-slate-900">
             Pinned Dashboard Cards ({pins.length})
           </h2>
           {pins.length === 0 ? (
