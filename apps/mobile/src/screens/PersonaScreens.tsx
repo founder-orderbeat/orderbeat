@@ -19,12 +19,12 @@ export function DeliveryExecScreen({
   const [vans, setVans] = useState<{ id: string; van_label: string }[]>([]);
   const [selectedVoucherId, setSelectedVoucherId] = useState("");
   const [selectedVanId, setSelectedVanId] = useState("");
-  const [cratesIn, setCratesIn] = useState("4");
-  const [cratesOut, setCratesOut] = useState("3");
+  const [cratesIn, setCratesIn] = useState("0");
+  const [cratesOut, setCratesOut] = useState("0");
   const [collectionMode, setCollectionMode] = useState<"CASH" | "UPI" | "CREDIT">("CASH");
-  const [collectedAmt, setCollectedAmt] = useState("14160");
-  const [unsoldBoxes, setUnsoldBoxes] = useState("6");
-  const [remark, setRemark] = useState("All challans accounted · 0 shortage");
+  const [collectedAmt, setCollectedAmt] = useState("");
+  const [unsoldBoxes, setUnsoldBoxes] = useState("0");
+  const [remark, setRemark] = useState("");
   const [msg, setMsg] = useState("");
 
   useEffect(() => {

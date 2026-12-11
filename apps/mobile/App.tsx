@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, SafeAreaView, StatusBar as RNStatusBar } from "react-native";
+import { KeyboardAvoidingView } from "react-native";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import NetInfo from "@react-native-community/netinfo";
 import * as SecureStore from "expo-secure-store";
 import { StatusBar } from "expo-status-bar";
@@ -119,13 +120,9 @@ export default function App() {
   }
 
   return (
-    <SafeAreaView
-      style={{
-        flex: 1,
-        backgroundColor: "#f8fafc",
-        paddingTop: Platform.OS === "android" ? RNStatusBar.currentHeight || 0 : 0,
-      }}
-    >
+    <SafeAreaProvider>
+    <SafeAreaView style={{ flex: 1, backgroundColor: "#f8fafc" }}>
+    <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       <StatusBar style="dark" />
       {retailerPreview ? (
         <RetailerFlagScreen onLogout={() => setRetailerPreview(false)} />
@@ -156,6 +153,8 @@ export default function App() {
           onLogout={handleLogout}
         />
       )}
+    </KeyboardAvoidingView>
     </SafeAreaView>
+    </SafeAreaProvider>
   );
 }

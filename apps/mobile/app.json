@@ -28,19 +28,26 @@
         "ACCESS_COARSE_LOCATION",
         "ACCESS_FINE_LOCATION",
         "CAMERA"
+      ],
+      "versionCode": 1,
+      "allowBackup": false,
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.SYSTEM_ALERT_WINDOW"
       ]
     },
     "plugins": [
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Verify 150m outlet perimeter before taking field sales orders."
+          "locationWhenInUsePermission": "OrderBeat checks that you are at the shop when you place an order."
         }
       ],
       [
         "expo-image-picker",
         {
-          "cameraPermission": "Capture Shop Closed photo proof and Delivery POD photos."
+          "cameraPermission": "Capture Shop Closed photo proof and Delivery POD photos.",
+          "microphonePermission": false
         }
       ],
       "expo-asset",

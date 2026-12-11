@@ -1,5 +1,7 @@
 import React, { useState } from "react";
 import {
+  Image,
+  Linking,
   View,
   Text,
   TextInput,
@@ -98,10 +100,44 @@ export function LoginScreen({
     }
   }
 
+  /** Opens the sample company: nothing to sign up for, and no SMS code. */
+  async function openDemo() {
+    setBusy(true);
+    setError("");
+    try {
+      const demo = await mobileFetch<{ enabled: boolean; users?: { user_id: string; role: string }[] }>(serverUrl, "/v1/public/demo");
+      const rep = demo.users?.find((u) => u.role === "FIELD_REP");
+      if (!demo.enabled || !rep) throw new Error("The demo is not open right now.");
+      const auth = await mobileFetch<{ access_token: string; refresh_token: string; session_id: string; company_id: string; user_id: string; full_name: string; role: MobileSession["role"] }>(
+        serverUrl,
+        "/v1/public/demo/login",
+        { method: "POST", body: JSON.stringify({ user_id: rep.user_id, device_fingerprint: `demo-app-${rep.user_id}`, device_label: "Demo phone" }) }
+      );
+      const ws = await mobileFetch<{ workspace_code: string; legal_name: string; retailer_portal_enabled: boolean }>(serverUrl, "/v1/workspace/resolve?code=DEMO");
+      onLoggedIn({
+        serverUrl,
+        accessToken: auth.access_token,
+        refreshToken: auth.refresh_token,
+        sessionId: auth.session_id,
+        companyId: auth.company_id,
+        workspaceCode: ws.workspace_code,
+        legalName: ws.legal_name,
+        retailerPortalEnabled: ws.retailer_portal_enabled,
+        userId: auth.user_id,
+        fullName: auth.full_name,
+        role: auth.role,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not open the demo");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
-    <ScrollView contentContainerStyle={styles.container}>
+    <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
       <View style={styles.brandRow}>
-        <View style={styles.logo}><Text style={styles.logoTxt}>Q</Text></View>
+        <Image source={require("../../assets/icon.png")} style={styles.logo} accessibilityIgnoresInvertColors />
         <View>
           <Text style={styles.brand}>OrderBeat</Text>
           <Text style={styles.sub}>Field Operations</Text>
@@ -120,7 +156,7 @@ export function LoginScreen({
               placeholder="e.g. ACME26"
               autoCapitalize="characters"
             />
-            <Text style={styles.label}>Mobile Number (E.164)</Text>
+            <Text style={styles.label}>Mobile number</Text>
             <TextInput
               style={styles.input}
               value={phone}
@@ -156,6 +192,16 @@ export function LoginScreen({
           </>
         )}
       </View>
+
+      {step === "phone" && (
+        <TouchableOpacity style={styles.demoBtn} onPress={() => void openDemo()} disabled={busy}>
+          <Text style={styles.outlineTxt}>Try the demo</Text>
+        </TouchableOpacity>
+      )}
+
+      <TouchableOpacity onPress={() => void Linking.openURL("https://app.orderbeat.in/privacy")}>
+        <Text style={styles.link}>Privacy policy</Text>
+      </TouchableOpacity>
 
       <TouchableOpacity onPress={() => setShowServerConfig((v) => !v)}>
         <Text style={styles.link}>
@@ -206,8 +252,8 @@ export function LoginScreen({
 const styles = StyleSheet.create({
   container: { padding: 20, gap: 14 },
   brandRow: { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 12 },
-  logo: { width: 42, height: 42, borderRadius: 12, backgroundColor: "#0f2744", alignItems: "center", justifyContent: "center" },
-  logoTxt: { color: "#2dd4bf", fontSize: 20, fontWeight: "900" },
+  logo: { width: 42, height: 42, borderRadius: 12 },
+  demoBtn: { borderWidth: 1, borderColor: "#cbd5e1", borderRadius: 12, padding: 14, alignItems: "center", backgroundColor: "#ffffff" },
   brand: { fontSize: 22, fontWeight: "800", color: "#0f2744" },
   sub: { fontSize: 12, color: "#64748b" },
   card: { backgroundColor: "#ffffff", borderRadius: 16, padding: 16, gap: 10, borderWidth: 1, borderColor: "#e2e8f0" },

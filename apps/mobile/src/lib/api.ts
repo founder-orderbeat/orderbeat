@@ -1,4 +1,8 @@
-export const DEFAULT_SAAS_API_URL = "http://127.0.0.1:8080";
+const IS_DEV = typeof __DEV__ !== "undefined" && __DEV__;
+
+/** Released apps use the live server; development builds use this computer's. */
+export const DEFAULT_SAAS_API_URL =
+  process.env.EXPO_PUBLIC_API_URL || (IS_DEV ? "http://127.0.0.1:8080" : "https://api.orderbeat.in");
 
 export interface MobileSession {
   serverUrl: string;
