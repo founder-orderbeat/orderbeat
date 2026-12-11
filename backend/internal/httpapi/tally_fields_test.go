@@ -47,7 +47,8 @@ func TestCheckTallyField(t *testing.T) {
 		"target taken":         {f(modeOff, "mrp", 5), f(modeFrom, "mrp", 5), []tallyField{other}, false, false},
 		"off is always fine":   {f(modeFrom, "mrp", 5), f(modeOff, "mrp", 5), []tallyField{other}, false, true},
 		"unknown target":       {f(modeOff, "", 5), f(modeFrom, "gstin", 5), nil, false, false},
-		"add-on cannot read":   {f(modeOff, "", 5), f(modeFrom, "", 5), nil, true, false},
+		"add-on reads":         {f(modeOff, "", 0), f(modeFrom, "", 0), nil, true, true},
+		"add-on cannot write":  {f(modeFrom, "", 5), f(modeBoth, "", 5), nil, true, false},
 		"target while writing": {f(modeBoth, "", 5), f(modeBoth, "mrp", 5), nil, false, false},
 	} {
 		if err := checkTallyField(c.old, c.new, append(c.others, c.old), c.addon); (err == nil) != c.ok {

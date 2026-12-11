@@ -353,6 +353,7 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("GET /v1/tdl/runs/{run}/events", s.requireAuth(requireSyncManager(s.handleTDLRunEvents)))
 	s.Mux.HandleFunc("PUT /v1/tdl/settings", s.requireAuth(requireSyncManager(s.handleTDLSettingsPut)))
 	s.Mux.HandleFunc("GET /v1/tally/fields", s.requireAuth(requireSyncManager(s.handleTallyFields)))
+	s.Mux.HandleFunc("GET /v1/tally/fields/addon-file", s.requireAuth(requireSyncManager(s.handleAddonFieldsFile)))
 	s.Mux.HandleFunc("POST /v1/tally/fields", s.requireAuth(requireSyncManager(s.handleTallyFieldAdd)))
 	s.Mux.HandleFunc("POST /v1/tally/fields/discover", s.requireAuth(requireSyncManager(s.handleTallyFieldsDiscover)))
 	s.Mux.HandleFunc("PUT /v1/tally/fields/{id}", s.requireAuth(requireSyncManager(s.handleTallyFieldPut)))

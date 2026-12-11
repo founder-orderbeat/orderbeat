@@ -462,5 +462,53 @@ func TestTallyAddonFields(t *testing.T) {
 		t.Errorf("contact %q email %q", str(p, "contact_person"), str(p, "email"))
 	}
 	ok(t, tn.admin(), "PUT", "/v1/tally/fields/std.CUSTOMER.contact_person", map[string]any{"mode": "TO_TALLY"})
-	_, _ = call("POST", "/v1/tdl/sync/runs/"+run+"/finish", key, map[string]any{"alter_id": "600001"}, hdr...)
+	// The company's own field: switched on here, read through the fields file.
+	ok(t, tn.admin(), "POST", "/v1/tally/fields", map[string]any{"entity": "CUSTOMER", "tally_name": "Beat Name"})
+	var page struct {
+		Fields []map[string]any `json:"fields"`
+	}
+	ok(t, tn.admin(), "GET", "/v1/tally/fields", nil).decode(t, &page)
+	id := str(findBy(page.Fields, "tally_name", "Beat Name"), "id")
+	tn.admin().must(t, []int{409}, "GET", "/v1/tally/fields/addon-file", nil)
+	ok(t, tn.admin(), "PUT", "/v1/tally/fields/std.CUSTOMER.email", map[string]any{"mode": "OFF"})
+	ok(t, tn.admin(), "PUT", "/v1/tally/fields/"+id, map[string]any{"mode": "FROM_TALLY", "target": "email"})
+	if f := string(ok(t, tn.admin(), "GET", "/v1/tally/fields/addon-file", nil).Body); !strings.Contains(f, "$BeatName:Ledger") || !strings.Contains(f, "c_"+id) {
+		t.Errorf("fields file: %s", f)
+	}
+	st, _ = call("GET", "/v1/tdl/sync/start?trigger=E2E", key, nil, hdr...)
+	run = str(st.m(t), "run_id")
+	r, err := call("POST", "/v1/tdl/sync/runs/"+run+"/inbound", key, map[string]any{"kind": "LEDGER", "guid": "ADDON-F-" + w.Run, "alter_id": "600002",
+		"name": name, "parent": "Sundry Debtors", "c_" + id: "beat@example.com", "c_nonsense": "x"}, hdr...)
+	if err != nil || r.Status != 200 || str(party(), "email") != "beat@example.com" {
+		t.Errorf("custom field through the add-on: %v %s %v", err, r, party())
+	}
+	ok(t, tn.admin(), "PUT", "/v1/tally/fields/"+id, map[string]any{"mode": "OFF"})
+	ok(t, tn.admin(), "PUT", "/v1/tally/fields/std.CUSTOMER.email", map[string]any{"mode": "TO_TALLY"})
+
+	// Invoices need a newer add-on.
+	tn.admin().must(t, []int{422, 400}, "PUT", "/v1/invoicing", map[string]any{"place": "ORDERBEAT"})
+	newer := []string{"X-Workspace-Code", tn.Workspace, "X-OrderBeat-TDL-Version", "13.31.0"}
+	_, _ = call("GET", "/v1/tdl/sync/start?check_only=1", key, nil, newer...)
+	ok(t, tn.admin(), "PUT", "/v1/invoicing", map[string]any{"place": "ORDERBEAT"})
+	t.Cleanup(func() { ok(t, tn.admin(), "PUT", "/v1/invoicing", map[string]any{"place": "TALLY"}) })
+	order := str(placeOrder(t, tn.Users["FIELD_REP"], str(party(), "id"), []map[string]any{{"sku": tn.ItemSKU, "boxes": 1}}, map[string]any{"rep_lat": nil, "rep_lng": nil}), "voucher_id")
+	inv := tn.admin().must(t, []int{201}, "POST", "/v1/vouchers/"+order+"/invoice", nil).m(t)
+	txn := func(id string) string {
+		return str(ok(t, tn.admin(), "GET", "/v1/vouchers/"+id, nil).m(t), "app_sync_txn_id")
+	}
+	if r, err := call("POST", "/v1/sync/outbox/"+txn(order)+"/ack", key, map[string]any{"company_id": tn.CompanyID, "status": "SYNCED", "remote_id": "x", "alter_id": 1}, "X-Company-ID", tn.CompanyID); err != nil || r.Status != 200 {
+		t.Fatalf("ack: %v %s", err, r)
+	}
+	invTxn := txn(str(inv, "invoice_id"))
+	listed := func(hdr []string) bool {
+		st, _ := call("GET", "/v1/tdl/sync/start?trigger=E2E", key, nil, hdr...)
+		run = str(st.m(t), "run_id")
+		l, _ := call("GET", "/v1/tdl/sync/runs/"+run+"/vouchers", key, nil, hdr...)
+		return strings.Contains(string(l.Body), invTxn)
+	}
+	if listed(hdr) || !listed(newer) {
+		t.Errorf("invoice given to the old add-on, or kept from the new one")
+	}
+	_, _ = call("POST", "/v1/tdl/sync/runs/"+run+"/finish", key, map[string]any{"alter_id": "600001"}, newer...)
+	_, _ = call("POST", "/v1/sync/outbox/"+invTxn+"/ack", key, map[string]any{"company_id": tn.CompanyID, "status": "SYNCED", "remote_id": "y", "alter_id": 1}, "X-Company-ID", tn.CompanyID)
 }

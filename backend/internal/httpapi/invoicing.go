@@ -21,6 +21,7 @@ import (
 	"github.com/orderbeat/backend-api/backend/internal/db"
 	"github.com/orderbeat/backend-api/backend/internal/money"
 	"github.com/orderbeat/backend-api/backend/internal/rules"
+	"github.com/orderbeat/backend-api/backend/internal/tdlplan"
 	"github.com/orderbeat/backend-api/backend/internal/units"
 )
 
@@ -209,12 +210,12 @@ func (s *Server) handleInvoicing(w http.ResponseWriter, r *http.Request, claims 
 			cur.Direct = *in.Direct
 		}
 		if cur.Place.Here && !before.Place.Here {
-			addon, err := usesAddon(r.Context(), tx)
+			old, err := oldAddon(r.Context(), tx, tdlplan.InvoiceVersion)
 			if err != nil {
 				return err
 			}
-			if addon {
-				return inputError{"your Tally syncs through the add-on, which cannot take OrderBeat invoices yet; this needs the LAN connector"}
+			if old {
+				return inputError{"your Tally add-on is too old to take OrderBeat's invoices. Install version " + tdlplan.InvoiceVersion + " or later in Tally, then try again"}
 			}
 			now := time.Now()
 			cur.Since = &now

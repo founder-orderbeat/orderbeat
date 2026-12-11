@@ -85,3 +85,48 @@ func TestLedgerExtrasAndNarration(t *testing.T) {
 		t.Fatalf("narration: %+v", p.Vouchers[0])
 	}
 }
+
+func TestBuildInvoices(t *testing.T) {
+	line := Line{ItemName: "Soap", LineTotal: 118, CGSTAmount: 9, SGSTAmount: 9, TallyQty: "10 Pcs", TallyBilled: "10 Pcs", TallyRate: 10, TallyRateUnit: "Pcs"}
+	split := line
+	split.Batches = []Batch{{Godown: "Shop", Batch: "B1", Qty: "4 Pcs", Billed: "4 Pcs", Amount: 40}, {Godown: "Far", Batch: "B2", Qty: "6 Pcs", Billed: "6 Pcs", Amount: 60}}
+	o := Outbox{Items: []Voucher{
+		{AppSyncTxnID: "I", VoucherType: "SALES_INVOICE", VoucherNumber: "INV/1", VoucherDate: "2026-12-01", PartyName: "Sharma", NetAmount: 118, CGSTTotal: 9, SGSTTotal: 9,
+			TallyType: "OB Sales", OrderNumber: "SO-1", OrderDate: "2026-11-28", PartyState: "Karnataka", Lines: []Line{split}},
+		{AppSyncTxnID: "C", VoucherType: "CREDIT_NOTE", VoucherNumber: "CN/1", VoucherDate: "2026-12-02", PartyName: "Sharma", NetAmount: 118, CGSTTotal: 9, SGSTTotal: 9,
+			InvoiceNumber: "INV/1", Lines: []Line{line}},
+		{AppSyncTxnID: "O", VoucherType: "SALES_ORDER", VoucherNumber: "SO-2", PartyName: "Sharma", NetAmount: 118, Lines: []Line{line}},
+	}}
+	if p := Build(o, Settings{}, time.Now()); len(p.Vouchers) != 1 || p.Vouchers[0].TxnID != "O" {
+		t.Fatalf("an older add-on was given invoices: %+v", p.Vouchers)
+	}
+	p := Build(o, Settings{Invoices: true}, time.Now())
+	if v := p.Vouchers[0]; v.VoucherType != "OB Sales" || v.IsInvoice != "Yes" || v.OrderNo != "SO-1" || v.OrderDate != "28-Nov-2026" || v.LineCount != 2 {
+		t.Errorf("invoice: %+v", v)
+	}
+	if l := p.Lines["I"]; len(l) != 2 || l[1].Godown != "Far" || l[1].Batch != "B2" || l[1].ActualQty != "6 Pcs" || l[1].Amount != 60 || l[1].SalesLedger != "Sales - GST" || l[1].OrderDue != "28-Nov-2026" {
+		t.Errorf("invoice lines: %+v", l)
+	}
+	if v := p.Vouchers[2]; v.IsInvoice != "No" || p.Lines["O"][0].SalesLedger != "" || p.Lines["O"][0].Godown != "" {
+		t.Errorf("order: %+v", v)
+	}
+	// Each voucher adds up to nothing, as Tally demands.
+	for _, id := range []string{"I", "C"} {
+		sum := 0.0
+		for _, l := range p.Lines[id] {
+			sum += l.Amount
+		}
+		for _, l := range p.Ledgers[id] {
+			sum += l.Amount
+		}
+		if round2(sum) != 0 {
+			t.Errorf("%s does not balance: %v", id, sum)
+		}
+	}
+	if l := p.Ledgers["I"][0]; l.Amount != -118 || l.BillRef != "INV/1" || l.BillType != "New Ref" {
+		t.Errorf("invoice's customer entry: %+v", l)
+	}
+	if l := p.Ledgers["C"][0]; l.Amount != 118 || l.BillRef != "INV/1" || l.BillType != "Agst Ref" || l.DeemedPositive != "No" || p.Lines["C"][0].DeemedPositive != "Yes" {
+		t.Errorf("credit note's customer entry: %+v", l)
+	}
+}

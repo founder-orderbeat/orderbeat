@@ -266,6 +266,7 @@ var accessRules = map[string]rule{
 	"GET /v1/tdl/runs/{run}/events":         u(syncAdmins),
 	"PUT /v1/tdl/settings":                  u(syncAdmins),
 	"GET /v1/tally/fields":                  u(syncAdmins),
+	"GET /v1/tally/fields/addon-file":       u(syncAdmins),
 	"POST /v1/tally/fields":                 u(syncAdmins),
 	"POST /v1/tally/fields/discover":        u(syncAdmins).effects(),
 	"PUT /v1/tally/fields/{id}":             u(syncAdmins),

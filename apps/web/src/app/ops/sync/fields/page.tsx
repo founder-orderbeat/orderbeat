@@ -6,7 +6,7 @@ import { AppShell } from "@/components/AppShell";
 import { LoadErrorBanner } from "@/components/LoadErrorBanner";
 import { Section, btn, btnOutline, input } from "@/components/field/common";
 import { useAuth } from "@/lib/auth-context";
-import { apiFetch } from "@/lib/api";
+import { API_BASE_URL, apiFetch } from "@/lib/api";
 
 // Which fields this company exchanges with Tally.
 // Server: backend/internal/httpapi/tally_fields.go
@@ -93,6 +93,22 @@ export default function TallyFieldsPage() {
       ? `${f.label} is off. Nothing was deleted.`
       : `${f.label}: ${MODE_LABEL[mode]}. It applies on the next sync.`);
 
+  const download = async () => {
+    setMessage(null);
+    try {
+      const res = await fetch(`${API_BASE_URL}/v1/tally/fields/addon-file`, { headers: { Authorization: `Bearer ${token}` } });
+      if (!res.ok) throw new Error(((await res.json()) as { error?: string }).error);
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "orderbeat_fields.tdl";
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setMessage({ text: e instanceof Error && e.message ? e.message : "Could not download the file", bad: true });
+    }
+  };
+
   const chooseMode = async (f: TallyField, mode: Mode) => {
     const sends = (m: Mode) => m === "TO_TALLY" || m === "BOTH";
     if (!sends(mode) || sends(f.mode)) {
@@ -127,10 +143,14 @@ export default function TallyFieldsPage() {
           <Section
             title="Your own Tally fields"
             hint={data.addon
-              ? "Fields added to your Tally by a TDL. Your Tally syncs through the OrderBeat add-on, which cannot read these yet. They need the LAN connector."
+              ? "Fields added to your Tally by a TDL. Add each by its TDL name and set it to From Tally. Then download the fields file and load it in Tally next to the OrderBeat add-on (F1 Help > TDLs & Add-ons). Download it again when you change these fields."
               : "Fields added to your Tally by a TDL. To find one, fill it in on a customer or item in Tally, then press Find custom fields."}
             actions={
-              <button
+              data.addon ? (
+                <button type="button" className={btn} disabled={busy !== "" || !data.fields.some((f) => f.custom && f.mode !== "OFF")} onClick={() => void download()}>
+                  Download fields file
+                </button>
+              ) : <button
                 type="button"
                 className={btn}
                 disabled={data.finding || busy !== ""}

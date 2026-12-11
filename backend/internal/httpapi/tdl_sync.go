@@ -268,7 +268,8 @@ func (s *Server) handleTDLSyncStart(w http.ResponseWriter, r *http.Request) {
 		if code, raw := s.dispatchAgent(r, companyID, http.MethodGet, "/v1/sync/outbox/pending", nil); code == http.StatusOK {
 			var ob tdlplan.Outbox
 			if err := json.Unmarshal(raw, &ob); err == nil {
-				plan = tdlplan.Build(ob, tdlplan.Settings{OrderVoucherType: st.OrderVoucherType, ReceiptVoucherType: st.ReceiptVoucherType}, time.Now())
+				plan = tdlplan.Build(ob, tdlplan.Settings{OrderVoucherType: st.OrderVoucherType, ReceiptVoucherType: st.ReceiptVoucherType,
+					Invoices: tdlver.Compare(have, tdlplan.InvoiceVersion) >= 0}, time.Now())
 				halted, haltReason = ob.SyncHalted, ob.HaltReason
 			}
 		}
@@ -568,6 +569,14 @@ func (s *Server) handleTDLInbound(w http.ResponseWriter, r *http.Request) {
 	for _, d := range stdTallyFields {
 		if v := str("f_" + d.Key); v != "" && d.Entity == entity {
 			fields["std."+d.Entity+"."+d.Key] = v
+		}
+	}
+	// Custom fields, read through the company's own fields file (tally_addon_file.go).
+	for k := range in {
+		if id, ok := strings.CutPrefix(k, "c_"); ok && entity != "" {
+			if v := str(k); v != "" {
+				fields[id] = v
+			}
 		}
 	}
 	if len(fields) > 0 {

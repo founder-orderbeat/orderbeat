@@ -72,6 +72,16 @@ type Line struct {
 	TallyBilled   string  `json:"tally_billed_qty"`
 	TallyRate     float64 `json:"tally_rate"`
 	TallyRateUnit string  `json:"tally_rate_unit"`
+	Batches       []Batch `json:"batches"`
+}
+
+// Batch is the part of a line taken from one godown and batch.
+type Batch struct {
+	Godown string  `json:"godown"`
+	Batch  string  `json:"batch"`
+	Qty    string  `json:"tally_qty"`
+	Billed string  `json:"tally_billed_qty"`
+	Amount float64 `json:"amount"`
 }
 
 type Voucher struct {
@@ -88,14 +98,28 @@ type Voucher struct {
 	PaymentMode   string  `json:"payment_mode"`
 	AgstRefNumber string  `json:"agst_ref_number"`
 	Narration     string  `json:"narration"`
-	Lines         []Line  `json:"lines"`
+	// Invoices and credit notes made in OrderBeat.
+	TallyType     string `json:"tally_voucher_type"`
+	OrderNumber   string `json:"order_number"`
+	OrderDate     string `json:"order_date"`
+	DueDate       string `json:"due_date"`
+	InvoiceNumber string `json:"invoice_number"` // credit notes: the invoice taken back
+	PartyGSTIN    string `json:"party_gstin"`
+	PartyState    string `json:"party_state"`
+	Godown        string `json:"godown"`
+	Lines         []Line `json:"lines"`
 }
 
 // Settings are the company's add-on settings that shape the plan.
 type Settings struct {
 	OrderVoucherType   string
 	ReceiptVoucherType string
+	// Invoices is false for an add-on too old to write them.
+	Invoices bool
 }
+
+// InvoiceVersion is the first add-on that writes invoices and credit notes.
+const InvoiceVersion = "13.31.0"
 
 // ---- Output: flat lists for TDL. Booleans are "Yes"/"No" text, dates are
 // Tally's "2-Jan-2006" form, amounts follow Tally's sign (negative = debit).
@@ -146,7 +170,7 @@ type MasterOut struct {
 type VoucherOut struct {
 	TxnID       string  `json:"txn_id"`
 	VoucherType string  `json:"voucher_type"` // Tally voucher type name
-	Kind        string  `json:"kind"`         // ORDER | RECEIPT | SALES | DELIVERY_NOTE
+	Kind        string  `json:"kind"`         // ORDER | RECEIPT | SALES | CREDIT_NOTE | DELIVERY_NOTE
 	Number      string  `json:"number"`
 	Date        string  `json:"date"`
 	Party       string  `json:"party"`
@@ -154,6 +178,12 @@ type VoucherOut struct {
 	Amount      float64 `json:"amount"`
 	LineCount   int     `json:"line_count"`
 	LedgerCount int     `json:"ledger_count"`
+	IsInvoice   string  `json:"is_invoice"` // Yes: an invoice or credit note
+	Reference   string  `json:"reference"`
+	OrderNo     string  `json:"order_no"`
+	OrderDate   string  `json:"order_date"`
+	PartyGSTIN  string  `json:"party_gstin"`
+	PartyState  string  `json:"party_state"`
 }
 
 type LineOut struct {
@@ -163,6 +193,13 @@ type LineOut struct {
 	BilledQty string  `json:"billed_qty"`
 	RateText  string  `json:"rate_text"`
 	Amount    float64 `json:"amount"`
+	// A line from several batches is sent as several lines, so nothing is nested.
+	DeemedPositive string `json:"deemed_positive"`
+	SalesLedger    string `json:"sales_ledger"` // invoices: the ledger the goods are booked to
+	Godown         string `json:"godown"`       // "" = leave it to Tally
+	Batch          string `json:"batch"`
+	OrderNo        string `json:"order_no"`
+	OrderDue       string `json:"order_due"`
 }
 
 type LedgerOut struct {
@@ -173,6 +210,7 @@ type LedgerOut struct {
 	IsParty        string  `json:"is_party"`
 	BillRef        string  `json:"bill_ref"`
 	BillAmount     float64 `json:"bill_amount"`
+	BillType       string  `json:"bill_type"`
 }
 
 type Plan struct {
@@ -316,17 +354,40 @@ func Build(o Outbox, st Settings, now time.Time) Plan {
 	}
 
 	for _, v := range o.Items {
-		vo := VoucherOut{TxnID: v.AppSyncTxnID, Number: v.VoucherNumber, Date: TallyDate(v.VoucherDate),
+		kind := strings.ToUpper(v.VoucherType)
+		invoice := kind == "SALES_INVOICE" || kind == "CREDIT_NOTE"
+		if invoice && !st.Invoices {
+			continue // an older add-on would book it wrongly; it waits
+		}
+		vo := VoucherOut{IsInvoice: yn(invoice), TxnID: v.AppSyncTxnID, Number: v.VoucherNumber, Date: TallyDate(v.VoucherDate),
 			Party: v.PartyName, Narration: v.Narration, Amount: round2(v.NetAmount)}
 		switch strings.ToUpper(v.VoucherType) {
 		case "RECEIPT":
 			vo.Kind, vo.VoucherType = "RECEIPT", st.ReceiptVoucherType
 		case "SALES_INVOICE", "SALES":
 			vo.Kind, vo.VoucherType = "SALES", "Sales"
+		case "CREDIT_NOTE":
+			vo.Kind, vo.VoucherType, vo.Reference = "CREDIT_NOTE", "Credit Note", v.InvoiceNumber
 		case "DELIVERY_NOTE":
 			vo.Kind, vo.VoucherType = "DELIVERY_NOTE", "Delivery Note"
 		default:
 			vo.Kind, vo.VoucherType = "ORDER", st.OrderVoucherType
+		}
+		sign, goodsIn, salesLedger := 1.0, "No", ""
+		if invoice {
+			vo.OrderNo, vo.OrderDate = v.OrderNumber, TallyDate(v.OrderDate)
+			vo.PartyGSTIN, vo.PartyState = v.PartyGSTIN, v.PartyState
+			salesLedger = mapping(o.LedgerMappings, "sales_ledger", "Sales - GST")
+			if t := strings.TrimSpace(v.TallyType); t != "" {
+				vo.VoucherType = t
+			}
+			if vo.Kind == "CREDIT_NOTE" {
+				sign, goodsIn = -1, "Yes"
+			}
+		}
+		due := v.DueDate
+		if due == "" {
+			due = v.OrderDate
 		}
 		lines := []LineOut{}
 		for i, l := range v.Lines {
@@ -335,12 +396,30 @@ func Build(o Outbox, st Settings, now time.Time) Plan {
 			if taxable <= 0 {
 				taxable = l.LineTotal
 			}
-			lines = append(lines, LineOut{LineNo: i + 1, Item: l.ItemName, ActualQty: actual, BilledQty: billed, RateText: rt, Amount: round2(taxable)})
+			lo := LineOut{LineNo: i + 1, Item: l.ItemName, ActualQty: actual, BilledQty: billed, RateText: rt, Amount: round2(sign * taxable),
+				DeemedPositive: goodsIn, SalesLedger: salesLedger, OrderNo: v.OrderNumber}
+			if v.OrderNumber != "" {
+				lo.OrderDue = TallyDate(due)
+			}
+			if len(l.Batches) == 0 {
+				if lo.OrderNo != "" || (invoice && v.Godown != "") {
+					lo.Godown, lo.Batch = v.Godown, "Primary Batch"
+					if lo.Godown == "" {
+						lo.Godown = "Main Location"
+					}
+				}
+				lines = append(lines, lo)
+			}
+			for _, b := range l.Batches {
+				part := lo
+				part.Godown, part.Batch, part.ActualQty, part.BilledQty, part.Amount = b.Godown, b.Batch, b.Qty, b.Billed, round2(sign*b.Amount)
+				lines = append(lines, part)
+			}
 		}
 		if vo.Kind == "RECEIPT" {
 			lines = []LineOut{}
 		}
-		ledgers := ledgerEntries(v, vo.Kind, o.LedgerMappings)
+		ledgers := ledgerEntries(v, vo.Kind, invoice, o.LedgerMappings)
 		vo.LineCount, vo.LedgerCount = len(lines), len(ledgers)
 		p.Lines[vo.TxnID] = lines
 		p.Ledgers[vo.TxnID] = ledgers
@@ -375,11 +454,12 @@ func lineQty(l Line) (actual, billed, rate string) {
 }
 
 // ledgerEntries mirrors the LAN agent's voucher XML, with Tally's signs.
-func ledgerEntries(v Voucher, kind string, lm map[string]string) []LedgerOut {
+func ledgerEntries(v Voucher, kind string, invoice bool, lm map[string]string) []LedgerOut {
 	var out []LedgerOut
+	billType := "Agst Ref"
 	add := func(name string, amount float64, deemed, party bool, ref string) {
 		out = append(out, LedgerOut{EntryNo: len(out) + 1, Ledger: name, Amount: round2(amount),
-			DeemedPositive: yn(deemed), IsParty: yn(party), BillRef: ref, BillAmount: map[bool]float64{true: round2(amount), false: 0}[ref != ""]})
+			DeemedPositive: yn(deemed), IsParty: yn(party), BillRef: ref, BillType: map[bool]string{true: billType, false: ""}[ref != ""], BillAmount: map[bool]float64{true: round2(amount), false: 0}[ref != ""]})
 	}
 	if kind == "RECEIPT" {
 		counter := mapping(lm, "cash_ledger", "Cash")
@@ -398,16 +478,25 @@ func ledgerEntries(v Voucher, kind string, lm map[string]string) []LedgerOut {
 	if taxable <= 0 {
 		taxable = v.NetAmount
 	}
-	add(v.PartyName, -v.NetAmount, true, true, "")
-	add(mapping(lm, "sales_ledger", "Sales - GST"), taxable, false, false, "")
+	// An invoice's goods are booked on its item lines, not here.
+	sign, ref := 1.0, ""
+	if kind == "CREDIT_NOTE" {
+		sign, ref = -1, strings.TrimSpace(v.InvoiceNumber)
+	} else if invoice {
+		billType, ref = "New Ref", strings.TrimSpace(v.VoucherNumber)
+	}
+	add(v.PartyName, -sign*v.NetAmount, sign > 0, true, ref)
+	if !invoice {
+		add(mapping(lm, "sales_ledger", "Sales - GST"), taxable, false, false, "")
+	}
 	if v.CGSTTotal > 0 {
-		add(mapping(lm, "cgst_ledger", "Output CGST"), v.CGSTTotal, false, false, "")
+		add(mapping(lm, "cgst_ledger", "Output CGST"), sign*v.CGSTTotal, sign < 0, false, "")
 	}
 	if v.SGSTTotal > 0 {
-		add(mapping(lm, "sgst_ledger", "Output SGST"), v.SGSTTotal, false, false, "")
+		add(mapping(lm, "sgst_ledger", "Output SGST"), sign*v.SGSTTotal, sign < 0, false, "")
 	}
 	if v.IGSTTotal > 0 {
-		add(mapping(lm, "igst_ledger", "Output IGST"), v.IGSTTotal, false, false, "")
+		add(mapping(lm, "igst_ledger", "Output IGST"), sign*v.IGSTTotal, sign < 0, false, "")
 	}
 	return out
 }

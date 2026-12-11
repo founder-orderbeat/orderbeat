@@ -9,7 +9,7 @@
 ;; changed settings, and applies them. Every <interval> minutes (set in
 ;; OrderBeat) it runs a sync:
 ;;   1. units, stock groups, customers and items created or edited in OrderBeat
-;;   2. orders and receipts, with their item lines and ledger entries
+;;   2. orders, receipts, and invoices and credit notes made in OrderBeat, with their item lines and ledger entries
 ;;   3. customers, items and sales orders changed in Tally, back to OrderBeat
 ;; Each record's result (synced / failed with Tally's reason) is sent back to
 ;; OrderBeat, and a run summary at the end. If OrderBeat marks a newer add-on
@@ -23,7 +23,7 @@
 ;; ============================================================================
 
 [System: Formula]
-    OBTDLVersion : "13.30.0"
+    OBTDLVersion : "13.31.0"
 
 ;; ----------------------------------------------------------------------------
 ;; Company-level settings stored in Tally (entered once per company)
@@ -262,6 +262,18 @@
     Type : String
 [Variable: OBVMissing]
     Type : String
+[Variable: OBVInvoice]
+    Type : String
+[Variable: OBVReference]
+    Type : String
+[Variable: OBVOrderNo]
+    Type : String
+[Variable: OBVOrderDate]
+    Type : String
+[Variable: OBVGSTIN]
+    Type : String
+[Variable: OBVState]
+    Type : String
 
 ;; A unit or group being written
 [Variable: OBName]
@@ -397,6 +409,12 @@
     OBVDate           : ""
     OBVParty          : ""
     OBVMissing        : ""
+    OBVInvoice        : ""
+    OBVReference      : ""
+    OBVOrderNo        : ""
+    OBVOrderDate      : ""
+    OBVGSTIN          : ""
+    OBVState          : ""
     OBName            : ""
     OBInKind          : ""
     OBInGUID          : ""
@@ -965,7 +983,7 @@
     86 : End If
 
 ;; ----------------------------------------------------------------------------
-;; 4. Orders and receipts, with item lines and ledger entries
+;; 4. Orders, receipts, invoices and credit notes, with item lines and ledgers
 ;; ----------------------------------------------------------------------------
 [Collection: OBVouchersColl]
     Data Source    : HTTP JSON : @@OBRunURL + "/vouchers"
@@ -1012,13 +1030,19 @@
     07 :       Set  : OBVDate       : $date
     08 :       Set  : OBVParty      : $party
     09 :       Set  : OBVNarration  : $narration
-    10 :       Set  : OBResRef      : ##OBCurTxn
-    11 :       Set  : OBResRemoteID : ##OBCurTxn
-    12 :       Set  : OBResName     : ##OBVType + " " + ##OBVNum + " - " + ##OBVParty
-    13 :       Call : OBSaveVoucher
-    14 :       Call : OBPostResult
-    15 :    End If
-    16 : End Walk
+    10 :       Set  : OBVInvoice    : $is_invoice
+    11 :       Set  : OBVReference  : $reference
+    12 :       Set  : OBVOrderNo    : $order_no
+    13 :       Set  : OBVOrderDate  : $order_date
+    14 :       Set  : OBVGSTIN      : $party_gstin
+    15 :       Set  : OBVState      : $party_state
+    16 :       Set  : OBResRef      : ##OBCurTxn
+    17 :       Set  : OBResRemoteID : ##OBCurTxn
+    18 :       Set  : OBResName     : ##OBVType + " " + ##OBVNum + " - " + ##OBVParty
+    19 :       Call : OBSaveVoucher
+    20 :       Call : OBPostResult
+    21 :    End If
+    22 : End Walk
 
 ;; Names every missing master in OBVMissing before anything is written.
 [Function: OBCheckVoucherParts]
@@ -1036,13 +1060,21 @@
     12 :    If  : $$IsEmpty:##OBVMissing And $$IsEmpty:$Name:StockItem:##OBName
     13 :       Set : OBVMissing : "Item '" + ##OBName + "' does not exist in Tally"
     14 :    End If
-    15 : End Walk
-    16 : Walk Collection : OBLedgersColl
-    17 :    Set : OBName : $ledger
-    18 :    If  : $$IsEmpty:##OBVMissing And $$IsEmpty:$Name:Ledger:##OBName
-    19 :       Set : OBVMissing : "Ledger '" + ##OBName + "' does not exist in Tally"
-    20 :    End If
-    21 : End Walk
+    15 :    Set : OBName : $sales_ledger
+    16 :    If  : $$IsEmpty:##OBVMissing And NOT $$IsEmpty:##OBName And $$IsEmpty:$Name:Ledger:##OBName
+    17 :       Set : OBVMissing : "Ledger '" + ##OBName + "' does not exist in Tally"
+    18 :    End If
+    19 :    Set : OBName : $godown
+    20 :    If  : $$IsEmpty:##OBVMissing And NOT $$IsEmpty:##OBName And $$IsEmpty:$Name:Godown:##OBName
+    21 :       Set : OBVMissing : "Godown '" + ##OBName + "' does not exist in Tally"
+    22 :    End If
+    23 : End Walk
+    24 : Walk Collection : OBLedgersColl
+    25 :    Set : OBName : $ledger
+    26 :    If  : $$IsEmpty:##OBVMissing And $$IsEmpty:$Name:Ledger:##OBName
+    27 :       Set : OBVMissing : "Ledger '" + ##OBName + "' does not exist in Tally"
+    28 :    End If
+    29 : End Walk
 
 [Function: OBSaveVoucher]
     01 : If : $$NumItems:OBExistingVch > 0
@@ -1066,37 +1098,85 @@
     19 : If : NOT $$IsEmpty:##OBVNarration
     20 :    Set Value : Narration : ##OBVNarration
     21 : End If
-    22 : Walk Collection : OBLinesColl
-    23 :    Insert Collection Object : AllInventoryEntries
-    24 :    Set Value : StockItemName    : $item
-    25 :    Set Value : IsDeemedPositive : No
-    26 :    Set Value : Rate             : $rate_text
-    27 :    Set Value : ActualQty        : $actual_qty
-    28 :    Set Value : BilledQty        : $billed_qty
-    29 :    Set Value : Amount           : $$Number:$amount
-    30 :    Set Target : ..
-    31 : End Walk
-    32 : Walk Collection : OBLedgersColl
-    33 :    Insert Collection Object : AllLedgerEntries
-    34 :    Set Value : LedgerName       : $ledger
-    35 :    Set Value : IsDeemedPositive : $deemed_positive = "Yes"
-    36 :    Set Value : IsPartyLedger    : $is_party = "Yes"
-    37 :    Set Value : Amount           : $$Number:$amount
-    38 :    If : NOT $$IsEmpty:$bill_ref
-    39 :       Insert Collection Object : BillAllocations
-    40 :       Set Value : Name     : $bill_ref
-    41 :       Set Value : BillType : "Agst Ref"
-    42 :       Set Value : Amount   : $$Number:$bill_amount
-    43 :       Set Target : ..
-    44 :    End If
-    45 :    Set Target : ..
-    46 : End Walk
-    47 : Create Target
-    48 : If : $$NumItems:OBExistingVch = 0
-    49 :    Set : OBResStatus    : "FAILED"
-    50 :    Set : OBResErrorCode : "TALLY_LINEERROR"
-    51 :    Set : OBResError     : "Tally did not accept " + ##OBVType + " " + ##OBVNum + " (check the date is inside the books period, quantities and rates)"
-    52 : End If
+    22 : If : ##OBVInvoice = "Yes"
+          ;; An item invoice: the goods' ledger sits on each item line.
+    23 :    Set Value : PersistedView : "Invoice Voucher View"
+    24 :    Set Value : IsInvoice     : Yes
+    25 :    Set Value : PartyName     : ##OBVParty
+    26 :    If : NOT $$IsEmpty:##OBVReference
+    27 :       Set Value : Reference : ##OBVReference
+    28 :    End If
+    29 :    If : NOT $$IsEmpty:##OBVState
+    30 :       Set Value : StateName          : ##OBVState
+    31 :       Set Value : PlaceOfSupply      : ##OBVState
+    32 :       Set Value : CountryOfResidence : "India"
+    33 :    End If
+    34 :    If : NOT $$IsEmpty:##OBVGSTIN
+    35 :       Set Value : PartyGSTIN : ##OBVGSTIN
+    36 :    End If
+    37 :    If : NOT $$IsEmpty:##OBVOrderNo
+    38 :       Insert Collection Object : InvoiceOrderList
+    39 :       Set Value : BasicPurchaseOrderNo : ##OBVOrderNo
+    40 :       Set Value : BasicOrderDate       : $$Date:##OBVOrderDate
+    41 :       Set Target : ..
+    42 :    End If
+    43 : End If
+    44 : Walk Collection : OBLinesColl
+    45 :    Insert Collection Object : AllInventoryEntries
+    46 :    Set Value : StockItemName    : $item
+    47 :    Set Value : IsDeemedPositive : $deemed_positive = "Yes"
+    48 :    Set Value : Rate             : $rate_text
+    49 :    Set Value : ActualQty        : $actual_qty
+    50 :    Set Value : BilledQty        : $billed_qty
+    51 :    Set Value : Amount           : $$Number:$amount
+    52 :    If : NOT $$IsEmpty:$godown
+    53 :       Insert Collection Object : BatchAllocations
+    54 :       Set Value : GodownName : $godown
+    55 :       Set Value : BatchName  : $batch
+    56 :       If : NOT $$IsEmpty:$order_no
+    57 :          Set Value : OrderNo      : $order_no
+    58 :          Set Value : OrderDueDate : $order_due
+    59 :       End If
+    60 :       Set Value : ActualQty : $actual_qty
+    61 :       Set Value : BilledQty : $billed_qty
+    62 :       Set Value : Rate      : $rate_text
+    63 :       Set Value : Amount    : $$Number:$amount
+    64 :       Set Target : ..
+    65 :    End If
+    66 :    If : NOT $$IsEmpty:$sales_ledger
+    67 :       Insert Collection Object : AccountingAllocations
+    68 :       Set Value : LedgerName       : $sales_ledger
+    69 :       Set Value : IsDeemedPositive : $deemed_positive = "Yes"
+    70 :       Set Value : Amount           : $$Number:$amount
+    71 :       Set Target : ..
+    72 :    End If
+    73 :    Set Target : ..
+    74 : End Walk
+    75 : Walk Collection : OBLedgersColl
+    76 :    If : ##OBVInvoice = "Yes"
+    77 :       Insert Collection Object : LedgerEntries
+    78 :    Else
+    79 :       Insert Collection Object : AllLedgerEntries
+    80 :    End If
+    81 :    Set Value : LedgerName       : $ledger
+    82 :    Set Value : IsDeemedPositive : $deemed_positive = "Yes"
+    83 :    Set Value : IsPartyLedger    : $is_party = "Yes"
+    84 :    Set Value : Amount           : $$Number:$amount
+    85 :    If : NOT $$IsEmpty:$bill_ref
+    86 :       Insert Collection Object : BillAllocations
+    87 :       Set Value : Name     : $bill_ref
+    88 :       Set Value : BillType : $bill_type
+    89 :       Set Value : Amount   : $$Number:$bill_amount
+    90 :       Set Target : ..
+    91 :    End If
+    92 :    Set Target : ..
+    93 : End Walk
+    94 : Create Target
+    95 : If : $$NumItems:OBExistingVch = 0
+    96 :    Set : OBResStatus    : "FAILED"
+    97 :    Set : OBResErrorCode : "TALLY_LINEERROR"
+    98 :    Set : OBResError     : "Tally did not accept " + ##OBVType + " " + ##OBVNum + " (check the date is inside the books period, quantities and rates)"
+    99 : End If
 
 ;; ----------------------------------------------------------------------------
 ;; 5. Changes made in Tally, back to OrderBeat (oldest first, 500 per stream per run)

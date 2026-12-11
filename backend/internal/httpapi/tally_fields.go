@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/orderbeat/backend-api/backend/internal/auth"
 	"github.com/orderbeat/backend-api/backend/internal/db"
+	"github.com/orderbeat/backend-api/backend/internal/tdlver"
 )
 
 // Tally Fields: which fields a company exchanges with Tally, beyond the core
@@ -710,6 +711,16 @@ func usesAddon(ctx context.Context, tx pgx.Tx) (bool, error) {
 	return yes, err
 }
 
+// oldAddon reports whether the company syncs through an add-on older than version.
+func oldAddon(ctx context.Context, tx pgx.Tx, version string) (bool, error) {
+	var have string
+	err := tx.QueryRow(ctx, `SELECT tdl_version FROM tdl_clients WHERE last_seen_at > NOW() - INTERVAL '1 day'`).Scan(&have)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil && tdlver.Compare(have, version) < 0, err
+}
+
 func (s *Server) respondTallyFields(w http.ResponseWriter, r *http.Request, claims *auth.Claims, change func(tx pgx.Tx) error) {
 	var page map[string]any
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
@@ -879,7 +890,10 @@ func checkTallyField(old, f tallyField, all []tallyField, addon bool) error {
 	if f.Mode == modeOff {
 		return nil
 	}
-	if addon && f.Mode != old.Mode && (f.Custom || f.std.NoAddon) {
+	if addon && f.Custom && f.writes() {
+		return inputError{"the Tally add-on can read " + f.Label + " but not change it. Choose From Tally, or use the LAN connector"}
+	}
+	if addon && f.Mode != old.Mode && !f.Custom && f.std.NoAddon {
 		return inputError{"the Tally add-on cannot sync " + f.Label + " yet; this needs the LAN connector"}
 	}
 	on := 0
