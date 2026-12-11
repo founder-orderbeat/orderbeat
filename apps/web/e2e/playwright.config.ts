@@ -7,6 +7,7 @@ export default defineConfig({
   timeout: 60_000,
   retries: 0,
   workers: 1,
+  forbidOnly: !!process.env.CI,
   globalSetup: "./global-setup.ts",
   reporter: [["list"], ["html", { outputFolder: "../../../.verify/playwright", open: "never" }]],
   use: {

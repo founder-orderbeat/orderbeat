@@ -21,15 +21,18 @@ export default async function globalSetup() {
   for (const [k, on] of Object.entries((flags.data?.flags || {}) as Record<string, boolean>)) {
     if (!on) await call("PUT", "/v1/admin/feature-flags", admin.access_token, { flag_key: k, enabled: true });
   }
-  const people: Record<string, { phone: string }> = { ADMIN: { phone: phone(1) } };
+  const people: Record<string, { phone: string; id?: string }> = { ADMIN: { phone: phone(1) } };
   for (let i = 1; i < ROLES.length; i++) {
     r = await call("POST", "/v1/admin/users", admin.access_token, { full_name: "PW " + ROLES[i].replace("_", " "), phone_e164: phone(i + 1), role: ROLES[i] });
     if (r.status !== 201) throw new Error("user: " + JSON.stringify(r.data));
-    people[ROLES[i]] = { phone: phone(i + 1) };
+    people[ROLES[i]] = { phone: phone(i + 1), id: r.data?.user_id };
   }
   r = await call("POST", "/v1/parties", admin.access_token, { party_code: "PW-C1", name: "Playwright Stores", city_name: "Pune", area_name: "Kothrud", state_code: "29", credit_limit: 100000 });
   const partyId = r.data?.id;
   await call("POST", "/v1/items", admin.access_token, { sku: "PW-TEA", name: "Playwright Tea", stock_group: "Beverages", gst_rate: 5, box_qty: 24, wholesale_rate: 2400, opening_boxes: 50 });
+  // The rep is on the sales manager's team: managers see and approve only their own team.
+  r = await call("POST", "/v1/admin/users/assign-manager", admin.access_token, { manager_user_id: people.SALES_MGR.id, user_ids: [people.FIELD_REP.id] });
+  if (r.status !== 200) throw new Error("team: " + JSON.stringify(r.data));
   const rep = await signIn(ws, people.FIELD_REP.phone);
   await call("POST", "/v1/orders", rep.access_token, { party_id: partyId, lines: [{ sku: "PW-TEA", boxes: 2 }] });
   fs.writeFileSync(STATE, JSON.stringify({ workspace: ws, legal: "Playwright Traders " + run, people }, null, 2));

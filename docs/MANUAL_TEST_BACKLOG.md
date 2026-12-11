@@ -4,14 +4,12 @@ Manual testing is on hold. Every check that needs a person, a real Tally company
 a phone or the full test run goes here, so nothing is lost. Tick items off as they
 are done; add new ones at the bottom of the right section.
 
-Last updated: 2026-12-11 (branch `feat/ui-refresh`).
+Last updated: 2026-12-11 (branch `main`).
 
 ## Automated run (on a Mac with Postgres)
 
-- [ ] `./scripts/verify.sh` passes on `feat/v1-units` (Go build, vet, tests incl.
-      `TestMastersToTallyAndOrdersInUnits`; web and mobile typecheck; mobile tests).
-      Note: the Go server code on this branch has only been type-checked, never
-      compiled with its real dependencies.
+- [x] Go build, vet and tests; web and phone typecheck; phone tests. These now run on
+      GitHub on every push (see "Automated since Dec 2026").
 
 ## Needs a real Tally company
 
@@ -212,3 +210,21 @@ Results and history
 
 ## Automated since Dec 2026
 Most API-level items above are now covered by `./scripts/e2e.sh` (see the runbook). Still manual: real TallyPrime behaviour (the add-on running inside Tally, real error messages), the phone app on a device, printing, SMS/email delivery.
+
+Every push to any branch runs all of it on GitHub. To run it here: `./scripts/verify.sh`
+(unit tests) and `./scripts/e2e.sh --browser` (API and browser tests). Both use
+throwaway databases. A plain `go test ./...` uses your dev database and adds test
+orders to it.
+
+The browser tests (`apps/web/e2e/`) do these at desktop and phone size. Where an
+item above also mentions Tally or a real phone, only that part is left to check:
+- every menu page opens cleanly for each role; sign-in; the demo page
+- place, print and cancel an order; CGST/SGST or IGST by the customer's state
+- an order over the credit limit waits; a manager approves it and the rep cannot
+- record a UPI or cheque payment
+- add a customer; edit one; a rep does not see GSTIN, PAN and credit limit
+- add an item at 0% and 40% GST
+- search finds records beyond the first page; the search box opens a customer
+- a half-filled side panel asks before it closes
+- the live map: pins, popups, and leaving it mid-zoom
+- an expense claim and its approval; team chat; the shop's reorder link

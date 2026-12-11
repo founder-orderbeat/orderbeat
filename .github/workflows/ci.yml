@@ -1,10 +1,15 @@
 name: CI
 
+# Every push, on any branch. A pull request shows the result of its last push.
 on:
   push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+    branches: ["**"]
+  workflow_dispatch:
+
+# A newer push to a branch stops the run for the older one; main always finishes.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   backend:

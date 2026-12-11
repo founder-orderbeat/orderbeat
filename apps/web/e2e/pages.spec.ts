@@ -1,30 +1,6 @@
-import fs from "node:fs";
 import { test, expect, type Page } from "@playwright/test";
-import { signIn } from "./api";
-import { STATE, ROLES } from "./global-setup";
-
-const state = () => JSON.parse(fs.readFileSync(STATE, "utf8")) as { workspace: string; legal: string; people: Record<string, { phone: string }> };
-
-// Puts a signed-in session where the app keeps it, as the sign-in page does.
-async function useSession(page: Page, role: string) {
-  const s = state();
-  const auth = await signIn(s.workspace, s.people[role].phone);
-  const session = { ...auth, workspace_code: s.workspace, legal_name: s.legal };
-  await page.addInitScript((v) => localStorage.setItem("orderbeat_web_session_v2", v), JSON.stringify(session));
-}
-
-// Watches a page for what a person would call broken.
-function watch(page: Page) {
-  const problems: string[] = [];
-  page.on("pageerror", (e) => problems.push("script error: " + e.message));
-  page.on("console", (m) => {
-    if (m.type() === "error" && !/favicon|Download the React DevTools|net::ERR_ABORTED/.test(m.text())) problems.push("console: " + m.text());
-  });
-  page.on("response", (r) => {
-    if (r.url().includes("/v1/") && r.status() >= 500) problems.push(`server error ${r.status()} on ${new URL(r.url()).pathname}`);
-  });
-  return problems;
-}
+import { ROLES } from "./global-setup";
+import { state, useSession, watch } from "./helpers";
 
 async function checkPage(page: Page, url: string, problems: string[]) {
   await page.goto(url);

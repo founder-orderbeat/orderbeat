@@ -44,6 +44,7 @@ free_port() {
 cleanup() {
   for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null; done
   free_port "$PORT" >/dev/null; free_port "$WEB_PORT" >/dev/null
+  if [ -f .verify/next-env.d.ts.orig ]; then mv .verify/next-env.d.ts.orig apps/web/next-env.d.ts; rm -rf apps/web/.next-e2e; fi
 }
 trap cleanup EXIT
 free_port "$PORT"
@@ -99,7 +100,10 @@ if [ "$BROWSER" = 1 ]; then
   (cd apps/web && [ -d node_modules/@playwright/test ] || npm install --no-save @playwright/test@1 >/dev/null) || FAIL=1
   deps=""; [ "$(uname)" = Linux ] && deps="--with-deps"
   (cd apps/web && npx playwright install $deps chromium >/dev/null) || FAIL=1
-  (cd apps/web && NEXT_PUBLIC_API_URL="$API" NEXT_PUBLIC_ENABLE_SANDBOX=true npx next build >/dev/null 2>&1 \
+  # `next build` rewrites next-env.d.ts to point at its own folder; put it back after.
+  rm -rf apps/web/.next-e2e
+  cp apps/web/next-env.d.ts .verify/next-env.d.ts.orig
+  (cd apps/web && export NEXT_DIST_DIR=.next-e2e && NEXT_PUBLIC_API_URL="$API" NEXT_PUBLIC_ENABLE_SANDBOX=true npx next build > ../../.verify/web-build.log 2>&1 \
      && NEXT_PUBLIC_API_URL="$API" npx next start -p "$WEB_PORT" > ../../.verify/web.log 2>&1) &
   PIDS+=($!)
   for _ in $(seq 1 180); do curl -fsS "http://127.0.0.1:$WEB_PORT" >/dev/null 2>&1 && break; sleep 1; done

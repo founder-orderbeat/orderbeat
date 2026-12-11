@@ -9,6 +9,9 @@ const devApiProxyTarget =
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  // The browser tests build into their own folder, so they do not break a
+  // `next dev` that is running from .next (see scripts/e2e.sh).
+  ...(process.env.NEXT_DIST_DIR ? { distDir: process.env.NEXT_DIST_DIR } : {}),
   ...(devApiProxyTarget
     ? {
         async rewrites() {
