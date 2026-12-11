@@ -45,6 +45,8 @@ type OutboxMaster struct {
 	// CompoundUnits are created in order (innermost first) before an item with
 	// three or more units; BaseUnit is then the last of them.
 	CompoundUnits []CompoundUnit `json:"compound_units"`
+	// Fields are the customer's own Tally fields (UDFs) to write.
+	Fields []OutboxField `json:"fields"`
 }
 
 // CompoundUnit is a Tally compound unit such as "Box of 12 Pcs".
@@ -144,6 +146,7 @@ func BuildLedgerMasterXML(m OutboxMaster, companyName string) string {
 		// Tally stores a debtor's credit limit as a negative (debit) amount.
 		fmt.Fprintf(&b, "\n            <CREDITLIMIT>-%s</CREDITLIMIT>", num(m.CreditLimit))
 	}
+	b.WriteString(udfXML(m.Fields))
 	b.WriteString("\n          </LEDGER>")
 	return wrapMasterImport(companyName, b.String())
 }
@@ -227,6 +230,7 @@ func BuildStockItemMasterXML(m OutboxMaster, companyName string) string {
 		fmt.Fprintf(&b, `
             <STANDARDPRICELIST.LIST><DATE>%s</DATE><RATE>%s/%s</RATE></STANDARDPRICELIST.LIST>`, gstFrom(m), num(m.Rate), esc(m.RateUnit))
 	}
+	b.WriteString(udfXML(m.Fields))
 	b.WriteString("\n          </STOCKITEM>")
 	return wrapMasterImport(companyName, b.String())
 }

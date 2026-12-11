@@ -404,3 +404,58 @@ test("no company's name leaks into another's workspace", async ({ page }) => {
   await expect(page.getByText("Sharma General Stores")).toHaveCount(0);
   expect(problems).toEqual([]);
 });
+
+test.describe("Tally fields", () => {
+  test("switch a field on and off, and add the company's own", async ({ page }) => {
+    const problems = await open(page, "ADMIN", "/ops/sync/fields");
+    const mrp = page.getByLabel("Sync MRP", { exact: true });
+    await expect(mrp).toHaveValue("OFF");
+    await mrp.selectOption("FROM_TALLY");
+    await expect(page.getByText("MRP: From Tally. It applies on the next sync.")).toBeVisible();
+    await mrp.selectOption("OFF");
+    await expect(page.getByText("MRP is off. Nothing was deleted.")).toBeVisible();
+
+    const name = unique("Rack").replace(/ /g, "");
+    await page.getByLabel("Name in Tally").fill(name);
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    const sync = page.getByLabel(`Sync ${name}`, { exact: true });
+    await expect(sync).toHaveValue("OFF");
+    await sync.selectOption("FROM_TALLY");
+    await expect(page.getByText(`${name}: From Tally.`)).toBeVisible();
+    // It shows on the item, where the office can fill it in.
+    await page.goto("/ops/items");
+    await row(page, "PW-TEA").click();
+    const panel = page.getByRole("dialog");
+    await panel.getByLabel(name, { exact: true }).fill("A1");
+    await panel.getByRole("button", { name: "Save changes" }).click();
+    await expect(panel).toBeHidden();
+    await row(page, "PW-TEA").click();
+    await expect(page.getByRole("dialog").getByLabel(name, { exact: true })).toHaveValue("A1");
+    // Off: gone from the item.
+    await page.goto("/ops/sync/fields");
+    await page.getByLabel(`Sync ${name}`, { exact: true }).selectOption("OFF");
+    await expect(page.getByText(`${name} is off.`)).toBeVisible();
+    await page.goto("/ops/items");
+    await row(page, "PW-TEA").click();
+    await expect(page.getByRole("dialog").getByLabel("Brand")).toBeVisible();
+    await expect(page.getByRole("dialog").getByLabel(name, { exact: true })).toHaveCount(0);
+    expect(problems).toEqual([]);
+  });
+
+  test("shows the differences before changing Tally", async ({ page }) => {
+    // Sent by default, so switch it off first.
+    const token = await as("ADMIN");
+    await call("PUT", "/v1/tally/fields/std.CUSTOMER.pincode", token, { mode: "OFF" });
+    const c = await newCustomer({ pincode: "560001" });
+    const problems = await open(page, "ADMIN", "/ops/sync/fields");
+    await page.getByLabel("Sync PIN code", { exact: true }).selectOption("TO_TALLY");
+    const ask = page.getByRole("alertdialog");
+    await expect(ask).toContainText(c.name);
+    await ask.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByLabel("Sync PIN code", { exact: true })).toHaveValue("OFF");
+    await page.getByLabel("Sync PIN code", { exact: true }).selectOption("TO_TALLY");
+    await ask.getByRole("button", { name: "Turn on" }).click();
+    await expect(page.getByLabel("Sync PIN code", { exact: true })).toHaveValue("TO_TALLY");
+    expect(problems).toEqual([]);
+  });
+});

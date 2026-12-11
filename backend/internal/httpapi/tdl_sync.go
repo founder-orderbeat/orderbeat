@@ -137,8 +137,9 @@ func (s *Server) dispatchAgent(r *http.Request, companyID, method, path string, 
 	return cw.code, cw.buf.Bytes()
 }
 
-// latestTDLVersion is the newest add-on build assigned to the company ("" if none).
-func (s *Server) latestTDLVersion(ctx context.Context, companyID string) string {
+// latestTDLVersion is the newest add-on build assigned to the company, and the
+// newest one marked required ("" if none): older add-ons wait for that one.
+func (s *Server) latestTDLVersion(ctx context.Context, companyID string) (latest, required string) {
 	channel := "STABLE"
 	_ = s.Store.WithTenantTx(ctx, companyID, func(tx pgx.Tx) error {
 		_ = tx.QueryRow(ctx, `SELECT ota_channel FROM tenant_licenses
@@ -148,7 +149,7 @@ func (s *Server) latestTDLVersion(ctx context.Context, companyID string) string 
 	})
 	rows, err := s.Store.Pool.Query(ctx, `SELECT `+tcpCols+` FROM tcp_builds WHERE channel <> 'REVOKED' ORDER BY created_at DESC LIMIT 50`)
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	defer rows.Close()
 	var builds []tcpBuildDTO
@@ -159,9 +160,14 @@ func (s *Server) latestTDLVersion(ctx context.Context, companyID string) string 
 		}
 	}
 	if b := selectTCPBuildForTenant(companyID, channel, builds); b != nil {
-		return b.Version
+		latest = b.Version
 	}
-	return ""
+	for _, b := range builds {
+		if b.Required && selectTCPBuildForTenant(companyID, channel, []tcpBuildDTO{b}) != nil && (required == "" || tdlver.Compare(b.Version, required) > 0) {
+			required = b.Version
+		}
+	}
+	return latest, required
 }
 
 // tdlAgentCompany identifies the company from the workspace code people already
@@ -215,8 +221,8 @@ func (s *Server) handleTDLSyncStart(w http.ResponseWriter, r *http.Request) {
 	if tallyGUID == "" {
 		tallyGUID = strings.TrimSpace(q.Get("company_guid"))
 	}
-	latest := s.latestTDLVersion(r.Context(), companyID)
-	blocked, reason := tdlver.Gate(have, latest)
+	latest, required := s.latestTDLVersion(r.Context(), companyID)
+	blocked, reason := tdlver.Gate(have, required)
 
 	var st tdlSettings
 	_ = s.Store.WithTenantTx(r.Context(), companyID, func(tx pgx.Tx) error {
@@ -555,6 +561,18 @@ func (s *Server) handleTDLInbound(w http.ResponseWriter, r *http.Request) {
 			snap[k] = v
 		}
 	}
+	// Switchable standard fields: the add-on always sends what it has, and only
+	// those the company switched on are kept (tally_fields.go).
+	fields := map[string]any{}
+	entity := map[string]string{"LEDGER": "CUSTOMER", "STOCK_ITEM": "ITEM"}[kind]
+	for _, d := range stdTallyFields {
+		if v := str("f_" + d.Key); v != "" && d.Entity == entity {
+			fields["std."+d.Entity+"."+d.Key] = v
+		}
+	}
+	if len(fields) > 0 {
+		snap["fields"] = fields
+	}
 	remote := str("txn_id")
 	if remote == "" {
 		remote = str("guid")
@@ -676,8 +694,9 @@ func (s *Server) handleTDLOverview(w http.ResponseWriter, r *http.Request, claim
 		s.internalError(w, r, err)
 		return
 	}
+	latest, _ := s.latestTDLVersion(r.Context(), claims.CompanyID)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"client": client, "settings": st, "latest_version": s.latestTDLVersion(r.Context(), claims.CompanyID), "runs": runs,
+		"client": client, "settings": st, "latest_version": latest, "runs": runs,
 	})
 }
 

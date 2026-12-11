@@ -44,7 +44,7 @@ func TestUnitExportParse(t *testing.T) {
 	if TallyYes(us[0].IsSimpleUnit) || TallyNumber(us[0].Conversion) != 12 || us[0].AdditionalUnits != "Box" {
 		t.Fatalf("bad compound unit %+v", us[0])
 	}
-	if !strings.Contains(BuildExportStockItemDeltaXML(0, "X"), "DENOMINATOR") {
+	if !strings.Contains(BuildExportStockItemDeltaXML(0, "X", ""), "DENOMINATOR") {
 		t.Fatal("item export must fetch unit fields")
 	}
 }

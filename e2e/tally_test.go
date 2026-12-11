@@ -25,9 +25,12 @@ type fakeTally struct {
 	guid      string
 	rejectFor string // vouchers for this customer get a Tally line error
 	tallyOnly string // a customer ledger only Tally has
+	item      string // an item only Tally has, with a custom field
 	next      int64
 	imports   []string
 }
+
+const fakeItemAlterID = 990002
 
 func (f *fakeTally) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(r.Body)
@@ -46,6 +49,21 @@ func (f *fakeTally) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f.next++
 		fmt.Fprintf(w, `<ENVELOPE><BODY><DATA><IMPORTRESULT><CREATED>1</CREATED><LASTVCHID>%d</LASTVCHID><REMOTEID>FAKE-%d</REMOTEID></IMPORTRESULT></DATA></BODY></ENVELOPE>`, 70000+f.next, 70000+f.next)
+	case strings.Contains(body, "<TYPE>StockItem</TYPE>") && f.item != "":
+		// Like Tally: only records changed since, and only fields asked for.
+		var from int64
+		if i := strings.Index(body, "$AlterID > "); i >= 0 {
+			fmt.Sscan(body[i+len("$AlterID > "):], &from)
+		}
+		rec := ""
+		if from < fakeItemAlterID {
+			udf := ""
+			if strings.Contains(body, "PRINTEDPRICE") || strings.Contains(body, "<NATIVEMETHOD>*") {
+				udf = "<UDF:PRINTEDPRICE.LIST DESC=\"`Printed Price`\" ISLIST=\"YES\" TYPE=\"Amount\" INDEX=\"7001\"><UDF:PRINTEDPRICE DESC=\"`Printed Price`\">125.00</UDF:PRINTEDPRICE></UDF:PRINTEDPRICE.LIST>"
+			}
+			rec = fmt.Sprintf(`<STOCKITEM><GUID>fake-item-1</GUID><ALTERID>%d</ALTERID><NAME>%s</NAME><PARENT>Finished Goods</PARENT><CATEGORY>&#4; Not Applicable</CATEGORY>%s</STOCKITEM>`, fakeItemAlterID, xmlEsc(f.item), udf)
+		}
+		fmt.Fprintf(w, `<ENVELOPE><BODY><DATA><COLLECTION>%s</COLLECTION></DATA></BODY></ENVELOPE>`, rec)
 	case strings.Contains(body, "OrderBeatDeltaLedgers") && f.tallyOnly != "":
 		fmt.Fprintf(w, `<ENVELOPE><BODY><DATA><COLLECTION><LEDGER><GUID>fake-ledger-1</GUID><ALTERID>90001</ALTERID><NAME>%s</NAME><PARENT>Sundry Debtors</PARENT><LEDGERPHONE>9800000001</LEDGERPHONE><CREDITLIMIT>50000</CREDITLIMIT><CLOSINGBALANCE>1250</CLOSINGBALANCE></LEDGER></COLLECTION></DATA></BODY></ENVELOPE>`, xmlEsc(f.tallyOnly))
 	default:
@@ -304,4 +322,145 @@ func TestTallyAddonProtocol(t *testing.T) {
 		}
 	}
 	t.Fatalf("the add-on never received order %s in three runs:\n  %s", txn, strings.Join(diag, "\n  "))
+}
+
+// TestTallyFieldsWithConnector switches a customer's own Tally field on, edits
+// it, and switches it off, with the real connector in between.
+func TestTallyFieldsWithConnector(t *testing.T) {
+	bin := os.Getenv("E2E_AGENT_BIN")
+	if bin == "" {
+		t.Skip("E2E_AGENT_BIN not set; run ./scripts/e2e.sh to include the real connector")
+	}
+	tn := w.A
+	admin := tn.admin()
+	ft := &fakeTally{company: "E2E A Distributors " + w.Run, guid: "E2E-GUID-" + w.Run, item: "E2E Field Tea " + w.Run}
+	tally := httptest.NewServer(ft)
+	defer tally.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin)
+	cmd.Env = append(os.Environ(),
+		"AGENT_DEV=1", "TALLY_HTTP_URL="+tally.URL, "CLOUD_API_URL="+apiURL, "COMPANY_ID="+tn.CompanyID,
+		"AGENT_LAN_TOKEN="+agentKey(t, tn), "TALLY_COMPANY_NAME="+ft.company, "TALLY_COMPANY_GUID="+ft.guid,
+		"TDL_INSTALL_DIR="+t.TempDir())
+	if logf, _ := os.Create(envOr("E2E_REPORT_DIR", "../.verify") + "/agent-lan-fields.log"); logf != nil {
+		defer logf.Close()
+		cmd.Stdout, cmd.Stderr = logf, logf
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start connector: %v", err)
+	}
+	item := func() map[string]any {
+		return findBy(items(t, ok(t, admin, "GET", "/v1/items?limit=200", nil)), "name", ft.item)
+	}
+	eventually(t, 60*time.Second, "Tally's item pulled in", func() string {
+		if item() == nil {
+			return "not in the item list"
+		}
+		return ""
+	})
+	// Find the custom field.
+	ok(t, admin, "POST", "/v1/tally/fields/discover", map[string]any{})
+	var field map[string]any
+	eventually(t, 60*time.Second, "custom field found", func() string {
+		var page struct {
+			Fields []map[string]any `json:"fields"`
+		}
+		ok(t, admin, "GET", "/v1/tally/fields", nil).decode(t, &page)
+		if field = findBy(page.Fields, "tally_name", "Printed Price"); field == nil {
+			return "not listed"
+		}
+		return ""
+	})
+	if !strings.Contains(fmt.Sprint(field["samples"]), "125") || str(field, "mode") != "OFF" {
+		t.Errorf("found field: %v", field)
+	}
+	// Switch it on as MRP. The item has not changed in Tally, so only a full
+	// re-read can bring the value.
+	path := "/v1/tally/fields/" + str(field, "id")
+	ok(t, admin, "PUT", path, map[string]any{"mode": "FROM_TALLY", "target": "mrp"})
+	eventually(t, 60*time.Second, "MRP read from the custom field", func() string {
+		if m := num(item(), "mrp"); !near(m, 125) {
+			return fmt.Sprintf("mrp %v", m)
+		}
+		return ""
+	})
+	// Both ways: an edit goes to Tally's custom field.
+	ok(t, admin, "PUT", path, map[string]any{"mode": "BOTH"})
+	ok(t, admin, "PATCH", "/v1/items/"+str(item(), "id"), map[string]any{"mrp": 130})
+	eventually(t, 60*time.Second, "edit sent to Tally", func() string {
+		if ft.importsContaining(`INDEX="7001"`) == 0 || ft.importsContaining(">130.00</UDF:PRINTEDPRICE>") == 0 {
+			return "no import with the custom field"
+		}
+		return ""
+	})
+	eventually(t, 30*time.Second, "item settled", func() string {
+		if s := str(item(), "tally_status"); s != "IN_TALLY" {
+			return s
+		}
+		return ""
+	})
+	// Off: an edit stays in OrderBeat.
+	ok(t, admin, "PUT", path, map[string]any{"mode": "OFF"})
+	ok(t, admin, "PATCH", "/v1/items/"+str(item(), "id"), map[string]any{"mrp": 140})
+	time.Sleep(22 * time.Second) // two sync cycles
+	if ft.importsContaining("140.00") != 0 {
+		t.Errorf("a switched-off field was sent to Tally")
+	}
+	if it := item(); !near(num(it, "mrp"), 140) || str(it, "tally_status") != "IN_TALLY" {
+		t.Errorf("after switching off: mrp %v, %v", it["mrp"], it["tally_status"])
+	}
+}
+
+// TestTallyFieldsAreSeparate: one company's fields never show in another's.
+func TestTallyFieldsAreSeparate(t *testing.T) {
+	name := "Only A " + w.Run
+	ok(t, w.A.admin(), "POST", "/v1/tally/fields", map[string]any{"entity": "CUSTOMER", "tally_name": name})
+	if !strings.Contains(string(ok(t, w.A.admin(), "GET", "/v1/tally/fields", nil).Body), name) {
+		t.Error("the field is not listed for its own company")
+	}
+	if strings.Contains(string(ok(t, w.B.admin(), "GET", "/v1/tally/fields", nil).Body), name) {
+		t.Error("another company sees the field")
+	}
+}
+
+// TestTallyAddonFields: the add-on's switchable fields are kept
+// only when switched on.
+func TestTallyAddonFields(t *testing.T) {
+	tn := w.B
+	key := agentKey(t, tn)
+	hdr := []string{"X-Workspace-Code", tn.Workspace, "X-OrderBeat-TDL-Version", "13.30.0"}
+	start, err := call("GET", "/v1/tdl/sync/start?trigger=E2E", key, nil, hdr...)
+	if err != nil || start.Status != 200 {
+		t.Fatalf("start: %v %s", err, start)
+	}
+	run := str(start.m(t), "run_id")
+	name := "E2E Addon Fields " + w.Run
+	send := func(alter string) {
+		t.Helper()
+		r, err := call("POST", "/v1/tdl/sync/runs/"+run+"/inbound", key, map[string]any{"kind": "LEDGER", "guid": "ADDON-F-" + w.Run, "alter_id": alter,
+			"name": name, "parent": "Sundry Debtors", "f_contact_person": "Asha", "f_email": "shop@example.com"}, hdr...)
+		if err != nil || r.Status != 200 || str(r.m(t), "ok") != "Yes" {
+			t.Fatalf("inbound: %v %s", err, r)
+		}
+	}
+	party := func() map[string]any {
+		return findBy(items(t, ok(t, tn.admin(), "GET", "/v1/parties?q=Addon%20Fields", nil)), "name", name)
+	}
+	send("600001")
+	if p := party(); p == nil || str(p, "contact_person") != "" {
+		t.Fatalf("contact taken while the field does not read from Tally: %v", p)
+	}
+	ok(t, tn.admin(), "PUT", "/v1/tally/fields/std.CUSTOMER.contact_person", map[string]any{"mode": "BOTH"})
+	st, _ := call("GET", "/v1/tdl/sync/start?trigger=E2E", key, nil, hdr...)
+	run = str(st.m(t), "run_id")
+	if num(st.m(t), "ledger_from") != 0 {
+		t.Errorf("the add-on is not sent back to read every customer: %v", st.m(t)["ledger_from"])
+	}
+	send("600001")
+	if p := party(); str(p, "contact_person") != "Asha" || str(p, "email") != "" {
+		t.Errorf("contact %q email %q", str(p, "contact_person"), str(p, "email"))
+	}
+	ok(t, tn.admin(), "PUT", "/v1/tally/fields/std.CUSTOMER.contact_person", map[string]any{"mode": "TO_TALLY"})
+	_, _ = call("POST", "/v1/tdl/sync/runs/"+run+"/finish", key, map[string]any{"alter_id": "600001"}, hdr...)
 }

@@ -11,7 +11,7 @@ Every minute (while a company is open in Tally):
 - **Checks OrderBeat** for a newer add-on version and for changed settings, and
   applies the settings at once (how often to sync, what to send, voucher types,
   ledger and stock groups to include).
-- **Version gate.** If OrderBeat has assigned a newer `.tcp` to the company, the add-on
+- **Version gate.** If OrderBeat has marked a newer `.tcp` as *required* for the company, the add-on
   stops syncing and shows *SYNC PAUSED* on its screen until an admin installs the new
   build. OrderBeat enforces this on its side too: an outdated add-on is not given a
   sync run.
@@ -53,11 +53,24 @@ Every *N* minutes (set in OrderBeat; default 5), or on **Sync Now**:
    asking for an update.
 2. Open **TallyPrime Developer**, load `tdl/orderbeat_sync.tdl`, then **Project → Build → Build TCP**.
 3. Super-Admin (`/admin?tab=tcp`): upload the `.tcp`, enter the same version, then
-   promote BETA → STABLE with a rollout %. Companies in the rollout see *SYNC PAUSED*
-   until their admin installs the new file (Gateway of Tally → F1 Help → TDLs & Add-ons).
+   promote BETA → STABLE with a rollout %. A new build is optional: older add-ons keep
+   syncing. Tick **Required** only when they must not; companies in the rollout then see
+   *SYNC PAUSED* until their admin installs the new file (Gateway of Tally → F1 Help →
+   TDLs & Add-ons).
 
 The LAN agent can also download verified builds (`agent-lan` polls
 `/v1/agent/tdl/latest` and checks the SHA-256 and Ed25519 signature).
+
+## Fields that can be switched on and off
+
+One `.tcp` serves every company. The add-on always sends a fixed list of extra details
+(contact, email, PIN, PAN, credit period, stock category), and OrderBeat keeps the ones
+the company switched on under **Tally fields**. So switching one needs no new `.tcp`.
+
+A company's own custom fields (UDFs), MRP and part numbers are read by the LAN connector
+only. Whether the add-on can do custom fields depends on whether TDL can read a field
+whose name arrives from a server: `tests/custom_field_test.tdl` finds out. **Run it
+first**: load it in TallyPrime Developer, follow the notes at its top.
 
 ## Server endpoints (agent token + `X-Workspace-Code` (or `X-Company-ID`) + `X-OrderBeat-TDL-Version`)
 

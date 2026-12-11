@@ -47,6 +47,8 @@ export interface Party {
   credit_days?: number;
   tally_status?: TallyStatus;
   tally_error?: string;
+  /** The company's own Tally fields that are switched on. */
+  extra_fields?: { id: string; label: string; value: string }[];
 }
 
 /** Where a customer or item stands with Tally. */
@@ -73,6 +75,8 @@ export interface StockItem {
   reorder_level?: number | null;
   tally_status?: TallyStatus;
   tally_error?: string;
+  /** The company's own Tally fields that are switched on. */
+  extra_fields?: { id: string; label: string; value: string }[];
 }
 
 export interface StockBatch {

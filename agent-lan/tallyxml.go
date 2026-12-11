@@ -84,14 +84,15 @@ type TallyDeltaVoucher struct {
 }
 
 type TallyDeltaLedger struct {
-	GUID           string  `xml:"GUID"`
-	AlterID        int64   `xml:"ALTERID"`
-	Name           string  `xml:"NAME"`
-	Parent         string  `xml:"PARENT"`
-	Phone          string  `xml:"LEDGERPHONE"`
-	GSTIN          string  `xml:"PARTYGSTIN"`
-	CreditLimit    float64 `xml:"CREDITLIMIT"`
-	ClosingBalance float64 `xml:"CLOSINGBALANCE"`
+	GUID           string    `xml:"GUID"`
+	AlterID        int64     `xml:"ALTERID"`
+	Name           string    `xml:"NAME"`
+	Parent         string    `xml:"PARENT"`
+	Phone          string    `xml:"LEDGERPHONE"`
+	GSTIN          string    `xml:"PARTYGSTIN"`
+	CreditLimit    float64   `xml:"CREDITLIMIT"`
+	ClosingBalance float64   `xml:"CLOSINGBALANCE"`
+	Rest           []xmlNode `xml:",any"` // everything else: the switched-on fields
 }
 
 type TallyDeltaItem struct {
@@ -105,10 +106,11 @@ type TallyDeltaItem struct {
 	StandardCost  float64 `xml:"STANDARDCOST"`
 	// Unit fields. Tally renders numbers with padding/units (" 12", "12 Pcs"),
 	// so they are kept as strings and parsed with TallyNumber.
-	BaseUnits       string `xml:"BASEUNITS"`
-	AdditionalUnits string `xml:"ADDITIONALUNITS"`
-	Denominator     string `xml:"DENOMINATOR"`
-	Conversion      string `xml:"CONVERSION"`
+	BaseUnits       string    `xml:"BASEUNITS"`
+	AdditionalUnits string    `xml:"ADDITIONALUNITS"`
+	Rest            []xmlNode `xml:",any"` // everything else: the switched-on fields
+	Denominator     string    `xml:"DENOMINATOR"`
+	Conversion      string    `xml:"CONVERSION"`
 }
 
 // TallyDeltaUnit is a Unit of Measure master (simple or compound).
@@ -153,7 +155,7 @@ func ParseTallyExportResponse(raw []byte) ([]TallyDeltaVoucher, error) {
 	return env.Vouchers, nil
 }
 
-func BuildExportLedgerDeltaXML(fromAlterID int64, companyName string) string {
+func BuildExportLedgerDeltaXML(fromAlterID int64, companyName, extraFetch string) string {
 	if companyName == "" {
 		companyName = "Acme Distribution Pvt Ltd"
 	}
@@ -162,10 +164,10 @@ func BuildExportLedgerDeltaXML(fromAlterID int64, companyName string) string {
   <BODY>
     <DESC>
       <STATICVARIABLES><SVCURRENTCOMPANY>%s</SVCURRENTCOMPANY><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT></STATICVARIABLES>
-      <TDL><TDLMESSAGE><COLLECTION NAME="OrderBeatDeltaLedgers"><TYPE>Ledger</TYPE><FETCH>GUID,ALTERID,NAME,PARENT,LEDGERPHONE,PARTYGSTIN,CREDITLIMIT,CLOSINGBALANCE</FETCH><FILTER>AlterFilter</FILTER></COLLECTION><SYSTEM TYPE="Formula" NAME="AlterFilter">$AlterID > %d</SYSTEM></TDLMESSAGE></TDL>
+      <TDL><TDLMESSAGE><COLLECTION NAME="OrderBeatDeltaLedgers"><TYPE>Ledger</TYPE><FETCH>GUID,ALTERID,NAME,PARENT,LEDGERPHONE,PARTYGSTIN,CREDITLIMIT,CLOSINGBALANCE%s</FETCH><FILTER>AlterFilter</FILTER></COLLECTION><SYSTEM TYPE="Formula" NAME="AlterFilter">$AlterID > %d</SYSTEM></TDLMESSAGE></TDL>
     </DESC>
   </BODY>
-</ENVELOPE>`, html.EscapeString(companyName), fromAlterID)
+</ENVELOPE>`, html.EscapeString(companyName), extraFetch, fromAlterID)
 }
 
 func ParseTallyLedgerExportResponse(raw []byte) ([]TallyDeltaLedger, error) {
@@ -178,7 +180,7 @@ func ParseTallyLedgerExportResponse(raw []byte) ([]TallyDeltaLedger, error) {
 	return env.Ledgers, nil
 }
 
-func BuildExportStockItemDeltaXML(fromAlterID int64, companyName string) string {
+func BuildExportStockItemDeltaXML(fromAlterID int64, companyName, extraFetch string) string {
 	if companyName == "" {
 		companyName = "Acme Distribution Pvt Ltd"
 	}
@@ -187,10 +189,10 @@ func BuildExportStockItemDeltaXML(fromAlterID int64, companyName string) string 
   <BODY>
     <DESC>
       <STATICVARIABLES><SVCURRENTCOMPANY>%s</SVCURRENTCOMPANY><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT></STATICVARIABLES>
-      <TDL><TDLMESSAGE><COLLECTION NAME="OrderBeatDeltaItems"><TYPE>StockItem</TYPE><FETCH>GUID,ALTERID,NAME,PARENT,HSNCODE,GSTRATE,STANDARDPRICE,STANDARDCOST,BASEUNITS,ADDITIONALUNITS,DENOMINATOR,CONVERSION</FETCH><FILTER>AlterFilter</FILTER></COLLECTION><SYSTEM TYPE="Formula" NAME="AlterFilter">$AlterID > %d</SYSTEM></TDLMESSAGE></TDL>
+      <TDL><TDLMESSAGE><COLLECTION NAME="OrderBeatDeltaItems"><TYPE>StockItem</TYPE><FETCH>GUID,ALTERID,NAME,PARENT,HSNCODE,GSTRATE,STANDARDPRICE,STANDARDCOST,BASEUNITS,ADDITIONALUNITS,DENOMINATOR,CONVERSION%s</FETCH><FILTER>AlterFilter</FILTER></COLLECTION><SYSTEM TYPE="Formula" NAME="AlterFilter">$AlterID > %d</SYSTEM></TDLMESSAGE></TDL>
     </DESC>
   </BODY>
-</ENVELOPE>`, html.EscapeString(companyName), fromAlterID)
+</ENVELOPE>`, html.EscapeString(companyName), extraFetch, fromAlterID)
 }
 
 // BuildExportUnitXML fetches all Unit masters. Units are few, so the full

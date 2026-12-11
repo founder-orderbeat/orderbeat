@@ -2,8 +2,8 @@ package httpapi
 
 import (
 	"context"
-	"errors"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -189,7 +189,12 @@ func (s *Server) handleAgentSyncConfig(w http.ResponseWriter, r *http.Request) {
 	var legalName, wsCode, tallyGUID, compGSTIN, stateCode, preset string
 	var rulesRaw, ledgerRaw json.RawMessage
 	var historyImport map[string]string
+	var fieldCfg map[string]any
 	err := s.Store.WithTenantTx(r.Context(), companyID, func(tx pgx.Tx) error {
+		var fErr error
+		if fieldCfg, fErr = agentFieldConfig(r.Context(), tx); fErr != nil {
+			return fErr
+		}
 		historyImport = historyImportRequest(r.Context(), tx, companyID)
 		_ = tx.QueryRow(r.Context(), `
 			SELECT legal_name, COALESCE(workspace_code, code), COALESCE(tally_company_guid, ''),
@@ -237,23 +242,25 @@ func (s *Server) handleAgentSyncConfig(w http.ResponseWriter, r *http.Request) {
 	allVch = append(allVch, includedGroups["receiptVch"]...)
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"company_id":                  companyID,
-		"legal_name":                  legalName,
-		"workspace_code":              wsCode,
-		"tally_company_guid":          tallyGUID,
-		"company_gstin":               compGSTIN,
-		"state_code":                  stateCode,
-		"conflict_preset":             preset,
-		"conflict_priority_rules":     rulesRaw,
-		"ledger_mappings":             ledgerMap,
-		"voucher_mappings":            voucherMappings,
-		"included_groups":             includedGroups,
-		"included_voucher_types_csv":  strings.Join(allVch, ","),
-		"included_ledger_groups_csv":  strings.Join(includedGroups["ledger"], ","),
-		"included_stock_groups_csv":   strings.Join(includedGroups["stock"], ","),
-		"included_godowns_csv":        strings.Join(includedGroups["godown"], ","),
+		"company_id":                 companyID,
+		"legal_name":                 legalName,
+		"workspace_code":             wsCode,
+		"tally_company_guid":         tallyGUID,
+		"company_gstin":              compGSTIN,
+		"state_code":                 stateCode,
+		"conflict_preset":            preset,
+		"conflict_priority_rules":    rulesRaw,
+		"ledger_mappings":            ledgerMap,
+		"voucher_mappings":           voucherMappings,
+		"included_groups":            includedGroups,
+		"included_voucher_types_csv": strings.Join(allVch, ","),
+		"included_ledger_groups_csv": strings.Join(includedGroups["ledger"], ","),
+		"included_stock_groups_csv":  strings.Join(includedGroups["stock"], ","),
+		"included_godowns_csv":       strings.Join(includedGroups["godown"], ","),
 		// Set when an admin asked for past sales invoices to be read from Tally.
 		"history_import": historyImport,
+		// Switchable fields to read, and work asked for on the Tally Fields page.
+		"tally_fields": fieldCfg,
 	})
 }
 
@@ -299,7 +306,7 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 		SGSTAmount float64 `json:"sgst_amount"`
 		IGSTAmount float64 `json:"igst_amount"`
 		LineTotal  float64 `json:"line_total"`
-		itemID string
+		itemID     string
 		lineUnits
 	}
 	type outboxItem struct {
@@ -618,6 +625,15 @@ func applySyncDelta(ctx context.Context, tx pgx.Tx, companyID string, policy map
 	if err != nil || resOut.Quarantined {
 		// Freeze stream watermark at previous AlterID when an item quarantines or errors
 		return resOut, err
+	}
+	if sent, ok := in.TallySnapshot["fields"].(map[string]any); ok && resOut.EntityID != "" {
+		table := map[string]string{"LEDGER_PARTY": "parties", "STOCK_ITEM": "stock_items"}[strings.ToUpper(in.StreamName)]
+		if table != "" {
+			strict := streamPolicyRule(policy, in.StreamName) == "QUARANTINE_COLLISION"
+			if err := applyTallyFieldValues(ctx, tx, companyID, table, resOut.EntityID, sent, strict, in.TallyAlterID); err != nil {
+				return resOut, err
+			}
+		}
 	}
 	if _, wmErr := tx.Exec(ctx, `
 		INSERT INTO sync_stream_watermarks (company_id, stream_name, last_alter_id, filter_hash, updated_at)
@@ -1421,26 +1437,26 @@ func (s *Server) handleAdminPolicies(w http.ResponseWriter, r *http.Request, cla
 			return
 		}
 		var in struct {
-			GeofenceRadiusM        int            `json:"geofence_radius_m"`
-			EnforceGeofenceBlock   bool           `json:"enforce_geofence_block"`
-			RequireShopClosedPhoto bool           `json:"require_shop_closed_photo"`
+			GeofenceRadiusM        int  `json:"geofence_radius_m"`
+			EnforceGeofenceBlock   bool `json:"enforce_geofence_block"`
+			RequireShopClosedPhoto bool `json:"require_shop_closed_photo"`
 			// Rep-created customers wait for approval before going to Tally. Optional:
 			// left unchanged when not sent.
-			RequireCustomerApproval *bool `json:"require_customer_approval"`
-			WALRetentionHours      int            `json:"wal_retention_hours"`
-			ConflictPreset         string         `json:"conflict_preset"`
-			ConflictPriorityRules  map[string]any `json:"conflict_priority_rules"`
-			LedgerMappings         map[string]any `json:"ledger_mappings"`
-			VoucherMappings        any            `json:"voucher_mappings"`
-			IncludedGroups         any            `json:"included_groups"`
-			TallyCompanyGUID       *string        `json:"tally_company_guid"`
-			LegalName              *string        `json:"legal_name"`
-			CompanyGSTIN           *string        `json:"company_gstin"`
-			CompanyAddress         *string        `json:"company_address"`
-			StateCode              *string        `json:"state_code"`
-			LogoURL                *string        `json:"logo_url"`
-			BrandColor             *string        `json:"brand_color"`
-			BrandTagline           *string        `json:"brand_tagline"`
+			RequireCustomerApproval *bool          `json:"require_customer_approval"`
+			WALRetentionHours       int            `json:"wal_retention_hours"`
+			ConflictPreset          string         `json:"conflict_preset"`
+			ConflictPriorityRules   map[string]any `json:"conflict_priority_rules"`
+			LedgerMappings          map[string]any `json:"ledger_mappings"`
+			VoucherMappings         any            `json:"voucher_mappings"`
+			IncludedGroups          any            `json:"included_groups"`
+			TallyCompanyGUID        *string        `json:"tally_company_guid"`
+			LegalName               *string        `json:"legal_name"`
+			CompanyGSTIN            *string        `json:"company_gstin"`
+			CompanyAddress          *string        `json:"company_address"`
+			StateCode               *string        `json:"state_code"`
+			LogoURL                 *string        `json:"logo_url"`
+			BrandColor              *string        `json:"brand_color"`
+			BrandTagline            *string        `json:"brand_tagline"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid json")

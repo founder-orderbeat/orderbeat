@@ -12,8 +12,8 @@
 ;;   2. orders and receipts, with their item lines and ledger entries
 ;;   3. customers, items and sales orders changed in Tally, back to OrderBeat
 ;; Each record's result (synced / failed with Tally's reason) is sent back to
-;; OrderBeat, and a run summary at the end. If OrderBeat has assigned a newer
-;; add-on version, nothing syncs until an admin installs it.
+;; OrderBeat, and a run summary at the end. If OrderBeat marks a newer add-on
+;; version as required, nothing syncs until an admin installs it.
 ;;
 ;; BEFORE BUILDING A RELEASE: set OBTDLVersion below to the version you will
 ;; enter when uploading the .tcp in Super-Admin. OrderBeat compares the two.
@@ -23,19 +23,23 @@
 ;; ============================================================================
 
 [System: Formula]
-    OBTDLVersion : "13.29.0"
+    OBTDLVersion : "13.30.0"
 
 ;; ----------------------------------------------------------------------------
 ;; Company-level settings stored in Tally (entered once per company)
 ;; ----------------------------------------------------------------------------
+;; The numbers must differ from every other TDL the company uses: Tally stores a
+;; custom field by number, so a clash would mix up two fields' data. High, odd
+;; numbers make that unlikely. NEVER change them once a customer has installed
+;; the add-on, or its saved settings and voucher references are lost.
 [System: UDF]
-    OrderBeatSyncTxnID   : String   : 4001
-    OrderBeatOrigin      : String   : 4002
-    OrderBeatAlterID     : Number   : 4003
-    OrderBeatWSCode      : String   : 4004
-    OrderBeatCloudURL    : String   : 4005
-    OrderBeatAgentToken  : String   : 4006
-    OrderBeatCompanyID   : String   : 4007
+    OrderBeatSyncTxnID   : String   : 48171
+    OrderBeatOrigin      : String   : 48172
+    OrderBeatAlterID     : Number   : 48173
+    OrderBeatWSCode      : String   : 48174
+    OrderBeatCloudURL    : String   : 48175
+    OrderBeatAgentToken  : String   : 48176
+    OrderBeatCompanyID   : String   : 48177
 
 ;; ----------------------------------------------------------------------------
 ;; Variables. Settings pulled from OrderBeat persist across Tally restarts.
@@ -294,6 +298,18 @@
     Type : String
 [Variable: OBInConversion]
     Type : String
+[Variable: OBInFContact]
+    Type : String
+[Variable: OBInFEmail]
+    Type : String
+[Variable: OBInFPincode]
+    Type : String
+[Variable: OBInFPAN]
+    Type : String
+[Variable: OBInFCreditDays]
+    Type : String
+[Variable: OBInFBrand]
+    Type : String
 [Variable: OBInVchType]
     Type : String
 [Variable: OBInVchNumber]
@@ -397,6 +413,12 @@
     OBInAltUnits      : ""
     OBInDenominator   : ""
     OBInConversion    : ""
+    OBInFContact      : ""
+    OBInFEmail        : ""
+    OBInFPincode      : ""
+    OBInFPAN          : ""
+    OBInFCreditDays   : ""
+    OBInFBrand        : ""
     OBInVchType       : ""
     OBInVchNumber     : ""
     OBInAmount        : ""
@@ -1098,7 +1120,7 @@
     Line : OBInboundPayloadLine
 
 [Line: OBInboundPayloadLine]
-    Fields : OBIP Kind, OBIP GUID, OBIP Alter, OBIP Name, OBIP Parent, OBIP Phone, OBIP GSTIN, OBIP State, OBIP Credit, OBIP Closing, OBIP HSN, OBIP Base, OBIP Alt, OBIP Den, OBIP Conv, OBIP VType, OBIP VNum, OBIP Amount, OBIP Date, OBIP Party, OBIP Txn
+    Fields : OBIP Kind, OBIP GUID, OBIP Alter, OBIP Name, OBIP Parent, OBIP Phone, OBIP GSTIN, OBIP State, OBIP Credit, OBIP Closing, OBIP HSN, OBIP Base, OBIP Alt, OBIP Den, OBIP Conv, OBIP VType, OBIP VNum, OBIP Amount, OBIP Date, OBIP Party, OBIP Txn, OBIP FContact, OBIP FEmail, OBIP FPincode, OBIP FPAN, OBIP FCreditDays, OBIP FBrand
 
 [Field: OBIP Kind]
     Set as  : ##OBInKind
@@ -1163,6 +1185,26 @@
 [Field: OBIP Txn]
     Set as  : ##OBInTxn
     JSONTag : "txn_id"
+;; Switchable fields (Tally fields page in OrderBeat). Always sent; OrderBeat
+;; keeps only those the company switched on, so switching needs no new .tcp.
+[Field: OBIP FContact]
+    Set as  : ##OBInFContact
+    JSONTag : "f_contact_person"
+[Field: OBIP FEmail]
+    Set as  : ##OBInFEmail
+    JSONTag : "f_email"
+[Field: OBIP FPincode]
+    Set as  : ##OBInFPincode
+    JSONTag : "f_pincode"
+[Field: OBIP FPAN]
+    Set as  : ##OBInFPAN
+    JSONTag : "f_pan"
+[Field: OBIP FCreditDays]
+    Set as  : ##OBInFCreditDays
+    JSONTag : "f_credit_days"
+[Field: OBIP FBrand]
+    Set as  : ##OBInFBrand
+    JSONTag : "f_brand"
 
 [Function: OBClearInbound]
     Parameter : pKind : String
@@ -1187,6 +1229,12 @@
     19 : Set : OBInDate        : ""
     20 : Set : OBInParty       : ""
     21 : Set : OBInTxn         : ""
+    22 : Set : OBInFContact    : ""
+    23 : Set : OBInFEmail      : ""
+    24 : Set : OBInFPincode    : ""
+    25 : Set : OBInFPAN        : ""
+    26 : Set : OBInFCreditDays : ""
+    27 : Set : OBInFBrand      : ""
 
 ;; Sends the current OBIn* record; stops the pull if OrderBeat halts.
 [Function: OBPostInbound]
@@ -1203,7 +1251,7 @@
 
 [Collection: OBTallyLedgers]
     Type   : Ledger
-    Fetch  : Name, Parent, GUID, AlterID, LedgerMobile, PartyGSTIN, LedStateName, CreditLimit, ClosingBalance
+    Fetch  : Name, Parent, GUID, AlterID, LedgerMobile, PartyGSTIN, LedStateName, CreditLimit, ClosingBalance, LedgerContact, Email, Pincode, IncomeTaxNumber, BillCreditPeriod
     Filter : OBLedgerAfter, OB Ledger Group Filter
     Sort   : Default : $AlterID
 
@@ -1222,13 +1270,18 @@
     12 :       Set  : OBInState       : $LedStateName
     13 :       Set  : OBInCreditLimit : $$String:$CreditLimit
     14 :       Set  : OBInClosing     : $$String:$ClosingBalance
-    15 :       Call : OBPostInbound
-    16 :    End If
-    17 : End Walk
+    15 :       Set  : OBInFContact    : $LedgerContact
+    16 :       Set  : OBInFEmail      : $Email
+    17 :       Set  : OBInFPincode    : $Pincode
+    18 :       Set  : OBInFPAN        : $IncomeTaxNumber
+    19 :       Set  : OBInFCreditDays : $$String:$BillCreditPeriod
+    20 :       Call : OBPostInbound
+    21 :    End If
+    22 : End Walk
 
 [Collection: OBTallyItems]
     Type   : Stock Item
-    Fetch  : Name, Parent, GUID, AlterID, BaseUnits, AdditionalUnits, Denominator, Conversion, HSNCode, ClosingBalance
+    Fetch  : Name, Parent, GUID, AlterID, BaseUnits, AdditionalUnits, Denominator, Conversion, HSNCode, ClosingBalance, Category
     Filter : OBItemAfter, OB Stock Group Filter
     Sort   : Default : $AlterID
 
@@ -1247,9 +1300,10 @@
     12 :       Set  : OBInDenominator : $$String:$Denominator
     13 :       Set  : OBInConversion  : $$String:$Conversion
     14 :       Set  : OBInHSN         : $HSNCode
-    15 :       Call : OBPostInbound
-    16 :    End If
-    17 : End Walk
+    15 :       Set  : OBInFBrand      : $Category
+    16 :       Call : OBPostInbound
+    17 :    End If
+    18 : End Walk
 
 ;; Sales orders entered or edited in Tally (ours come back too, so OrderBeat
 ;; sees edits made to them in Tally; their reference links them).

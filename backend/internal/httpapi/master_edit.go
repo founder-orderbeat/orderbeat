@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -30,8 +31,12 @@ func editMaster(ctx context.Context, tx pgx.Tx, table, id string, changes map[st
 			return false, errDuplicateName
 		}
 	}
+	fields, err := mergeFieldsFor(ctx, tx, table)
+	if err != nil {
+		return false, err
+	}
 	any := false
-	for _, f := range masterFieldsFor(table) {
+	for _, f := range fields {
 		v, ok := changes[f.Name]
 		if !ok {
 			continue
@@ -42,7 +47,7 @@ func editMaster(ctx context.Context, tx pgx.Tx, table, id string, changes map[st
 		}
 		any = true
 		row.Values[f.Name] = v
-		if base, known := row.Baseline[f.Name]; known && base == v {
+		if base, known := row.Baseline[f.Name]; f.NoPush || (known && base == v) {
 			delete(row.AppChanged, f.Name)
 		} else {
 			row.AppChanged[f.Name] = true
@@ -106,6 +111,14 @@ func (s *Server) handleUpdateParty(w http.ResponseWriter, r *http.Request, claim
 		writeError(w, http.StatusBadRequest, "name cannot be empty")
 		return
 	}
+	if _, ok := in["extra_fields"]; ok && !backOffice {
+		writeError(w, http.StatusForbidden, "only the office can change extra fields")
+		return
+	}
+	if err := extraFieldChanges(in, changes); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if err := cleanPartyChanges(changes); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -135,6 +148,9 @@ func (s *Server) handleUpdateParty(w http.ResponseWriter, r *http.Request, claim
 		writeError(w, http.StatusBadRequest, "credit days must be between 0 and 365")
 		return
 	}
+	if local.CreditDays != nil {
+		changes["credit_days"] = strconv.Itoa(*local.CreditDays)
+	}
 	if local.AltPhone != nil {
 		v := clip(*local.AltPhone, 20)
 		local.AltPhone = &v
@@ -144,7 +160,10 @@ func (s *Server) handleUpdateParty(w http.ResponseWriter, r *http.Request, claim
 		if _, err := s.ensureWritableCompany(r, tx, claims.CompanyID); err != nil {
 			return err
 		}
-		// OrderBeat-only fields (beat, GPS) never go to Tally.
+		if _, err := editMaster(r.Context(), tx, "parties", id, changes); err != nil {
+			return err
+		}
+		// Fields that go to Tally only if switched on (Tally Fields), or never.
 		if _, err := tx.Exec(r.Context(), `
 			UPDATE parties SET
 				city_name = COALESCE($2, city_name), area_name = COALESCE($3, area_name),
@@ -160,9 +179,6 @@ func (s *Server) handleUpdateParty(w http.ResponseWriter, r *http.Request, claim
 			WHERE id = $1
 		`, id, local.CityName, local.AreaName, local.StateCode, local.GeoLat, local.GeoLng, local.GeoRadiusM, local.PriceList, local.ShopType,
 			local.OwnerGroup, local.CreditHold, local.HoldNote, local.AltPhone, local.CreditDays); err != nil {
-			return err
-		}
-		if _, err := editMaster(r.Context(), tx, "parties", id, changes); err != nil {
 			return err
 		}
 		if err := settlePartyGST(r.Context(), tx, id, changes); err != nil {
@@ -205,12 +221,29 @@ func (s *Server) handleUpdateItem(w http.ResponseWriter, r *http.Request, claims
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// Kept in step with Tally when the company has switched them on.
+	if extra.MRP != nil {
+		changes["mrp"] = normField(masterField{Numeric: true}, *extra.MRP)
+	}
+	if extra.Brand != nil {
+		changes["brand"] = *extra.Brand
+	}
+	if extra.Barcode != nil {
+		changes["barcode"] = *extra.Barcode
+	}
+	if err := extraFieldChanges(in, changes); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	var status string
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		if _, err := s.ensureWritableCompany(r, tx, claims.CompanyID); err != nil {
 			return err
 		}
-		// OrderBeat-only fields; an empty barcode or brand clears it.
+		if _, err := editMaster(r.Context(), tx, "stock_items", id, changes); err != nil {
+			return err
+		}
+		// Fields that go to Tally only if switched on; an empty barcode or brand clears it.
 		if _, err := tx.Exec(r.Context(), `
 			UPDATE stock_items SET
 				mrp = COALESCE($2, mrp), cost_rate = COALESCE($3, cost_rate),
@@ -219,9 +252,6 @@ func (s *Server) handleUpdateItem(w http.ResponseWriter, r *http.Request, claims
 				reorder_level = COALESCE($6, reorder_level)
 			WHERE id = $1
 		`, id, extra.MRP, extra.CostRate, extra.Barcode, extra.Brand, extra.ReorderLevel); err != nil {
-			return err
-		}
-		if _, err := editMaster(r.Context(), tx, "stock_items", id, changes); err != nil {
 			return err
 		}
 		if err := tx.QueryRow(r.Context(), `SELECT tally_status FROM stock_items WHERE id = $1`, id).Scan(&status); err != nil {

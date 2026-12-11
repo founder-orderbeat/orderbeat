@@ -68,6 +68,8 @@ type outboxMaster struct {
 	// Compound units to create, innermost first, for items with three or more
 	// units; BaseUnit is then the outermost one ("Case of 12 Box of 12 Pcs").
 	CompoundUnits []units.TallyUnit `json:"compound_units,omitempty"`
+	// Custom Tally fields (UDFs) to write; see tally_fields.go.
+	Fields []outboxTallyField `json:"fields,omitempty"`
 }
 
 // loadPendingMasters returns masters waiting for Tally: customers first, then
@@ -173,7 +175,7 @@ func loadPendingMasters(ctx context.Context, tx pgx.Tx, companyID string) ([]out
 		}
 		out = append(out, m)
 	}
-	return out, nil
+	return out, addOutgoingFields(ctx, tx, out)
 }
 
 func masterAction(tallyName string) string {

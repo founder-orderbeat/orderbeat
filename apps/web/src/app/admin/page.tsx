@@ -424,6 +424,7 @@ interface TCPBuild {
   release_notes: string;
   channel: string;
   rollout_percent: number;
+  required: boolean;
   created_at: string;
 }
 
@@ -3738,6 +3739,7 @@ function AdminConsolePageInner() {
                         <th className="pb-2 pr-3 text-right">Size</th>
                         <th className="pb-2 pr-3">Channel</th>
                         <th className="pb-2 pr-3">Rollout %</th>
+                        <th className="pb-2 pr-3" title="Older add-ons stop syncing until this one is installed">Required</th>
                         <th className="pb-2">Actions</th>
                       </tr>
                     </thead>
@@ -3767,6 +3769,14 @@ function AdminConsolePageInner() {
                                 if (v !== b.rollout_percent) void superCall(`/v1/super-admin/tcp-builds/${b.id}/rollout`, "POST", { rollout_percent: v }, `${b.version} rollout set to ${v}%.`);
                               }}
                               className="w-16 rounded border border-slate-300 px-1.5 py-0.5 disabled:bg-slate-50"
+                            />
+                          </td>
+                          <td className="py-1.5 pr-3">
+                            <input
+                              type="checkbox"
+                              aria-label={`Version ${b.version} is required`}
+                              checked={b.required}
+                              onChange={(e) => void superCall(`/v1/super-admin/tcp-builds/${b.id}/rollout`, "POST", { required: e.target.checked }, e.target.checked ? `${b.version} is required: older add-ons pause until it is installed.` : `${b.version} is optional.`)}
                             />
                           </td>
                           <td className="py-1.5">

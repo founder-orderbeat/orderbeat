@@ -49,16 +49,16 @@ func parts(v string) []int {
 	return out
 }
 
-// Gate decides whether an add-on at version have may sync when latest is the
-// newest build assigned to the company ("" when none is assigned). It returns
-// a reason to show in Tally when sync must wait for an upgrade.
-func Gate(have, latest string) (blocked bool, reason string) {
-	have, latest = strings.TrimSpace(have), strings.TrimSpace(latest)
+// Gate decides whether an add-on at version have may sync when required is the
+// newest build the company must have ("" when none is; a newer optional build
+// never stops sync). It returns a reason to show in Tally when sync must wait.
+func Gate(have, required string) (blocked bool, reason string) {
+	have, required = strings.TrimSpace(have), strings.TrimSpace(required)
 	if have == "" {
 		return true, "This OrderBeat add-on does not report its version. Ask your admin to install the latest OrderBeat .tcp."
 	}
-	if latest != "" && Compare(have, latest) < 0 {
-		return true, "OrderBeat add-on v" + latest + " is available and this Tally has v" + have + ". Sync is paused until your admin installs the new .tcp."
+	if required != "" && Compare(have, required) < 0 {
+		return true, "OrderBeat add-on v" + required + " is needed and this Tally has v" + have + ". Sync is paused until your admin installs the new .tcp."
 	}
 	return false, ""
 }

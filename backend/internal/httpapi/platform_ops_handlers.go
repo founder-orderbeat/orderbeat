@@ -907,13 +907,14 @@ type tcpBuildDTO struct {
 	ReleaseNotes   string `json:"release_notes"`
 	Channel        string `json:"channel"`
 	RolloutPercent int    `json:"rollout_percent"`
+	Required       bool   `json:"required"` // older add-ons must not sync
 	CreatedAt      string `json:"created_at"`
 }
 
-const tcpCols = `id::text, version, sha256_hex, size_bytes, signature_b64, release_notes, channel, rollout_percent, created_at::text`
+const tcpCols = `id::text, version, sha256_hex, size_bytes, signature_b64, release_notes, channel, rollout_percent, required, created_at::text`
 
 func scanTCP(row pgx.Row, b *tcpBuildDTO) error {
-	return row.Scan(&b.ID, &b.Version, &b.SHA256Hex, &b.SizeBytes, &b.SignatureB64, &b.ReleaseNotes, &b.Channel, &b.RolloutPercent, &b.CreatedAt)
+	return row.Scan(&b.ID, &b.Version, &b.SHA256Hex, &b.SizeBytes, &b.SignatureB64, &b.ReleaseNotes, &b.Channel, &b.RolloutPercent, &b.Required, &b.CreatedAt)
 }
 
 // tcpSigningMessage is the exact byte string the Ed25519 signature covers.
@@ -948,6 +949,7 @@ func (s *Server) handleSuperAdminTCPBuilds(w http.ResponseWriter, r *http.Reques
 			Version      string `json:"version"`
 			ReleaseNotes string `json:"release_notes"`
 			ArtifactB64  string `json:"artifact_b64"`
+			Required     bool   `json:"required"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid json or artifact too large")
@@ -964,9 +966,9 @@ func (s *Server) handleSuperAdminTCPBuilds(w http.ResponseWriter, r *http.Reques
 		sig := base64.StdEncoding.EncodeToString(ed25519.Sign(s.LicensePrivKey, tcpSigningMessage(in.Version, shaHex)))
 		var b tcpBuildDTO
 		if err := scanTCP(s.Store.Pool.QueryRow(r.Context(), `
-			INSERT INTO tcp_builds (version, sha256_hex, size_bytes, signature_b64, release_notes, artifact, signed_by)
-			VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING `+tcpCols,
-			in.Version, shaHex, len(artifact), sig, strings.TrimSpace(in.ReleaseNotes), artifact, claims.UserID), &b); err != nil {
+			INSERT INTO tcp_builds (version, sha256_hex, size_bytes, signature_b64, release_notes, artifact, signed_by, required)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING `+tcpCols,
+			in.Version, shaHex, len(artifact), sig, strings.TrimSpace(in.ReleaseNotes), artifact, claims.UserID, in.Required), &b); err != nil {
 			writeError(w, http.StatusBadRequest, "version already exists")
 			return
 		}
@@ -1010,6 +1012,7 @@ func (s *Server) handleSuperAdminTCPRollout(w http.ResponseWriter, r *http.Reque
 	var in struct {
 		Channel        string `json:"channel"`
 		RolloutPercent *int   `json:"rollout_percent"`
+		Required       *bool  `json:"required"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -1026,8 +1029,8 @@ func (s *Server) handleSuperAdminTCPRollout(w http.ResponseWriter, r *http.Reque
 	}
 	var b tcpBuildDTO
 	if err := scanTCP(s.Store.Pool.QueryRow(r.Context(), `
-		UPDATE tcp_builds SET channel = COALESCE(NULLIF($2,''), channel), rollout_percent = COALESCE($3, rollout_percent), updated_at = NOW()
-		WHERE id = $1 RETURNING `+tcpCols, r.PathValue("id"), in.Channel, in.RolloutPercent), &b); err != nil {
+		UPDATE tcp_builds SET channel = COALESCE(NULLIF($2,''), channel), rollout_percent = COALESCE($3, rollout_percent), required = COALESCE($4, required), updated_at = NOW()
+		WHERE id = $1 RETURNING `+tcpCols, r.PathValue("id"), in.Channel, in.RolloutPercent, in.Required), &b); err != nil {
 		writeError(w, http.StatusNotFound, "build not found")
 		return
 	}

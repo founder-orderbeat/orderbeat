@@ -1,18 +1,18 @@
 package main
 
 import (
-	"sort"
-	"errors"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 	"time"
 )
@@ -240,6 +240,7 @@ type agentSyncConfig struct {
 		Godown     []string `json:"godown"`
 	} `json:"included_groups"`
 	HistoryImport *historyImportReq `json:"history_import"`
+	TallyFields   tallyFieldsConfig `json:"tally_fields"`
 }
 
 func fetchSyncConfig(cfg Config) agentSyncConfig {
@@ -403,8 +404,15 @@ func runSyncCycle(cfg Config, alterID *int64) {
 }
 
 func postSyncPullBatch(cfg Config, items []map[string]any) bool {
+	halted, _ := postPull(cfg, items)
+	return halted
+}
+
+// postPull sends records to OrderBeat. halted means sync must stop; err means
+// these records did not go through.
+func postPull(cfg Config, items []map[string]any) (halted bool, err error) {
 	if len(items) == 0 {
-		return false
+		return false, nil
 	}
 	body, _ := json.Marshal(map[string]any{
 		"company_id": cfg.CompanyID,
@@ -416,7 +424,7 @@ func postSyncPullBatch(cfg Config, items []map[string]any) bool {
 	pReq.Header.Set("X-Company-ID", cfg.CompanyID)
 	pResp, pErr := cfg.HTTPClient.Do(pReq)
 	if pErr != nil {
-		return false
+		return false, pErr
 	}
 	defer pResp.Body.Close()
 	var res struct {
@@ -426,9 +434,12 @@ func postSyncPullBatch(cfg Config, items []map[string]any) bool {
 	_ = json.NewDecoder(pResp.Body).Decode(&res)
 	if pResp.StatusCode == http.StatusConflict || res.SyncHalted {
 		log.Printf("[AGENT_LAN] PULL HALTED: %s", res.HaltReason)
-		return true
+		return true, nil
 	}
-	return false
+	if pResp.StatusCode >= 400 {
+		return false, fmt.Errorf("pull HTTP %d", pResp.StatusCode)
+	}
+	return false, nil
 }
 
 func queryTallyXML(cfg Config, xmlBody string) ([]byte, error) {
@@ -442,7 +453,8 @@ func queryTallyXML(cfg Config, xmlBody string) ([]byte, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	return io.ReadAll(resp.Body)
+	raw, err := io.ReadAll(resp.Body)
+	return cleanTallyXML(raw), err
 }
 
 func streamStartAlterID(watermarks map[string]int64, stream string, fallback int64) int64 {
@@ -456,14 +468,16 @@ func streamStartAlterID(watermarks map[string]int64, stream string, fallback int
 
 func pullTallyDeltas(cfg Config, watermarks map[string]int64, alterID *int64, mastersOnly bool) {
 	syncCfg := fetchSyncConfig(cfg)
+	tf := syncCfg.TallyFields
+	resyncDone := map[string]string{}
 
 	// 1. LEDGER_PARTY deltas
-	if raw, err := queryTallyXML(cfg, BuildExportLedgerDeltaXML(streamStartAlterID(watermarks, "LEDGER_PARTY", *alterID), cfg.CompanyName)); err == nil {
+	if raw, err := queryTallyXML(cfg, BuildExportLedgerDeltaXML(tf.resyncStart("LEDGER_PARTY", streamStartAlterID(watermarks, "LEDGER_PARTY", *alterID)), cfg.CompanyName, extraFetch(tf.Fields, "CUSTOMER"))); err == nil {
 		if tErr := CheckTallyExportError(raw); tErr != "" {
 			reportSyncHalt(cfg, "TALLY_EXPORT_ERROR", tErr, "TALLY_TO_CLOUD")
 			return
 		}
-		if ledgers, pErr := ParseTallyLedgerExportResponse(raw); pErr == nil && len(ledgers) > 0 {
+		if ledgers, pErr := ParseTallyLedgerExportResponse(raw); pErr == nil {
 			batch := make([]map[string]any, 0, len(ledgers))
 			for _, l := range ledgers {
 				if l.AlterID > *alterID {
@@ -484,11 +498,16 @@ func pullTallyDeltas(cfg Config, watermarks map[string]int64, alterID *int64, ma
 						"gstin":           l.GSTIN,
 						"credit_limit":    l.CreditLimit,
 						"closing_balance": l.ClosingBalance,
+						"fields":          extraValues(tf.Fields, "CUSTOMER", l.Rest),
 					},
 				})
 			}
-			if postSyncPullBatch(cfg, batch) {
+			sent, stop := postMasterBatches(cfg, batch)
+			if stop {
 				return
+			}
+			if t := tf.Resync["LEDGER_PARTY"]; t != "" && sent {
+				resyncDone["LEDGER_PARTY"] = t
 			}
 		}
 	}
@@ -523,12 +542,12 @@ func pullTallyDeltas(cfg Config, watermarks map[string]int64, alterID *int64, ma
 	}
 
 	// 2b. STOCK_ITEM deltas
-	if raw, err := queryTallyXML(cfg, BuildExportStockItemDeltaXML(streamStartAlterID(watermarks, "STOCK_ITEM", *alterID), cfg.CompanyName)); err == nil {
+	if raw, err := queryTallyXML(cfg, BuildExportStockItemDeltaXML(tf.resyncStart("STOCK_ITEM", streamStartAlterID(watermarks, "STOCK_ITEM", *alterID)), cfg.CompanyName, extraFetch(tf.Fields, "ITEM"))); err == nil {
 		if tErr := CheckTallyExportError(raw); tErr != "" {
 			reportSyncHalt(cfg, "TALLY_EXPORT_ERROR", tErr, "TALLY_TO_CLOUD")
 			return
 		}
-		if stockItems, pErr := ParseTallyItemExportResponse(raw); pErr == nil && len(stockItems) > 0 {
+		if stockItems, pErr := ParseTallyItemExportResponse(raw); pErr == nil {
 			batch := make([]map[string]any, 0, len(stockItems))
 			for _, it := range stockItems {
 				if it.AlterID > *alterID {
@@ -553,13 +572,26 @@ func pullTallyDeltas(cfg Config, watermarks map[string]int64, alterID *int64, ma
 						"alt_units":      strings.TrimSpace(it.AdditionalUnits),
 						"denominator":    TallyNumber(it.Denominator),
 						"conversion":     TallyNumber(it.Conversion),
+						"fields":         extraValues(tf.Fields, "ITEM", it.Rest),
 					},
 				})
 			}
-			if postSyncPullBatch(cfg, batch) {
+			sent, stop := postMasterBatches(cfg, batch)
+			if stop {
 				return
 			}
+			if t := tf.Resync["STOCK_ITEM"]; t != "" && sent {
+				resyncDone["STOCK_ITEM"] = t
+			}
 		}
+	}
+
+	if len(resyncDone) > 0 {
+		reportFields(cfg, map[string]any{"resync_done": resyncDone})
+	}
+	// After a re-read the saved position is right again: look then, not now.
+	if tf.Discover != "" && len(tf.Resync) == 0 {
+		discoverFields(cfg, tf.Discover, watermarks)
 	}
 
 	if mastersOnly {

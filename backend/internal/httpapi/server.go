@@ -342,6 +342,11 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("GET /v1/tdl/overview", s.requireAuth(requireSyncManager(s.handleTDLOverview)))
 	s.Mux.HandleFunc("GET /v1/tdl/runs/{run}/events", s.requireAuth(requireSyncManager(s.handleTDLRunEvents)))
 	s.Mux.HandleFunc("PUT /v1/tdl/settings", s.requireAuth(requireSyncManager(s.handleTDLSettingsPut)))
+	s.Mux.HandleFunc("GET /v1/tally/fields", s.requireAuth(requireSyncManager(s.handleTallyFields)))
+	s.Mux.HandleFunc("POST /v1/tally/fields", s.requireAuth(requireSyncManager(s.handleTallyFieldAdd)))
+	s.Mux.HandleFunc("POST /v1/tally/fields/discover", s.requireAuth(requireSyncManager(s.handleTallyFieldsDiscover)))
+	s.Mux.HandleFunc("PUT /v1/tally/fields/{id}", s.requireAuth(requireSyncManager(s.handleTallyFieldPut)))
+	s.Mux.HandleFunc("GET /v1/tally/fields/{id}/differences", s.requireAuth(requireSyncManager(s.handleTallyFieldDifferences)))
 	s.Mux.HandleFunc("GET /v1/agent/tdl/builds/{id}/artifact", s.handleAgentTDLArtifact)
 	s.Mux.HandleFunc("GET /v1/admin/tdl/latest", s.requireAuth(s.handleAdminTDLLatest))
 	s.Mux.HandleFunc("GET /v1/admin/tdl/builds/{id}/artifact", s.requireAuth(s.handleAdminTDLArtifact))
@@ -368,6 +373,7 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("POST /v1/sync/heartbeat", s.handleSyncHeartbeat)
 	s.Mux.HandleFunc("GET /v1/sync/agent/watermarks", s.handleAgentWatermarks)
 	s.Mux.HandleFunc("GET /v1/sync/agent/config", s.handleAgentSyncConfig)
+	s.Mux.HandleFunc("POST /v1/sync/agent/fields", s.handleAgentFields)
 	s.Mux.HandleFunc("GET /v1/sync/outbox/pending", s.handleOutboxPending)
 	s.Mux.HandleFunc("POST /v1/sync/outbox/{txnID}/ack", s.handleOutboxAck)
 	s.Mux.HandleFunc("POST /v1/sync/masters/ack", s.handleMasterAck)
@@ -608,40 +614,45 @@ func (s *Server) handleListParties(w http.ResponseWriter, r *http.Request, claim
 	limit, offset := parsePagination(r, 50, 200)
 	searchQ := strings.TrimSpace(r.URL.Query().Get("q"))
 	type partyDTO struct {
-		ID             string   `json:"id"`
-		PartyCode      string   `json:"party_code"`
-		Name           string   `json:"name"`
-		CityName       string   `json:"city_name"`
-		AreaName       string   `json:"area_name"`
-		CreditLimit    float64  `json:"credit_limit"`
-		OpenDue        float64  `json:"open_due"`
-		DaysSinceOrder int      `json:"days_since_order"`
-		GeoLat         *float64 `json:"geo_lat"`
-		GeoLng         *float64 `json:"geo_lng"`
-		GeoRadiusM     int      `json:"geo_radius_m"`
-		TallyStatus    string   `json:"tally_status"`
-		TallyError     string   `json:"tally_error,omitempty"`
-		Phone          string   `json:"phone"`
-		GSTIN          string   `json:"gstin"`
-		StateCode      string   `json:"state_code"`
-		PriceList      string   `json:"price_list"`
-		ShopType       string   `json:"shop_type"`
-		OwnerGroup     string   `json:"owner_group"`
-		CreditHold     bool     `json:"credit_hold"`
-		CreditHoldNote string   `json:"credit_hold_note"`
-		AddressLine1   string   `json:"address_line1"`
-		AddressLine2   string   `json:"address_line2"`
-		Pincode        string   `json:"pincode"`
-		ContactPerson  string   `json:"contact_person"`
-		AltPhone       string   `json:"alt_phone"`
-		Email          string   `json:"email"`
-		PAN            string   `json:"pan"`
-		RegType        string   `json:"gst_registration_type"`
-		CreditDays     int      `json:"credit_days"`
+		ID             string           `json:"id"`
+		PartyCode      string           `json:"party_code"`
+		Name           string           `json:"name"`
+		CityName       string           `json:"city_name"`
+		AreaName       string           `json:"area_name"`
+		CreditLimit    float64          `json:"credit_limit"`
+		OpenDue        float64          `json:"open_due"`
+		DaysSinceOrder int              `json:"days_since_order"`
+		GeoLat         *float64         `json:"geo_lat"`
+		GeoLng         *float64         `json:"geo_lng"`
+		GeoRadiusM     int              `json:"geo_radius_m"`
+		TallyStatus    string           `json:"tally_status"`
+		TallyError     string           `json:"tally_error,omitempty"`
+		Phone          string           `json:"phone"`
+		GSTIN          string           `json:"gstin"`
+		StateCode      string           `json:"state_code"`
+		PriceList      string           `json:"price_list"`
+		ShopType       string           `json:"shop_type"`
+		OwnerGroup     string           `json:"owner_group"`
+		CreditHold     bool             `json:"credit_hold"`
+		CreditHoldNote string           `json:"credit_hold_note"`
+		AddressLine1   string           `json:"address_line1"`
+		AddressLine2   string           `json:"address_line2"`
+		Pincode        string           `json:"pincode"`
+		ContactPerson  string           `json:"contact_person"`
+		AltPhone       string           `json:"alt_phone"`
+		Email          string           `json:"email"`
+		PAN            string           `json:"pan"`
+		RegType        string           `json:"gst_registration_type"`
+		CreditDays     int              `json:"credit_days"`
+		ExtraFields    []extraFieldView `json:"extra_fields,omitempty"`
 	}
 	items := make([]partyDTO, 0)
 	var total int
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		viewExtra, err := extraFieldViewer(r.Context(), tx, "parties")
+		if err != nil {
+			return err
+		}
 		if err := tx.QueryRow(r.Context(), `
 			SELECT count(*)
 			FROM parties
@@ -656,7 +667,7 @@ func (s *Server) handleListParties(w http.ResponseWriter, r *http.Request, claim
 			       tally_status, COALESCE(tally_error,''), COALESCE(phone,''), COALESCE(gstin,''), state_code,
 			       COALESCE(price_list,''), COALESCE(shop_type,''), COALESCE(owner_group,''), credit_hold, COALESCE(credit_hold_note,''),
 			       COALESCE(address_line1,''), COALESCE(address_line2,''), COALESCE(pincode,''), COALESCE(contact_person,''),
-			       COALESCE(alt_phone,''), COALESCE(email,''), COALESCE(pan,''), COALESCE(gst_registration_type,''), credit_days
+			       COALESCE(alt_phone,''), COALESCE(email,''), COALESCE(pan,''), COALESCE(gst_registration_type,''), credit_days, extra_fields
 			FROM parties
 			WHERE ($1 = '' OR LOWER(name) LIKE '%' || LOWER($1) || '%' OR LOWER(party_code) LIKE '%' || LOWER($1) || '%' OR LOWER(city_name) LIKE '%' || LOWER($1) || '%'
 			       OR LOWER(COALESCE(area_name,'')) LIKE '%' || LOWER($1) || '%'
@@ -670,10 +681,12 @@ func (s *Server) handleListParties(w http.ResponseWriter, r *http.Request, claim
 		defer rows.Close()
 		for rows.Next() {
 			var p partyDTO
+			var extra []byte
 			if err := rows.Scan(&p.ID, &p.PartyCode, &p.Name, &p.CityName, &p.AreaName, &p.CreditLimit, &p.OpenDue, &p.DaysSinceOrder, &p.GeoLat, &p.GeoLng, &p.GeoRadiusM, &p.TallyStatus, &p.TallyError, &p.Phone, &p.GSTIN, &p.StateCode, &p.PriceList, &p.ShopType, &p.OwnerGroup, &p.CreditHold, &p.CreditHoldNote,
-				&p.AddressLine1, &p.AddressLine2, &p.Pincode, &p.ContactPerson, &p.AltPhone, &p.Email, &p.PAN, &p.RegType, &p.CreditDays); err != nil {
+				&p.AddressLine1, &p.AddressLine2, &p.Pincode, &p.ContactPerson, &p.AltPhone, &p.Email, &p.PAN, &p.RegType, &p.CreditDays, &extra); err != nil {
 				return err
 			}
+			p.ExtraFields = viewExtra(extra)
 			items = append(items, p)
 		}
 		return rows.Err()
@@ -689,33 +702,38 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, claims 
 	limit, offset := parsePagination(r, 50, 200)
 	searchQ := strings.TrimSpace(r.URL.Query().Get("q"))
 	type itemDTO struct {
-		ID            string   `json:"id"`
-		SKU           string   `json:"sku"`
-		Name          string   `json:"name"`
-		StockGroup    string   `json:"stock_group"`
-		GSTRate       float64  `json:"gst_rate"`
-		BoxQty        int      `json:"box_qty"`
-		WholesaleRate float64  `json:"wholesale_rate"`
-		TallyStatus   string   `json:"tally_status"`
-		TallyError    string   `json:"tally_error,omitempty"`
-		HSNCode       string   `json:"hsn_code"`
-		MRP           *float64 `json:"mrp"`
-		CostRate      *float64 `json:"cost_rate,omitempty"` // office only
-		Barcode       string   `json:"barcode"`
-		Brand         string   `json:"brand"`
-		ReorderLevel  *float64 `json:"reorder_level"`
+		ID            string           `json:"id"`
+		SKU           string           `json:"sku"`
+		Name          string           `json:"name"`
+		StockGroup    string           `json:"stock_group"`
+		GSTRate       float64          `json:"gst_rate"`
+		BoxQty        int              `json:"box_qty"`
+		WholesaleRate float64          `json:"wholesale_rate"`
+		TallyStatus   string           `json:"tally_status"`
+		TallyError    string           `json:"tally_error,omitempty"`
+		HSNCode       string           `json:"hsn_code"`
+		MRP           *float64         `json:"mrp"`
+		CostRate      *float64         `json:"cost_rate,omitempty"` // office only
+		Barcode       string           `json:"barcode"`
+		Brand         string           `json:"brand"`
+		ReorderLevel  *float64         `json:"reorder_level"`
+		ExtraFields   []extraFieldView `json:"extra_fields,omitempty"`
 		itemUnitsView
 	}
 	seeCost := claims.Role == RoleAdmin || claims.Role == RoleAccountant || claims.Role == RoleSalesMgr
 	items := make([]itemDTO, 0)
 	var total int
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		viewExtra, err := extraFieldViewer(r.Context(), tx, "stock_items")
+		if err != nil {
+			return err
+		}
 		// The catalogue is small (hundreds of items): load it and rank in memory
 		// so short names and typos match (roadmap item 15).
 		rows, err := tx.Query(r.Context(), `
 			SELECT si.id::text, si.sku, si.name, si.stock_group, si.gst_rate, si.box_qty, si.wholesale_rate,
 			       si.tally_status, COALESCE(si.tally_error,''), COALESCE(si.hsn_code,''),
-			       si.mrp::float8, si.cost_rate::float8, COALESCE(si.barcode,''), COALESCE(si.brand,''), si.reorder_level::float8, `+itemUnitColumnsSQL+`
+			       si.mrp::float8, si.cost_rate::float8, COALESCE(si.barcode,''), COALESCE(si.brand,''), si.reorder_level::float8, si.extra_fields, `+itemUnitColumnsSQL+`
 			FROM stock_items si ORDER BY si.name ASC
 		`)
 		if err != nil {
@@ -724,9 +742,10 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, claims 
 		var all []itemDTO
 		for rows.Next() {
 			var it itemDTO
+			var extra []byte
 			var su scannedItemUnits
 			if err := rows.Scan(append([]any{&it.ID, &it.SKU, &it.Name, &it.StockGroup, &it.GSTRate, &it.BoxQty, &it.WholesaleRate, &it.TallyStatus, &it.TallyError, &it.HSNCode,
-				&it.MRP, &it.CostRate, &it.Barcode, &it.Brand, &it.ReorderLevel}, su.dest()...)...); err != nil {
+				&it.MRP, &it.CostRate, &it.Barcode, &it.Brand, &it.ReorderLevel, &extra}, su.dest()...)...); err != nil {
 				rows.Close()
 				return err
 			}
@@ -734,6 +753,7 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, claims 
 				it.CostRate = nil
 			}
 			it.itemUnitsView = su.view(it.BoxQty)
+			it.ExtraFields = viewExtra(extra)
 			all = append(all, it)
 		}
 		rows.Close()

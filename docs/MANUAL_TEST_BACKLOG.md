@@ -208,6 +208,30 @@ Results and history
 - [ ] Phone app: Add customer form has labels, number keypads for mobile and PIN, and saves the rep's GPS; Collect payment offers UPI / Cash / Cheque with the cheque number required.
 - [ ] Build and upload TDL 13.29.0 in Super-Admin OTA before testing the add-on path.
 
+## Tally fields (migration 028, TDL add-on 13.30.0)
+Tested only against a pretend Tally, so each of these needs a real TallyPrime.
+
+LAN connector
+- [ ] Tally fields → Find custom fields, in a company with a TDL that adds fields: each field filled
+      in on one of the last 500 changed customers or items is listed, with its name and a sample.
+      (Assumes Tally exports custom fields as `<UDF:NAME.LIST DESC= TYPE= INDEX=>` for NATIVEMETHOD *.)
+- [ ] Find custom fields on a big company does not hold Tally up for long.
+- [ ] Switch a custom field to From Tally: after the next sync, customers or items that were NOT
+      changed in Tally also have the value.
+- [ ] Each standard field read From Tally fills in: PIN code, email, contact person, PAN, credit days,
+      MRP, brand (stock category), barcode (part no.). A wrong Tally name just leaves it empty.
+- [ ] Custom field Both ways: edit it in OrderBeat; Tally shows the new value and no other field changed.
+- [ ] Switch a field off, edit the record in both: neither side changes the other, nothing is blanked.
+- [ ] Items and customers with "Not Applicable" values still sync (Tally puts a character in them
+      that is not valid XML; the connector now removes it).
+- [ ] Items with a standard price arrive. If Tally sends it as "10.00/Pcs", the connector cannot read
+      the number and skips that whole batch of items (an older problem, seen in the code).
+
+Add-on
+- [ ] `tdl/tests/custom_field_test.tdl`: run it and note which of tests B, C and D work.
+- [ ] 13.30.0 compiles. Contact, email, PIN, PAN, credit days and brand arrive when switched on.
+- [ ] A newer build not marked Required: the older add-on keeps syncing. Marked Required: it pauses.
+
 ## Automated since Dec 2026
 Most API-level items above are now covered by `./scripts/e2e.sh` (see the runbook). Still manual: real TallyPrime behaviour (the add-on running inside Tally, real error messages), the phone app on a device, printing, SMS/email delivery.
 

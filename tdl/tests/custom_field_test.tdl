@@ -1,0 +1,61 @@
+;; ============================================================================
+;; Question this answers: can an add-on read a custom field when it learns the
+;; field's NAME only while running? If yes, one OrderBeat .tcp can sync every
+;; customer's custom fields. If no, those customers use the LAN connector.
+;;
+;; It only reads. It changes nothing in Tally and sends nothing anywhere.
+;;
+;; How to run it (about 5 minutes, in a test company):
+;;   1. Load this file (F1 Help > TDLs & Add-ons > Manage Local TDLs).
+;;   2. Gateway of Tally > "OrderBeat field test" > any of A to D.
+;;   3. It shows the first stock item's value. Check that A shows the item's
+;;      real name: A is the control, and if it fails the test itself is wrong.
+;;   4. If Tally reports an error naming Test B, C or D, that way is not
+;;      possible: delete that test's Function, and its line in the menu, and
+;;      load the file again.
+;;   5. Tell us which of B, C and D showed the same name as A.
+;;
+;; B, C and D are guesses at undocumented or unclear TDL. None has been run.
+;; ============================================================================
+
+[#Menu: Gateway of Tally]
+    Add : Item : OrderBeat field test : Menu : OB Field Test
+
+[Menu: OB Field Test]
+    Title : "OrderBeat field test"
+    Item  : "A. Control"              : Call : OBTestA
+    Item  : "B. $$Evaluate"           : Call : OBTestB
+    Item  : "C. $$GetMethodNameValue" : Call : OBTestC
+    Item  : "D. Name in brackets"     : Call : OBTestD
+
+[Collection: OBTestItems]
+    Type  : Stock Item
+    Fetch : Name
+
+;; The field's name, held in a variable as if a server had sent it.
+[Function: OBTestA]
+    01 : Walk Collection : OBTestItems
+    02 :    Msg Box : "Test A" : "Value: " + $Name
+    03 :    Break
+    04 : End Walk
+
+[Function: OBTestB]
+    Variable : vField : String : "Name"
+    01 : Walk Collection : OBTestItems
+    02 :    Msg Box : "Test B" : "Value: " + $$Evaluate:("$" + ##vField)
+    03 :    Break
+    04 : End Walk
+
+[Function: OBTestC]
+    Variable : vField : String : "Name"
+    01 : Walk Collection : OBTestItems
+    02 :    Msg Box : "Test C" : "Value: " + $$GetMethodNameValue:##vField
+    03 :    Break
+    04 : End Walk
+
+[Function: OBTestD]
+    Variable : vField : String : "Name"
+    01 : Walk Collection : OBTestItems
+    02 :    Msg Box : "Test D" : "Value: " + $(##vField)
+    03 :    Break
+    04 : End Walk

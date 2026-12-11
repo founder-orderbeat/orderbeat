@@ -30,6 +30,7 @@ import {
   Plus,
   Search,
   MoreHorizontal,
+  ListChecks,
 } from "lucide-react";
 import { CommandPalette } from "@/components/CommandPalette";
 import { useAuth } from "@/lib/auth-context";
@@ -87,6 +88,7 @@ const OPS_NAV_ITEMS: OpsNavItem[] = [
   { group: "Field team", href: "/ops/forms", label: "Forms & surveys", icon: ClipboardList, roles: ["ADMIN", "SALES_MGR", "FIELD_REP", "DELIVERY_EXEC"], featureFlag: "custom_forms" },
   { group: "Field team", href: "/ops/chat", label: "Team chat", icon: MessageSquare, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP", "DELIVERY_EXEC", "WAREHOUSE"], featureFlag: "team_chat" },
   { group: "Tally", href: "/ops/sync", label: "Tally sync", icon: RefreshCw, roles: ["ADMIN", "ACCOUNTANT"], requireSyncPerm: true, featureFlag: "tally_sync" },
+  { group: "Tally", href: "/ops/sync/fields", label: "Tally fields", icon: ListChecks, roles: ["ADMIN", "ACCOUNTANT"], requireSyncPerm: true, featureFlag: "tally_sync" },
   { group: "Tally", href: "/admin?tab=sync", label: "Tally settings", icon: Sliders, roles: [], requireSyncPerm: true, hideForRoles: ["ADMIN"], featureFlag: "tally_sync" },
   { group: "Insights", href: "/ops/ai", label: "AI assistant", icon: Sparkles, roles: ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP"], featureFlag: "ai_copilot" },
   { group: "Settings", href: "/admin", label: "Settings", icon: ShieldCheck, roles: ["ADMIN"] },
@@ -220,8 +222,8 @@ export function AppShell({
   const tabItems = fieldRole ? navItems.slice(0, 4) : [];
   const isActive = (href: string) => {
     const baseHref = href.split("#")[0].split("?")[0];
-    return baseHref === "/ops"
-      ? pathname === "/ops"
+    return baseHref === "/ops" || baseHref === "/ops/sync" // each has a menu entry below it
+      ? pathname === baseHref
       : href === "/super-admin"
       ? pathname === "/super-admin"
       : !href.includes("#") && pathname.startsWith(baseHref);

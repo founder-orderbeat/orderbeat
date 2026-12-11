@@ -91,13 +91,16 @@ export function DirectoryTab({
   async function saveEdit() {
     const spec = detail?.edit;
     if (!spec) return;
-    const body: Record<string, string | number | boolean> = {};
+    const body: Record<string, string | number | boolean | Record<string, string>> = {};
+    const extra: Record<string, string> = {};
     for (const f of spec.fields) {
       const v = editValues[f.key] ?? "";
       if (v === f.value) continue;
       if (f.numeric && v.trim() === "") continue; // a blank number keeps the saved value
-      body[f.key] = f.numeric ? Number(v) : v;
+      if (f.key.startsWith("extra.")) extra[f.key.slice(6)] = v;
+      else body[f.key] = f.numeric ? Number(v) : v;
     }
+    if (Object.keys(extra).length > 0) body.extra_fields = extra;
     // A credit hold is on while it has a note (item 37).
     if ("credit_hold_note" in body) body.credit_hold = String(body.credit_hold_note).trim() !== "";
     if (Object.keys(body).length === 0) {
@@ -418,6 +421,7 @@ export function DirectoryTab({
                           ["Days Since Last Order", `${p.days_since_order}d`],
                           ["Geofence Radius", `${p.geo_radius_m}m`],
                           ["Tally", tallyStatusText(p.tally_status, p.tally_error)],
+                          ...extraRows(p.extra_fields, office),
                           ["Credit hold", p.credit_hold ? `Yes${p.credit_hold_note ? ` (${p.credit_hold_note})` : ""}` : "No"],
                         ],
                         edit: { kind: "parties", id: p.id, fields: partyEditFields(p, office) },
@@ -563,8 +567,8 @@ export function DirectoryTab({
                     </FieldSection>
                   ))}
                   <p className="text-xs text-slate-500">
-                    Name, phone, address, GST, PAN, credit limit, group, HSN and rate go to Tally on the next sync. If Tally changed the same
-                    money or tax field meanwhile, it waits in the Sync Center for a decision.
+                    Name, phone, GST, credit limit, group, HSN and rate go to Tally on the next sync. If Tally changed the same
+                    money or tax field meanwhile, it waits in the Sync Center for a decision. The Tally fields page decides which other details are sent.
                   </p>
                 </PanelForm>
               );
@@ -620,6 +624,15 @@ interface EditSpec {
 
 const money = (v: string) => v.replace(/[^0-9.]/g, "");
 
+/** The company's own Tally fields, as rows; left out where they can be edited. */
+function extraRows(extra: Party["extra_fields"], editable: boolean): [string, string][] {
+  return editable ? [] : (extra || []).map((x) => [x.label, x.value || "—"]);
+}
+
+function extraEditFields(extra: Party["extra_fields"]): EditField[] {
+  return (extra || []).map((x) => ({ group: "From your Tally", key: "extra." + x.id, label: x.label, value: x.value }));
+}
+
 /** Edit fields for a customer; office-only ones are left out for others. */
 function partyEditFields(p: Party, office: boolean): EditField[] {
   const shop = "Shop and contact", addr = "Address", tax = "GST and credit", ob = "OrderBeat only";
@@ -646,6 +659,7 @@ function partyEditFields(p: Party, office: boolean): EditField[] {
     { group: ob, key: "shop_type", label: "Shop type", value: p.shop_type || "" },
     { group: ob, key: "owner_group", label: "Owner group", value: p.owner_group || "", officeOnly: true, hint: "Linked shops share one credit limit" },
   ];
+  f.push(...extraEditFields(p.extra_fields).map((x) => ({ ...x, officeOnly: true })));
   return f.filter((x) => office || !x.officeOnly);
 }
 
@@ -670,6 +684,7 @@ function itemEditFields(it: StockItem): EditField[] {
   if (it.cost_rate !== undefined) {
     f.push({ group: price, key: "cost_rate", label: `Cost per ${unit} (₹)`, value: it.cost_rate != null ? String(it.cost_rate) : "", numeric: true, inputMode: "decimal", tidy: money });
   }
+  f.push(...extraEditFields(it.extra_fields));
   return f;
 }
 

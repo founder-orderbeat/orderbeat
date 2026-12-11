@@ -21,6 +21,10 @@ type masterField struct {
 	Name    string // JSON / baseline key and column name
 	Money   bool   // money or tax: a change on both sides needs a person
 	Numeric bool
+	// Set per company by its Tally Fields (tally_fields.go).
+	Label    string // name people see, when Name is not readable
+	NoPush   bool   // OrderBeat edits are not sent to Tally
+	Switched bool   // a switched-on field: sent only when edited, see sendsValue
 }
 
 var partySyncFields = []masterField{
@@ -124,6 +128,7 @@ type masterRow struct {
 	Baseline   map[string]string
 	AppChanged map[string]bool
 	Status     string
+	InTally    bool // Tally has the record
 }
 
 func loadMasterRow(ctx context.Context, tx pgx.Tx, table, id string) (masterRow, error) {
@@ -152,7 +157,7 @@ func loadMasterRow(ctx context.Context, tx pgx.Tx, table, id string) (masterRow,
 			FROM parties WHERE id = $1
 		`, id).Scan(&name, &group, &phone, &gstin, &credit, &a1, &a2, &pin, &email, &contact, &pan, &regType, &baseRaw, &changed, &row.Status)
 		row.Values = map[string]string{"name": name, "ledger_group": group, "phone": phone, "gstin": gstin,
-			"credit_limit": normField(partySyncFields[4], credit),
+			"credit_limit":  normField(partySyncFields[4], credit),
 			"address_line1": a1, "address_line2": a2, "pincode": pin, "email": email, "contact_person": contact, "pan": pan,
 			"gst_registration_type": regType}
 	}
@@ -165,12 +170,15 @@ func loadMasterRow(ctx context.Context, tx pgx.Tx, table, id string) (masterRow,
 	for _, c := range changed {
 		row.AppChanged[c] = true
 	}
-	return row, nil
+	return row, loadExtraValues(ctx, tx, table, id, &row)
 }
 
 // saveMasterValues writes the synced fields back. Column names come from the
 // fixed field lists above, never from input.
 func saveMasterValues(ctx context.Context, tx pgx.Tx, table, id string, v map[string]string) error {
+	if err := saveExtraValues(ctx, tx, table, id, v); err != nil {
+		return err
+	}
 	if table == "stock_items" {
 		_, err := tx.Exec(ctx, `
 			UPDATE stock_items SET name = $2, stock_group = $3, hsn_code = NULLIF($4,''),
@@ -237,7 +245,17 @@ func applyTallyToMaster(ctx context.Context, tx pgx.Tx, companyID, table, id str
 	if err != nil {
 		return mergeResult{}, err
 	}
-	fields := masterFieldsFor(table)
+	fields, err := mergeFieldsFor(ctx, tx, table)
+	if err != nil {
+		return mergeResult{}, err
+	}
+	labels := map[string]string{}
+	for _, f := range fields {
+		labels[f.Name] = f.Name
+		if f.Label != "" {
+			labels[f.Name] = f.Label
+		}
+	}
 	res := mergeMasterFields(fields, row.Baseline, row.Values, tally, row.AppChanged, strict)
 	if err := saveMasterValues(ctx, tx, table, id, res.Values); err != nil {
 		return res, err
@@ -262,7 +280,7 @@ func applyTallyToMaster(ctx context.Context, tx pgx.Tx, companyID, table, id str
 		appSnap, _ := json.Marshal(map[string]string{f: row.Values[f]})
 		tallySnap, _ := json.Marshal(map[string]string{f: tally[f]})
 		summary := fmt.Sprintf("%s changed in both OrderBeat and Tally for %s: OrderBeat %q, Tally %q",
-			f, row.Values["name"], row.Values[f], tally[f])
+			labels[f], row.Values["name"], row.Values[f], tally[f])
 		tag, err := tx.Exec(ctx, `
 			UPDATE sync_conflicts SET tally_snapshot = $3::jsonb, reason_summary = $4, tally_alter_id = $5
 			WHERE entity_id = $1 AND field_name = $2 AND resolution_status = 'OPEN'
@@ -300,7 +318,22 @@ func markMasterSyncedToTally(ctx context.Context, tx pgx.Tx, table, id, changedA
 	if err != nil {
 		return err
 	}
-	baseJSON, _ := json.Marshal(row.Values)
+	fields, err := mergeFieldsFor(ctx, tx, table)
+	if err != nil {
+		return err
+	}
+	// The baseline is what Tally has: for anything not sent, what it had before.
+	base := map[string]string{}
+	for k, v := range row.Baseline {
+		base[k] = v
+	}
+	for _, f := range fields {
+		if f.NoPush || (f.Switched && !sendsValue(f, row)) {
+			continue
+		}
+		base[f.Name] = row.Values[f.Name]
+	}
+	baseJSON, _ := json.Marshal(base)
 	if _, err := tx.Exec(ctx, `
 		UPDATE `+table+` SET tally_baseline = $2::jsonb, tally_name = name, tally_error = NULL,
 		       app_changed_fields = CASE
@@ -323,9 +356,17 @@ func resolveMasterConflict(ctx context.Context, tx pgx.Tx, entityType, entityID,
 	if err != nil {
 		return err
 	}
+	fields, err := mergeFieldsFor(ctx, tx, table)
+	if err != nil {
+		return err
+	}
 	known := false
-	for _, f := range masterFieldsFor(table) {
+	for _, f := range fields {
 		known = known || f.Name == field
+	}
+	if !known && isSwitchedName(field) {
+		// The field was turned off while the conflict was open: nothing to settle.
+		return settleMasterStatus(ctx, tx, table, entityID)
 	}
 	if !known {
 		return errors.New("unknown master field " + field)
@@ -346,4 +387,17 @@ func resolveMasterConflict(ctx context.Context, tx pgx.Tx, entityType, entityID,
 		return err
 	}
 	return settleMasterStatus(ctx, tx, table, entityID)
+}
+
+// isSwitchedName reports a field that exists only while switched on.
+func isSwitchedName(name string) bool {
+	if strings.HasPrefix(name, "extra.") {
+		return true
+	}
+	for _, e := range []string{"CUSTOMER", "ITEM"} {
+		if _, ok := targetField(e, name); ok {
+			return true
+		}
+	}
+	return false
 }
