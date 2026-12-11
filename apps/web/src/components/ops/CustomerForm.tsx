@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { X } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { Field, FieldSection, SelectField } from "@/components/ui/Field";
+import { PanelForm, SidePanel } from "@/components/ui/SidePanel";
 import { GST_STATES, REG_TYPES, check, code, digits, stateName } from "@/lib/gst";
 
 // New customer, in three short groups. Only the name is required; everything
@@ -85,25 +85,19 @@ export function CustomerForm({ token, onDone, onCancel }: { token: string; onDon
   }
 
   return (
-    <form onSubmit={submit} noValidate className="space-y-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-      <div className="flex items-center justify-between">
-        <h3 className="text-base font-semibold text-slate-900">New customer</h3>
-        <button type="button" onClick={onCancel} aria-label="Close" className="rounded p-1 text-slate-500 hover:bg-slate-100">
-          <X className="h-4 w-4" />
-        </button>
-      </div>
-
-      <FieldSection title="Shop and contact">
-        <Field label="Shop name" required value={v.name} onChange={set("name")} autoComplete="organization" maxLength={120} error={touched && !v.name.trim() ? "Enter the shop name" : ""} />
+    <SidePanel title="New customer" subtitle="Only the shop name is needed. The rest can be added later." onClose={onCancel}>
+    <PanelForm onSubmit={submit} onCancel={onCancel} error={error} submitDisabled={busy} submitLabel={busy ? "Saving…" : "Save customer"}>
+      <FieldSection title="Shop and contact" cols={2}>
+        <Field label="Shop name" required className="sm:col-span-2" value={v.name} onChange={set("name")} autoComplete="organization" maxLength={120} error={touched && !v.name.trim() ? "Enter the shop name" : ""} />
         <Field label="Contact person" value={v.contact_person} onChange={set("contact_person")} autoComplete="name" maxLength={80} />
         <Field label="Mobile" type="tel" inputMode="tel" autoComplete="tel" value={v.phone} onChange={set("phone")} maxLength={15} error={show("phone")} />
         <Field label="Second phone" type="tel" inputMode="tel" value={v.alt_phone} onChange={set("alt_phone")} maxLength={15} error={show("alt_phone")} />
         <Field label="Email" type="email" inputMode="email" autoComplete="email" value={v.email} onChange={(x) => set("email")(x.trim())} error={show("email")} hint="For sending invoices and statements" />
       </FieldSection>
 
-      <FieldSection title="Address">
+      <FieldSection title="Address" cols={2}>
         <Field label="Address line 1" value={v.address_line1} onChange={set("address_line1")} autoComplete="address-line1" maxLength={120} hint="Shop no., building, street" className="sm:col-span-2" />
-        <Field label="Address line 2" value={v.address_line2} onChange={set("address_line2")} autoComplete="address-line2" maxLength={120} hint="Landmark" />
+        <Field label="Address line 2" value={v.address_line2} onChange={set("address_line2")} autoComplete="address-line2" maxLength={120} hint="Landmark" className="sm:col-span-2" />
         <Field label="Area / beat" value={v.area_name} onChange={set("area_name")} maxLength={80} hint="Used for route plans" />
         <Field label="City" value={v.city_name} onChange={set("city_name")} autoComplete="address-level2" maxLength={80} />
         <Field label="PIN code" inputMode="numeric" autoComplete="postal-code" value={v.pincode} onChange={(x) => set("pincode")(digits(x).slice(0, 6))} error={show("pincode")} />
@@ -116,14 +110,14 @@ export function CustomerForm({ token, onDone, onCancel }: { token: string; onDon
         />
       </FieldSection>
 
-      <FieldSection title="GST and credit">
+      <FieldSection title="GST and credit" cols={2}>
         <Field
           label="GSTIN"
           value={v.gstin}
           onChange={setGstin}
           autoCapitalize="characters"
           spellCheck={false}
-          className="font-mono"
+          placeholder="27ABCDE1234F1Z5"
           error={show("gstin")}
           hint={v.gstin.length === 15 && !errors.gstin ? `Registered in ${stateName(v.gstin.slice(0, 2))}` : "Leave empty for an unregistered shop"}
         />
@@ -132,22 +126,14 @@ export function CustomerForm({ token, onDone, onCancel }: { token: string; onDon
           value={v.gst_registration_type || (v.gstin ? "REGULAR" : "UNREGISTERED")}
           onChange={set("gst_registration_type")}
           options={REG_TYPES}
-          hint={errors.reg || "Composition dealers cannot claim input credit"}
+          error={errors.reg}
+          hint="Composition dealers cannot claim input credit"
         />
         <Field label="PAN" value={v.pan} onChange={(x) => set("pan")(code(x).slice(0, 10))} autoCapitalize="characters" spellCheck={false} error={show("pan")} />
-        <Field label="Credit limit (₹)" inputMode="decimal" value={v.credit_limit} onChange={(x) => set("credit_limit")(x.replace(/[^0-9.]/g, ""))} hint="0 means no limit" />
-        <Field label="Credit days" inputMode="numeric" value={v.credit_days} onChange={(x) => set("credit_days")(digits(x).slice(0, 3))} hint="Days to pay an invoice" />
+        <Field label="Credit limit" prefix="₹" inputMode="decimal" value={v.credit_limit} onChange={(x) => set("credit_limit")(x.replace(/[^0-9.]/g, ""))} hint="0 means no limit" />
+        <Field label="Credit days" suffix="days" inputMode="numeric" value={v.credit_days} onChange={(x) => set("credit_days")(digits(x).slice(0, 3))} hint="Days to pay an invoice" />
       </FieldSection>
-
-      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 pt-3">
-        {error && <p role="alert" className="mr-auto text-sm text-rose-700">{error}</p>}
-        <button type="button" onClick={onCancel} className="btn-secondary rounded-lg px-3 py-2 text-sm">
-          Cancel
-        </button>
-        <button type="submit" disabled={busy} className="btn-primary rounded-lg px-4 py-2 text-sm">
-          {busy ? "Saving…" : "Save customer"}
-        </button>
-      </div>
-    </form>
+    </PanelForm>
+    </SidePanel>
   );
 }

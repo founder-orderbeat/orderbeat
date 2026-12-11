@@ -56,6 +56,14 @@ export function DirectoryPage({
     setTimeout(() => setToast((cur) => (cur === msg ? "" : cur)), 3600);
   }, []);
 
+  // A message left by the page before this one (e.g. "Order SO-12 placed").
+  useEffect(() => {
+    const msg = sessionStorage.getItem("orderbeat_flash");
+    if (!msg) return;
+    sessionStorage.removeItem("orderbeat_flash");
+    showToast(msg);
+  }, [showToast]);
+
   const load = useCallback(async () => {
     if (!session) return;
     const tk = session.access_token;

@@ -85,43 +85,130 @@ main select {
 /*
  * Form fields: one size and look everywhere in the app, whatever padding or
  * text size each page wrote on them. These rules are outside any layer, so
- * they win over Tailwind's utilities; widths and fonts stay as each page set them.
+ * they win over Tailwind's utilities; widths stay as each page set them.
+ * :where() keeps the base rules light, so the hover, focus, error and disabled
+ * rules below them apply.
  */
-main input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]):not([type="color"]):not([type="hidden"]),
-main select {
-  height: 2.25rem;
-  padding-block: 0;
-  padding-inline: 0.75rem;
+main input:where(:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="color"], [type="hidden"])),
+main select,
+main textarea {
+  padding: 0 0.75rem;
+  font-family: inherit;
   font-size: 0.875rem;
+  font-weight: 400;
   line-height: 1.25rem;
+  color: #0f172a;
+  border: 1px solid #c5ccd6;
   border-radius: 0.5rem;
-  border-color: #d6dae0;
   background-color: #ffffff;
+  transition: border-color 120ms, box-shadow 120ms;
 }
+main input:where(:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="color"], [type="hidden"])),
 main select {
-  padding-inline-end: 2rem;
+  height: 2.375rem;
 }
 main textarea {
-  padding: 0.5rem 0.75rem;
-  font-size: 0.875rem;
+  padding-block: 0.5rem;
   line-height: 1.375rem;
-  border-radius: 0.5rem;
-  border-color: #d6dae0;
 }
-main input:focus-visible,
-main select:focus-visible,
-main textarea:focus-visible {
-  outline: none;
-  border-color: #11a57b;
-  box-shadow: 0 0 0 3px rgb(17 165 123 / 0.18);
+main textarea.font-mono {
+  font-family: var(--font-mono);
+}
+/* Our own arrow, so a select looks the same in every browser. */
+main select:where(:not([multiple])) {
+  appearance: none;
+  padding-inline-end: 2.25rem;
+  text-overflow: ellipsis;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' viewBox='0 0 24 24'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.7rem center;
+}
+main input[type="search"] {
+  padding-inline-start: 2.25rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' viewBox='0 0 24 24'%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3Cpath d='m21 21-4.3-4.3'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: left 0.75rem center;
+}
+/* Room for the ₹ or unit shown inside the box (see Field). */
+main input[data-prefix] {
+  padding-inline-start: 1.75rem;
+}
+main input[data-suffix] {
+  padding-inline-end: 4rem;
+}
+main input[type="checkbox"],
+main input[type="radio"] {
+  accent-color: var(--teal);
 }
 main input::placeholder,
 main textarea::placeholder {
-  color: #8a94a3;
+  color: #7b8696;
+  opacity: 1;
 }
-main input:disabled,
-main select:disabled,
-main textarea:disabled {
-  background-color: #f6f7f9;
+main :is(input, select, textarea):hover:not(:disabled) {
+  border-color: #94a0b0;
+}
+main :is(input:not([type="checkbox"], [type="radio"]), select, textarea):focus {
+  outline: none;
+  border-color: #0a8462;
+  box-shadow: 0 0 0 3px rgb(17 165 123 / 0.18);
+}
+main :is(input, select, textarea)[aria-invalid="true"],
+main :is(input, select, textarea)[aria-invalid="true"]:hover {
+  border-color: #e11d48;
+}
+main :is(input, select, textarea)[aria-invalid="true"]:focus {
+  border-color: #e11d48;
+  box-shadow: 0 0 0 3px rgb(225 29 72 / 0.15);
+}
+main :is(input, select, textarea):disabled {
+  background-color: #f1f4f7;
   color: #5b6474;
+  cursor: not-allowed;
+}
+/* Phones: boxes big enough to tap, and 16px text so iPhones do not zoom in. */
+@media (max-width: 640px) {
+  main input:where(:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="color"], [type="hidden"])),
+  main select {
+    height: 2.75rem;
+    font-size: 1rem;
+  }
+  main textarea {
+    font-size: 1rem;
+  }
+}
+
+/* Side panel (components/ui/SidePanel.tsx). */
+.side-panel {
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: 100%;
+  max-width: 36rem;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: #ffffff;
+  color: inherit;
+  box-shadow: -8px 0 32px rgb(15 23 42 / 0.16);
+  animation: side-panel-in 180ms ease-out;
+}
+.side-panel::backdrop {
+  background: rgb(15 23 42 / 0.4);
+}
+@keyframes side-panel-in {
+  from {
+    transform: translateX(2rem);
+  }
+}
+@media (max-width: 640px) {
+  .side-panel {
+    max-width: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .side-panel {
+    animation: none;
+  }
 }

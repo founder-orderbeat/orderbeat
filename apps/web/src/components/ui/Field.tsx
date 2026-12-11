@@ -12,29 +12,38 @@ type InputProps = Omit<React.InputHTMLAttributes<HTMLInputElement>, "onChange" |
   hint?: string;
   error?: string;
   className?: string;
+  /** Short text inside the box, before or after the value: "₹", "days". */
+  prefix?: string;
+  suffix?: string;
 };
 
-export function Field({ label, value, onChange, hint, error, required, className = "", ...rest }: InputProps) {
+export function Field({ label, value, onChange, hint, error, required, className = "", prefix, suffix, ...rest }: InputProps) {
   const id = useId();
   const note = error || hint;
   return (
     <div className={className}>
-      <label htmlFor={id} className="mb-1 block text-xs font-medium text-slate-700">
+      <label htmlFor={id} className="mb-1.5 block text-[13px] font-medium text-slate-700">
         {label}
         {required && <span className="ml-0.5 text-rose-600" aria-hidden="true">*</span>}
       </label>
-      <input
-        id={id}
-        value={value}
-        required={required}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={note ? `${id}-note` : undefined}
-        onChange={(e) => onChange(e.target.value)}
-        className={`w-full rounded-lg border bg-white ${error ? "border-rose-400" : ""}`}
-        {...rest}
-      />
+      <div className="relative">
+        {prefix && <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-slate-500">{prefix}</span>}
+        <input
+          id={id}
+          value={value}
+          required={required}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={note ? `${id}-note` : undefined}
+          onChange={(e) => onChange(e.target.value)}
+          className="w-full"
+          data-prefix={prefix}
+          data-suffix={suffix}
+          {...rest}
+        />
+        {suffix && <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-slate-500">{suffix}</span>}
+      </div>
       {note && (
-        <p id={`${id}-note`} className={`mt-1 text-xs ${error ? "text-rose-700" : "text-slate-500"}`}>
+        <p id={`${id}-note`} className={`mt-1 text-[12px] leading-4 ${error ? "text-rose-700" : "text-slate-500"}`}>
           {note}
         </p>
       )}
@@ -48,16 +57,18 @@ type SelectProps = {
   onChange: (v: string) => void;
   options: [string, string][];
   hint?: string;
+  error?: string;
   required?: boolean;
   disabled?: boolean;
   className?: string;
 };
 
-export function SelectField({ label, value, onChange, options, hint, required, disabled, className = "" }: SelectProps) {
+export function SelectField({ label, value, onChange, options, hint, error, required, disabled, className = "" }: SelectProps) {
   const id = useId();
+  const note = error || hint;
   return (
     <div className={className}>
-      <label htmlFor={id} className="mb-1 block text-xs font-medium text-slate-700">
+      <label htmlFor={id} className="mb-1.5 block text-[13px] font-medium text-slate-700">
         {label}
         {required && <span className="ml-0.5 text-rose-600" aria-hidden="true">*</span>}
       </label>
@@ -66,9 +77,10 @@ export function SelectField({ label, value, onChange, options, hint, required, d
         value={value}
         required={required}
         disabled={disabled}
-        aria-describedby={hint ? `${id}-note` : undefined}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={note ? `${id}-note` : undefined}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full rounded-lg border bg-white"
+        className="w-full"
       >
         {options.map(([v, l]) => (
           <option key={v} value={v}>
@@ -76,9 +88,9 @@ export function SelectField({ label, value, onChange, options, hint, required, d
           </option>
         ))}
       </select>
-      {hint && (
-        <p id={`${id}-note`} className="mt-1 text-xs text-slate-500">
-          {hint}
+      {note && (
+        <p id={`${id}-note`} className={`mt-1 text-[12px] leading-4 ${error ? "text-rose-700" : "text-slate-500"}`}>
+          {note}
         </p>
       )}
     </div>
@@ -90,8 +102,8 @@ export function FieldSection({ title, children, cols = 3 }: { title: string; chi
   const grid = cols === 2 ? "sm:grid-cols-2" : cols === 4 ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-2 lg:grid-cols-3";
   return (
     <fieldset className="space-y-3">
-      <legend className="text-sm font-semibold text-slate-900">{title}</legend>
-      <div className={`grid gap-3 ${grid}`}>{children}</div>
+      <legend className="mb-3 text-[15px] font-semibold text-slate-900">{title}</legend>
+      <div className={`grid items-start gap-x-4 gap-y-4 ${grid}`}>{children}</div>
     </fieldset>
   );
 }

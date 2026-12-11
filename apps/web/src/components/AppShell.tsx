@@ -385,7 +385,7 @@ export function AppShell({
           )}
           <div className="ml-auto flex items-center gap-2">
             {canOrder && (
-              <Link href="/ops/orders?new=1" className="btn-primary hidden h-9 items-center gap-1.5 rounded-lg px-3.5 text-sm sm:inline-flex">
+              <Link href="/ops/orders/new" className="btn-primary hidden h-9 items-center gap-1.5 rounded-lg px-3.5 text-sm sm:inline-flex">
                 <Plus className="h-4 w-4" aria-hidden /> New order
               </Link>
             )}

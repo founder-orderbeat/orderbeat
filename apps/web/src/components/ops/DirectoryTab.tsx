@@ -1,16 +1,18 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Plus, CheckCircle2, PauseCircle, X, Printer } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Plus, CheckCircle2, PauseCircle, Printer } from "lucide-react";
 import { apiFetch, fmtINR, Party, StockBatch, StockItem, TallyStatus, Voucher } from "@/lib/api";
 import { unitInfoOf } from "@/lib/units";
-import { OrderForm } from "@/components/ops/OrderForm";
 import { useAuth } from "@/lib/auth-context";
 import { CustomerForm } from "@/components/ops/CustomerForm";
 import { ItemForm } from "@/components/ops/ItemForm";
 import { PaymentForm } from "@/components/ops/PaymentForm";
 import { GST_RATES, GST_STATES, REG_TYPES, check, code, digits, stateName } from "@/lib/gst";
 import { Field, FieldSection, SelectField } from "@/components/ui/Field";
+import { PanelForm, SidePanel } from "@/components/ui/SidePanel";
 
 interface Props {
   token: string;
@@ -71,7 +73,10 @@ export function DirectoryTab({
   const [search, setSearch] = useState("");
   const [detail, setDetail] = useState<{ title: string; rows: [string, string][]; edit?: EditSpec } | null>(null);
   const [editValues, setEditValues] = useState<Record<string, string>>({});
+  const [editError, setEditError] = useState("");
+  const [saving, setSaving] = useState(false);
   useEffect(() => {
+    setEditError("");
     setEditValues(Object.fromEntries((detail?.edit?.fields || []).map((f) => [f.key, f.value])));
   }, [detail]);
 
@@ -92,6 +97,8 @@ export function DirectoryTab({
       setDetail(null);
       return;
     }
+    setSaving(true);
+    setEditError("");
     try {
       const res = await apiFetch<{ tally_status: TallyStatus }>(
         `/v1/${spec.kind}/${spec.id}`,
@@ -102,18 +109,20 @@ export function DirectoryTab({
       setDetail(null);
       onRefresh();
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "Save failed");
+      setEditError(err instanceof Error ? err.message : "Save failed");
+    } finally {
+      setSaving(false);
     }
   }
 
-  const [showOrderForm, setShowOrderForm] = useState(false);
-  // Links from the top bar and search: ?new=1 opens a new order, ?q= pre-fills the search.
+  const router = useRouter();
+  // Old links: ?new=1 goes to the new order page, ?q= pre-fills the search.
   useEffect(() => {
     const qs = new URLSearchParams(window.location.search);
-    if (qs.get("new") === "1") setShowOrderForm(true);
+    if (qs.get("new") === "1") router.replace("/ops/orders/new");
     const q = qs.get("q");
     if (q) setSearch(q);
-  }, []);
+  }, [router]);
 
   const [showReceiptForm, setShowReceiptForm] = useState(false);
   const [showPartyForm, setShowPartyForm] = useState(false);
@@ -196,7 +205,7 @@ export function DirectoryTab({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className={tabs?.length === 1 ? "hidden" : ""}>
         <div className="flex flex-wrap gap-1.5">
           {(
             [
@@ -225,50 +234,11 @@ export function DirectoryTab({
             </button>
           ))}
         </div>
-
-        <div className="flex flex-wrap gap-2">
-          {subTab === "parties" && <button
-            onClick={() => setShowPartyForm((v) => !v)}
-            className="btn-secondary flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs"
-          >
-            <Plus className="h-3.5 w-3.5" /> New customer
-          </button>}
-          {subTab === "items" && <button
-            onClick={() => setShowItemForm((v) => !v)}
-            className="btn-secondary flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs"
-          >
-            <Plus className="h-3.5 w-3.5" /> New item
-          </button>}
-          {(subTab === "orders" || subTab === "invoices") && canOrder && <button
-            onClick={() => setShowOrderForm((v) => !v)}
-            className="btn-primary flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs"
-          >
-            <Plus className="h-3.5 w-3.5" /> New order
-          </button>}
-          {subTab === "receipts" && canCollect && <button
-            onClick={() => setShowReceiptForm((v) => !v)}
-            className="btn-secondary flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs"
-          >
-            <Plus className="h-3.5 w-3.5" /> Record payment
-          </button>}
-        </div>
       </div>
 
       {showPartyForm && <CustomerForm token={token} onCancel={() => setShowPartyForm(false)} onDone={formDone(setShowPartyForm)} />}
 
       {showItemForm && <ItemForm token={token} onCancel={() => setShowItemForm(false)} onDone={formDone(setShowItemForm)} />}
-
-      {showOrderForm && (
-        <OrderForm
-          token={token}
-          onCancel={() => setShowOrderForm(false)}
-          onDone={(msg) => {
-            onToast(msg);
-            setShowOrderForm(false);
-            onRefresh();
-          }}
-        />
-      )}
 
       {showReceiptForm && (
         <PaymentForm token={token} parties={parties} onCancel={() => setShowReceiptForm(false)} onDone={formDone(setShowReceiptForm)} />
@@ -281,18 +251,44 @@ export function DirectoryTab({
           placeholder={subTab === "parties" ? "Search by name, area, phone, PIN or GSTIN" : subTab === "items" ? "Search by name, SKU, brand or barcode" : "Search by customer or order number"}
           aria-label="Search"
           type="search"
-          className="min-w-[200px] max-w-md flex-1 rounded-lg border bg-white"
+          className="basis-full sm:max-w-md sm:flex-1 sm:basis-52"
         />
         {isTxTab && (
           <>
-            <input type="date" aria-label="From date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="rounded-lg border bg-white" />
+            <input type="date" aria-label="From date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="flex-1 basis-[38%] sm:flex-none sm:basis-auto" />
             <span className="text-slate-400">to</span>
-            <input type="date" aria-label="To date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="rounded-lg border bg-white" />
+            <input type="date" aria-label="To date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="flex-1 basis-[38%] sm:flex-none sm:basis-auto" />
             <button type="button" onClick={() => applyPreset("today")} className="btn-secondary h-9 rounded-lg px-3 text-sm font-medium">Today</button>
             <button type="button" onClick={() => applyPreset("7d")} className="btn-secondary h-9 rounded-lg px-3 text-sm font-medium">7 days</button>
             <button type="button" onClick={() => applyPreset("all")} className="btn-secondary h-9 rounded-lg px-3 text-sm font-medium">All</button>
           </>
         )}
+        <div className="ml-auto flex flex-wrap gap-2">
+          {subTab === "parties" && <button
+            onClick={() => setShowPartyForm((v) => !v)}
+            className="btn-primary flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-sm"
+          >
+            <Plus className="h-3.5 w-3.5" /> New customer
+          </button>}
+          {subTab === "items" && <button
+            onClick={() => setShowItemForm((v) => !v)}
+            className="btn-primary flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-sm"
+          >
+            <Plus className="h-3.5 w-3.5" /> New item
+          </button>}
+          {(subTab === "orders" || subTab === "invoices") && canOrder && <Link
+            href="/ops/orders/new"
+            className="btn-primary flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-sm"
+          >
+            <Plus className="h-3.5 w-3.5" /> New order
+          </Link>}
+          {subTab === "receipts" && canCollect && <button
+            onClick={() => setShowReceiptForm((v) => !v)}
+            className="btn-primary flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-sm"
+          >
+            <Plus className="h-3.5 w-3.5" /> Record payment
+          </button>}
+        </div>
       </div>
 
       {isTxTab && (
@@ -517,37 +513,26 @@ export function DirectoryTab({
       )}
 
       {detail && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div role="dialog" aria-modal="true" aria-label={detail.title} className={`max-h-[90vh] w-full overflow-y-auto rounded-2xl bg-white p-5 shadow-xl ${detail.edit ? "max-w-2xl" : "max-w-md"}`}>
-            <div className="mb-3 flex items-center justify-between">
-              <strong className="text-sm text-brand-navy">{detail.title}</strong>
-              <button onClick={() => setDetail(null)} className="rounded p-1 hover:bg-slate-100">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="space-y-2 text-xs">
-              {detail.rows.map(([k, v]) => (
-                <div key={k} className="flex justify-between gap-4 border-b border-slate-100 pb-1.5">
-                  <span className="shrink-0 text-slate-500">{k}</span>
-                  <span className="text-right font-medium text-slate-900">{v}</span>
-                </div>
-              ))}
-            </div>
-            {detail.edit && (() => {
+        <SidePanel key={detail.title} title={detail.title} onClose={() => setDetail(null)}>
+          {!detail.edit && <div className="flex-1 overflow-y-auto px-5 py-5 sm:px-6"><DetailRows rows={detail.rows} /></div>}
+          {detail.edit && (() => {
               const fields = detail.edit.fields;
               const errs = Object.fromEntries(fields.map((f) => [f.key, f.check ? f.check(editValues[f.key] ?? "", editValues) : ""]));
               const changed = fields.some((f) => (editValues[f.key] ?? "") !== f.value);
               const groups = Array.from(new Set(fields.map((f) => f.group || "")));
               return (
-                <form
-                  noValidate
-                  className="mt-4 space-y-4 border-t border-slate-200 pt-4"
+                <PanelForm
                   onSubmit={(e) => {
                     e.preventDefault();
                     if (Object.values(errs).some(Boolean)) return;
                     void saveEdit();
                   }}
+                  onCancel={() => setDetail(null)}
+                  error={editError}
+                  submitDisabled={!changed || saving}
+                  submitLabel={saving ? "Saving…" : "Save changes"}
                 >
+                  <DetailRows rows={detail.rows} />
                   {groups.map((g) => (
                     <FieldSection key={g} title={g || "Edit"} cols={2}>
                       {fields
@@ -558,7 +543,7 @@ export function DirectoryTab({
                           // Show an error once the value differs from what was saved.
                           const err = val !== f.value ? errs[f.key] : "";
                           return f.type === "select" ? (
-                            <SelectField key={f.key} label={f.label} value={val} onChange={setVal} options={f.options || []} hint={err || f.hint} />
+                            <SelectField key={f.key} label={f.label} value={val} onChange={setVal} options={f.options || []} error={err} hint={f.hint} />
                           ) : (
                             <Field
                               key={f.key}
@@ -579,21 +564,25 @@ export function DirectoryTab({
                     Name, phone, address, GST, PAN, credit limit, group, HSN and rate go to Tally on the next sync. If Tally changed the same
                     money or tax field meanwhile, it waits in the Sync Center for a decision.
                   </p>
-                  <div className="flex justify-end gap-2">
-                    <button type="button" onClick={() => setDetail(null)} className="btn-secondary rounded-lg px-3 py-2 text-sm">
-                      Cancel
-                    </button>
-                    <button type="submit" disabled={!changed} className="btn-primary rounded-lg px-4 py-2 text-sm">
-                      Save changes
-                    </button>
-                  </div>
-                </form>
+                </PanelForm>
               );
             })()}
-          </div>
-        </div>
+        </SidePanel>
       )}
     </div>
+  );
+}
+
+function DetailRows({ rows }: { rows: [string, string][] }) {
+  return (
+    <dl className="divide-y divide-slate-200 rounded-xl bg-slate-50 px-4 text-sm">
+      {rows.map(([k, v]) => (
+        <div key={k} className="flex justify-between gap-4 py-2">
+          <dt className="shrink-0 text-slate-500">{k}</dt>
+          <dd className="min-w-0 break-words text-right font-medium text-slate-900">{v}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
