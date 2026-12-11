@@ -3,36 +3,10 @@ DB_NAME ?= orderbeat_dev
 
 .PHONY: migrate seed test-go test-web test-mobile test-all dev-api dev-agent dev-web dev-web-proxy dev-mobile dev-mock-tally build-agent-windows
 
-# Runs every migration in order against $(DB_NAME) as your local superuser.
+# Applies the migrations $(DB_NAME) does not have yet, as your local superuser.
+# A database with tables but no record of its migrations needs BASELINE=<last one it has>.
 migrate:
-	$(PSQL) -h 127.0.0.1 -d $(DB_NAME) -v ON_ERROR_STOP=1 \
-		-f db/migrations/001_sprint1_core_and_ai_ready.sql \
-		-f db/migrations/002_edd_v13_27_full_schema.sql \
-		-f db/migrations/003_prod_hardening.sql \
-		-f db/migrations/004_super_admin_platform.sql \
-		-f db/migrations/005_sync_halt_and_gst_print.sql \
-		-f db/migrations/006_platform_billing_flags_ota.sql \
-		-f db/migrations/007_production_schema_normalization.sql \
-		-f db/migrations/008_platform_support_role.sql \
-		-f db/migrations/009_demo_requests.sql \
-		-f db/migrations/010_platform_sales_and_lead_timeline.sql \
-		-f db/migrations/011_platform_admin_and_license_requests.sql \
-		-f db/migrations/012_targets_pjp_compliance.sql \
-		-f db/migrations/013_expenses_forms_chat.sql \
-		-f db/migrations/014_new_feature_flags.sql \
-		-f db/migrations/015_team_scope.sql \
-		-f db/migrations/016_platform_settings.sql \
-		-f db/migrations/017_webauthn_passkeys.sql \
-		-f db/migrations/018_voucher_series.sql \
-		-f db/migrations/019_item_units.sql \
-		-f db/migrations/020_master_outbox.sql \
-		-f db/migrations/021_two_way_masters.sql \
-		-f db/migrations/022_field_sales_foundation.sql \
-		-f db/migrations/023_growth_and_controls.sql \
-		-f db/migrations/024_tdl_sync.sql \
-		-f db/migrations/025_force_rls.sql \
-		-f db/migrations/026_demo_company.sql \
-		-f db/migrations/027_more_master_fields.sql
+	@PSQL="$(PSQL)" DB_NAME="$(DB_NAME)" BASELINE="$(BASELINE)" ./scripts/migrate.sh
 
 seed:
 	$(PSQL) -h 127.0.0.1 -d $(DB_NAME) -v ON_ERROR_STOP=1 -f db/seeds/001_dev_seed.sql
