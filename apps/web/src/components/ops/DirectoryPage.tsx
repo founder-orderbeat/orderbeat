@@ -145,7 +145,8 @@ export function DirectoryPage({
       {session && (
         <div className="no-print space-y-4">
           <LoadErrorBanner message={loadError} onRetry={() => void load()} />
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+          {/* No card around the list: the table is the card (no boxes inside boxes). */}
+          <div>
             <DirectoryTab
               token={session.access_token}
               loadFailed={Boolean(loadError)}

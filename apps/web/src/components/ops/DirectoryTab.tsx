@@ -396,21 +396,23 @@ export function DirectoryTab({
         </form>
       )}
 
-      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
+      <div className="flex flex-wrap items-center gap-2 text-xs">
         <input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search party, SKU, voucher #..."
-          className="min-w-[200px] flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5"
+          placeholder={subTab === "parties" ? "Search customers by name, code or area" : subTab === "items" ? "Search items by name or SKU" : "Search by customer or order number"}
+          aria-label="Search"
+          type="search"
+          className="min-w-[200px] max-w-md flex-1 rounded-lg border bg-white"
         />
         {isTxTab && (
           <>
-            <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2 py-1" />
+            <input type="date" aria-label="From date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="rounded-lg border bg-white" />
             <span className="text-slate-400">to</span>
-            <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2 py-1" />
-            <button type="button" onClick={() => applyPreset("today")} className="btn-secondary rounded px-2 py-1 font-medium">Today</button>
-            <button type="button" onClick={() => applyPreset("7d")} className="btn-secondary rounded px-2 py-1 font-medium">7D</button>
-            <button type="button" onClick={() => applyPreset("all")} className="btn-secondary rounded px-2 py-1 font-medium">All</button>
+            <input type="date" aria-label="To date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="rounded-lg border bg-white" />
+            <button type="button" onClick={() => applyPreset("today")} className="btn-secondary h-9 rounded-lg px-3 text-sm font-medium">Today</button>
+            <button type="button" onClick={() => applyPreset("7d")} className="btn-secondary h-9 rounded-lg px-3 text-sm font-medium">7 days</button>
+            <button type="button" onClick={() => applyPreset("all")} className="btn-secondary h-9 rounded-lg px-3 text-sm font-medium">All</button>
           </>
         )}
       </div>

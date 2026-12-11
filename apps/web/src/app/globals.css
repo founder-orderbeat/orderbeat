@@ -81,3 +81,47 @@ main select {
     @apply border border-slate-300 bg-white font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50;
   }
 }
+
+/*
+ * Form fields: one size and look everywhere in the app, whatever padding or
+ * text size each page wrote on them. These rules are outside any layer, so
+ * they win over Tailwind's utilities; widths and fonts stay as each page set them.
+ */
+main input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]):not([type="color"]):not([type="hidden"]),
+main select {
+  height: 2.25rem;
+  padding-block: 0;
+  padding-inline: 0.75rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  border-radius: 0.5rem;
+  border-color: #d6dae0;
+  background-color: #ffffff;
+}
+main select {
+  padding-inline-end: 2rem;
+}
+main textarea {
+  padding: 0.5rem 0.75rem;
+  font-size: 0.875rem;
+  line-height: 1.375rem;
+  border-radius: 0.5rem;
+  border-color: #d6dae0;
+}
+main input:focus-visible,
+main select:focus-visible,
+main textarea:focus-visible {
+  outline: none;
+  border-color: #11a57b;
+  box-shadow: 0 0 0 3px rgb(17 165 123 / 0.18);
+}
+main input::placeholder,
+main textarea::placeholder {
+  color: #8a94a3;
+}
+main input:disabled,
+main select:disabled,
+main textarea:disabled {
+  background-color: #f6f7f9;
+  color: #5b6474;
+}
