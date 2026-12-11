@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { apiFetch, fmtINR, Party, StockItem } from "@/lib/api";
 import { formatQty, toBase, toQuantities, unitInfoOf, factorOf } from "@/lib/units";
+import { useSearch } from "@/lib/use-search";
+import { CustomerPicker } from "@/components/ops/CustomerPicker";
 import { Field } from "@/components/ui/Field";
 
 // New order: find the customer, add as many items as needed (quantity in any of
@@ -14,21 +16,6 @@ interface Line {
   key: number;
   item: StockItem | null;
   qty: Record<string, number>;
-}
-
-function useSearch<T>(path: string, token: string, q: string): T[] {
-  const [rows, setRows] = useState<T[]>([]);
-  useEffect(() => {
-    const t = setTimeout(() => {
-      const qs = new URLSearchParams({ limit: "20" });
-      if (q.trim()) qs.set("q", q.trim());
-      apiFetch<{ items: T[] }>(`${path}?${qs}`, {}, token)
-        .then((r) => setRows(r.items || []))
-        .catch(() => setRows([]));
-    }, 250);
-    return () => clearTimeout(t);
-  }, [path, token, q]);
-  return rows;
 }
 
 function ItemPicker({ token, value, onPick }: { token: string; value: StockItem | null; onPick: (it: StockItem) => void }) {
@@ -95,10 +82,7 @@ export function OrderForm({
   onDone: (message: string) => void;
   onCancel: () => void;
 }) {
-  const [partyQ, setPartyQ] = useState("");
   const [party, setParty] = useState<Party | null>(null);
-  const [partyOpen, setPartyOpen] = useState(false);
-  const parties = useSearch<Party>("/v1/parties", token, partyQ);
   const nextKey = useRef(1);
   const [lines, setLines] = useState<Line[]>([{ key: 0, item: null, qty: {} }]);
   const [busy, setBusy] = useState(false);
@@ -162,54 +146,7 @@ export function OrderForm({
   return (
     <form onSubmit={submit} className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
       <div className="space-y-6 rounded-2xl border border-slate-200 bg-white p-4 sm:p-6">
-      <div>
-        <label htmlFor="order-customer" className="mb-1.5 block text-[13px] font-medium text-slate-700">Customer</label>
-        {party && !partyOpen ? (
-          <button type="button" onClick={() => setPartyOpen(true)} className="btn-secondary flex w-full flex-wrap items-center gap-x-3 rounded-lg px-3 py-2 text-left text-xs">
-            <span className="font-semibold text-brand-navy">{party.name}</span>
-            <span className="text-slate-500">{[party.area_name, party.city_name].filter(Boolean).join(", ")}</span>
-            <span className="text-slate-500">Due {fmtINR(party.open_due)}{party.credit_limit > 0 ? ` of ${fmtINR(party.credit_limit)} limit` : ""}</span>
-            {party.credit_hold && <span className="rounded bg-rose-50 px-1.5 py-0.5 font-semibold text-rose-700">On credit hold</span>}
-          </button>
-        ) : (
-          <div className="relative">
-            <input
-              id="order-customer"
-              type="search"
-              autoComplete="off"
-              value={partyQ}
-              onChange={(e) => setPartyQ(e.target.value)}
-              onFocus={() => setPartyOpen(true)}
-              onBlur={() => setTimeout(() => setPartyOpen(false), 150)}
-              placeholder="Search customer by name, area or code"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-            />
-            {partyOpen && (
-              <div className="absolute z-30 mt-1 max-h-60 w-full overflow-auto rounded-lg border border-slate-200 bg-white shadow-lg">
-                {parties.length === 0 && <div className="px-3 py-2 text-xs text-slate-500">No customers found. Add one under Customers first.</div>}
-                {parties.map((p) => (
-                  <button
-                    type="button"
-                    key={p.id}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => {
-                      setParty(p);
-                      setPartyOpen(false);
-                      setPartyQ("");
-                    }}
-                    className="block w-full px-3 py-1.5 text-left text-xs hover:bg-slate-50"
-                  >
-                    <span className="font-semibold text-brand-navy">{p.name}</span>
-                    <span className="ml-2 text-slate-500">
-                      {[p.area_name, p.city_name].filter(Boolean).join(", ")} · due {fmtINR(p.open_due)}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
+      <CustomerPicker token={token} value={party} onPick={setParty} />
 
       <div className="space-y-2">
         <div className="hidden grid-cols-12 gap-2 px-1 text-xs font-semibold text-slate-500 sm:grid">

@@ -646,7 +646,8 @@ func (s *Server) handleListParties(w http.ResponseWriter, r *http.Request, claim
 			SELECT count(*)
 			FROM parties
 			WHERE ($1 = '' OR LOWER(name) LIKE '%' || LOWER($1) || '%' OR LOWER(party_code) LIKE '%' || LOWER($1) || '%' OR LOWER(city_name) LIKE '%' || LOWER($1) || '%'
-			       OR COALESCE(phone,'') LIKE '%' || $1 || '%' OR COALESCE(pincode,'') = $1 OR UPPER(COALESCE(gstin,'')) = UPPER($1))
+			       OR LOWER(COALESCE(area_name,'')) LIKE '%' || LOWER($1) || '%'
+			       OR COALESCE(phone,'') LIKE '%' || $1 || '%' OR COALESCE(pincode,'') = $1 OR UPPER(COALESCE(gstin,'')) LIKE '%' || UPPER($1) || '%')
 		`, searchQ).Scan(&total); err != nil {
 			return err
 		}
@@ -658,7 +659,8 @@ func (s *Server) handleListParties(w http.ResponseWriter, r *http.Request, claim
 			       COALESCE(alt_phone,''), COALESCE(email,''), COALESCE(pan,''), COALESCE(gst_registration_type,''), credit_days
 			FROM parties
 			WHERE ($1 = '' OR LOWER(name) LIKE '%' || LOWER($1) || '%' OR LOWER(party_code) LIKE '%' || LOWER($1) || '%' OR LOWER(city_name) LIKE '%' || LOWER($1) || '%'
-			       OR COALESCE(phone,'') LIKE '%' || $1 || '%' OR COALESCE(pincode,'') = $1 OR UPPER(COALESCE(gstin,'')) = UPPER($1))
+			       OR LOWER(COALESCE(area_name,'')) LIKE '%' || LOWER($1) || '%'
+			       OR COALESCE(phone,'') LIKE '%' || $1 || '%' OR COALESCE(pincode,'') = $1 OR UPPER(COALESCE(gstin,'')) LIKE '%' || UPPER($1) || '%')
 			ORDER BY name ASC
 			LIMIT $2 OFFSET $3
 		`, searchQ, limit, offset)

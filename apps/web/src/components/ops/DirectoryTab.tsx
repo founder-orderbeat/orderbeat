@@ -16,6 +16,11 @@ import { PanelForm, SidePanel } from "@/components/ui/SidePanel";
 
 interface Props {
   token: string;
+  /** What is typed in the search box; the page asks the server for the matches. */
+  search: string;
+  setSearch: (v: string) => void;
+  /** The lists on screen already answer the search (so an empty one means no match). */
+  searched: boolean;
   /** The list could not be loaded: say so instead of "No … yet". */
   loadFailed?: boolean;
   parties: Party[];
@@ -43,6 +48,9 @@ export type DirTab = "parties" | "items" | "orders" | "invoices" | "receipts";
 
 export function DirectoryTab({
   token,
+  search,
+  setSearch,
+  searched,
   loadFailed,
   parties,
   items,
@@ -70,7 +78,6 @@ export function DirectoryTab({
   const canCollect = canOrder || role === "DELIVERY_EXEC";
   // Money, tax and credit terms are the office's to change (the API agrees).
   const office = ["ADMIN", "SALES_MGR", "ACCOUNTANT"].includes(role);
-  const [search, setSearch] = useState("");
   const [detail, setDetail] = useState<{ title: string; rows: [string, string][]; edit?: EditSpec } | null>(null);
   const [editValues, setEditValues] = useState<Record<string, string>>({});
   const [editError, setEditError] = useState("");
@@ -116,12 +123,9 @@ export function DirectoryTab({
   }
 
   const router = useRouter();
-  // Old links: ?new=1 goes to the new order page, ?q= pre-fills the search.
+  // Old links: ?new=1 goes to the new order page.
   useEffect(() => {
-    const qs = new URLSearchParams(window.location.search);
-    if (qs.get("new") === "1") router.replace("/ops/orders/new");
-    const q = qs.get("q");
-    if (q) setSearch(q);
+    if (new URLSearchParams(window.location.search).get("new") === "1") router.replace("/ops/orders/new");
   }, [router]);
 
   const [showReceiptForm, setShowReceiptForm] = useState(false);
@@ -194,7 +198,7 @@ export function DirectoryTab({
     }
   }
 
-  const q = search.toLowerCase();
+  const noMatch = searched ? `Nothing found for “${search.trim()}”.` : "";
   const isTxTab = subTab === "orders" || subTab === "invoices" || subTab === "receipts";
   const activeVouchers =
     subTab === "orders"
@@ -241,7 +245,7 @@ export function DirectoryTab({
       {showItemForm && <ItemForm token={token} onCancel={() => setShowItemForm(false)} onDone={formDone(setShowItemForm)} />}
 
       {showReceiptForm && (
-        <PaymentForm token={token} parties={parties} onCancel={() => setShowReceiptForm(false)} onDone={formDone(setShowReceiptForm)} />
+        <PaymentForm token={token} onCancel={() => setShowReceiptForm(false)} onDone={formDone(setShowReceiptForm)} />
       )}
 
       <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -308,10 +312,9 @@ export function DirectoryTab({
             </thead>
             <tbody className="divide-y divide-slate-100">
               {activeVouchers.length === 0 && (
-                <tr><td colSpan={8} className="px-3 py-6 text-center text-slate-500">{loadFailed ? "Could not load this list. Use Retry above." : subTab === "receipts" ? "No payments yet. Record one, or they arrive from Tally once it is connected." : subTab === "invoices" ? "No invoices yet. They arrive from Tally once it is connected." : "No orders yet. Create one with New order, or connect Tally to bring yours in."}</td></tr>
+                <tr><td colSpan={8} className="px-3 py-6 text-center text-slate-500">{loadFailed ? "Could not load this list. Use Retry above." : noMatch || (subTab === "receipts" ? "No payments yet. Record one, or they arrive from Tally once it is connected." : subTab === "invoices" ? "No invoices yet. They arrive from Tally once it is connected." : "No orders yet. Create one with New order, or connect Tally to bring yours in.")}</td></tr>
               )}
               {activeVouchers
-                .filter((v) => !q || v.voucher_number.toLowerCase().includes(q) || (v.party_name || "").toLowerCase().includes(q))
                 .map((v) => (
                   <tr
                     key={v.id}
@@ -396,10 +399,9 @@ export function DirectoryTab({
             </thead>
             <tbody className="divide-y divide-slate-100">
               {parties.length === 0 && (
-                <tr><td colSpan={6} className="px-3 py-6 text-center text-slate-500">{loadFailed ? "Could not load this list. Use Retry above." : "No customers yet. Add one with New customer, or connect Tally to bring in your ledgers."}</td></tr>
+                <tr><td colSpan={6} className="px-3 py-6 text-center text-slate-500">{loadFailed ? "Could not load this list. Use Retry above." : noMatch || "No customers yet. Add one with New customer, or connect Tally to bring in your ledgers."}</td></tr>
               )}
               {parties
-                .filter((p) => !q || [p.name, p.area_name, p.city_name, p.party_code, p.phone, p.pincode, p.gstin].some((x) => (x || "").toLowerCase().includes(q)))
                 .map((p) => (
                   <tr
                     key={p.id}
@@ -452,9 +454,9 @@ export function DirectoryTab({
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {items.length === 0 && (
-                  <tr><td colSpan={4} className="px-3 py-6 text-center text-slate-500">{loadFailed ? "Could not load this list. Use Retry above." : "No items yet. Add one with New item, or connect Tally to bring in your stock items."}</td></tr>
+                  <tr><td colSpan={4} className="px-3 py-6 text-center text-slate-500">{loadFailed ? "Could not load this list. Use Retry above." : noMatch || "No items yet. Add one with New item, or connect Tally to bring in your stock items."}</td></tr>
                 )}
-                {items.filter((it) => !q || [it.name, it.sku, it.brand, it.barcode].some((x) => (x || "").toLowerCase().includes(q))).map((it) => (
+                {items.map((it) => (
                   <tr
                     key={it.id}
                     onClick={() =>

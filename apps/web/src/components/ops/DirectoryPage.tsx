@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Printer, X } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { DirectoryTab, DirTab } from "@/components/ops/DirectoryTab";
@@ -12,23 +12,33 @@ import { stateName } from "@/lib/gst";
 import { apiFetch, fmtINR, Party, StockBatch, StockItem, Voucher, VoucherDetail } from "@/lib/api";
 
 const PAGE_SIZE = 25;
+const PAGER_LABEL: Record<DirTab, string> = { parties: "Customers", items: "Items", orders: "Sales orders", invoices: "Invoices", receipts: "Payments" };
 
 /**
  * One list page of the sales area: Orders (orders + invoices), Payments,
  * Customers or Items. All four share loading, the voucher drawer and printing.
  */
-export function DirectoryPage({
-  title,
-  subtitle,
-  tabs,
-  extras,
-}: {
+export function DirectoryPage(props: DirectoryPageProps) {
+  // The page reads ?q= from the address, which Next.js wants inside Suspense.
+  return (
+    <Suspense>
+      <Directory {...props} />
+    </Suspense>
+  );
+}
+
+interface DirectoryPageProps {
   title: string;
   subtitle: string;
   tabs: DirTab[];
   /** More sections for this page below the list (e.g. outlet health on Customers). */
   extras?: (ctx: { token: string; role: string; toast: (m: string) => void }) => React.ReactNode;
-}) {
+}
+
+type Offsets = Record<DirTab, number>;
+const FIRST_PAGE: Offsets = { parties: 0, items: 0, orders: 0, invoices: 0, receipts: 0 };
+
+function Directory({ title, subtitle, tabs, extras }: DirectoryPageProps) {
   const router = useRouter();
   const { session, loading } = useAuth();
   const [dateFrom, setDateFrom] = useState("");
@@ -37,11 +47,15 @@ export function DirectoryPage({
   const [items, setItems] = useState<StockItem[]>([]);
   const [batches, setBatches] = useState<StockBatch[]>([]);
   const [vouchers, setVouchers] = useState<Voucher[]>([]);
-  const [partyOffset, setPartyOffset] = useState(0);
   const [partyTotal, setPartyTotal] = useState(0);
-  const [itemOffset, setItemOffset] = useState(0);
   const [itemTotal, setItemTotal] = useState(0);
-  const [orderOffset, setOrderOffset] = useState(0);
+  const [offsets, setOffsets] = useState<Offsets>(FIRST_PAGE);
+  // What is typed, and (a moment later) what the lists were asked for.
+  const linkQuery = useSearchParams().get("q") || "";
+  const [search, setSearch] = useState(linkQuery);
+  const [query, setQuery] = useState(linkQuery);
+  const [shownQuery, setShownQuery] = useState("");
+  const loadNo = useRef(0);
   const [activeTab, setActiveTab] = useState<DirTab>(tabs[0]);
   const [loadError, setLoadError] = useState("");
   const [orderTotal, setOrderTotal] = useState(0);
@@ -64,10 +78,28 @@ export function DirectoryPage({
     showToast(msg);
   }, [showToast]);
 
+  // A search result opened while already on this page only changes the address.
+  useEffect(() => {
+    if (linkQuery) setSearch(linkQuery);
+  }, [linkQuery]);
+  useEffect(() => {
+    const t = setTimeout(() => setQuery(search.trim()), 250);
+    return () => clearTimeout(t);
+  }, [search]);
+  // Another search or period starts at its first page.
+  useEffect(() => setOffsets(FIRST_PAGE), [query, dateFrom, dateTo]);
+
   const load = useCallback(async () => {
     if (!session) return;
     const tk = session.access_token;
+    const mine = ++loadNo.current;
     const baseQs = new URLSearchParams();
+    if (query) baseQs.set("q", query);
+    const buildPath = (path: string, offset: number) => {
+      const qs = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
+      if (query) qs.set("q", query);
+      return `${path}?${qs.toString()}`;
+    };
     if (dateFrom) baseQs.set("from", dateFrom);
     if (dateTo) baseQs.set("to", dateTo);
 
@@ -80,13 +112,15 @@ export function DirectoryPage({
     };
 
     const [p, it, bt, so, inv, rcp] = await Promise.allSettled([
-      apiFetch<{ items: Party[]; total?: number }>(`/v1/parties?limit=${PAGE_SIZE}&offset=${partyOffset}`, {}, tk),
-      apiFetch<{ items: StockItem[]; total?: number }>(`/v1/items?limit=${PAGE_SIZE}&offset=${itemOffset}`, {}, tk),
+      apiFetch<{ items: Party[]; total?: number }>(buildPath("/v1/parties", offsets.parties), {}, tk),
+      apiFetch<{ items: StockItem[]; total?: number }>(buildPath("/v1/items", offsets.items), {}, tk),
       apiFetch<{ items: StockBatch[] }>("/v1/batches", {}, tk),
-      apiFetch<{ items: Voucher[]; total?: number }>(buildVPath("SALES_ORDER", orderOffset), {}, tk),
-      apiFetch<{ items: Voucher[]; total?: number }>(buildVPath("SALES_INVOICE", 0), {}, tk),
-      apiFetch<{ items: Voucher[]; total?: number }>(buildVPath("RECEIPT", 0), {}, tk),
+      apiFetch<{ items: Voucher[]; total?: number }>(buildVPath("SALES_ORDER", offsets.orders), {}, tk),
+      apiFetch<{ items: Voucher[]; total?: number }>(buildVPath("SALES_INVOICE", offsets.invoices), {}, tk),
+      apiFetch<{ items: Voucher[]; total?: number }>(buildVPath("RECEIPT", offsets.receipts), {}, tk),
     ]);
+    if (mine !== loadNo.current) return; // a newer search or page is on its way
+    setShownQuery(query);
     if (p.status === "fulfilled") {
       setParties(p.value.items || []);
       setPartyTotal(p.value.total ?? p.value.items?.length ?? 0);
@@ -112,7 +146,7 @@ export function DirectoryPage({
       setReceiptTotal(rcp.value.total ?? rcp.value.items?.length ?? 0);
     }
     setVouchers(combined);
-  }, [session, dateFrom, dateTo, partyOffset, itemOffset, orderOffset]);
+  }, [session, dateFrom, dateTo, query, offsets]);
 
   useEffect(() => {
     if (!loading && !session) router.replace("/");
@@ -139,6 +173,11 @@ export function DirectoryPage({
     }
   }
 
+  // The pager for the list on screen.
+  const total = { parties: partyTotal, items: itemTotal, orders: orderTotal, invoices: invoiceTotal, receipts: receiptTotal }[activeTab];
+  const offset = offsets[activeTab];
+  const turnTo = (n: number) => setOffsets((o) => ({ ...o, [activeTab]: n }));
+
   const docTitle =
     printVoucher?.voucher_type === "SALES_INVOICE"
       ? "TAX INVOICE"
@@ -158,6 +197,9 @@ export function DirectoryPage({
           <div>
             <DirectoryTab
               token={session.access_token}
+              search={search}
+              setSearch={setSearch}
+              searched={Boolean(search.trim()) && search.trim() === shownQuery}
               loadFailed={Boolean(loadError)}
               parties={parties}
               items={items}
@@ -177,55 +219,13 @@ export function DirectoryPage({
               tabs={tabs}
               initialTab={tabs[0]}
             />
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 text-xs text-slate-600">
-              {activeTab === "orders" && (
+            <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3 text-xs text-slate-600">
+              <span className="font-semibold">{PAGER_LABEL[activeTab]}:</span>
               <div className="flex items-center gap-2">
-                <span className="font-semibold">Sales orders:</span>
-                <span>{orderTotal === 0 ? "0" : `${orderOffset + 1}-${Math.min(orderOffset + PAGE_SIZE, orderTotal)} of ${orderTotal}`}</span>
-                <button
-                  disabled={orderOffset === 0}
-                  onClick={() => setOrderOffset((o) => Math.max(0, o - PAGE_SIZE))}
-                  className="btn-secondary rounded px-2 py-0.5"
-                >Prev</button>
-                <button
-                  disabled={orderOffset + PAGE_SIZE >= orderTotal}
-                  onClick={() => setOrderOffset((o) => o + PAGE_SIZE)}
-                  className="btn-secondary rounded px-2 py-0.5"
-                >Next</button>
+                <span>{total === 0 ? "0" : `${offset + 1}-${Math.min(offset + PAGE_SIZE, total)} of ${total}`}</span>
+                <button disabled={offset === 0} onClick={() => turnTo(Math.max(0, offset - PAGE_SIZE))} className="btn-secondary rounded px-2 py-0.5">Prev</button>
+                <button disabled={offset + PAGE_SIZE >= total} onClick={() => turnTo(offset + PAGE_SIZE)} className="btn-secondary rounded px-2 py-0.5">Next</button>
               </div>
-              )}
-              {activeTab === "parties" && (
-              <div className="flex items-center gap-2">
-                <span className="font-semibold">Customers:</span>
-                <span>{partyTotal === 0 ? "0" : `${partyOffset + 1}-${Math.min(partyOffset + PAGE_SIZE, partyTotal)} of ${partyTotal}`}</span>
-                <button
-                  disabled={partyOffset === 0}
-                  onClick={() => setPartyOffset((o) => Math.max(0, o - PAGE_SIZE))}
-                  className="btn-secondary rounded px-2 py-0.5"
-                >Prev</button>
-                <button
-                  disabled={partyOffset + PAGE_SIZE >= partyTotal}
-                  onClick={() => setPartyOffset((o) => o + PAGE_SIZE)}
-                  className="btn-secondary rounded px-2 py-0.5"
-                >Next</button>
-              </div>
-              )}
-              {activeTab === "items" && (
-              <div className="flex items-center gap-2">
-                <span className="font-semibold">Items:</span>
-                <span>{itemTotal === 0 ? "0" : `${itemOffset + 1}-${Math.min(itemOffset + PAGE_SIZE, itemTotal)} of ${itemTotal}`}</span>
-                <button
-                  disabled={itemOffset === 0}
-                  onClick={() => setItemOffset((o) => Math.max(0, o - PAGE_SIZE))}
-                  className="btn-secondary rounded px-2 py-0.5"
-                >Prev</button>
-                <button
-                  disabled={itemOffset + PAGE_SIZE >= itemTotal}
-                  onClick={() => setItemOffset((o) => o + PAGE_SIZE)}
-                  className="btn-secondary rounded px-2 py-0.5"
-                >Next</button>
-              </div>
-              )}
             </div>
           </div>
 

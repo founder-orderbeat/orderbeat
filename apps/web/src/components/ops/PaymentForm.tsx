@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { apiFetch, Party } from "@/lib/api";
+import { CustomerPicker } from "@/components/ops/CustomerPicker";
 import { Field, FieldSection, SelectField } from "@/components/ui/Field";
 import { PanelForm, SidePanel } from "@/components/ui/SidePanel";
 import { digits } from "@/lib/gst";
@@ -19,16 +20,15 @@ const MODES: [string, string][] = [
 
 export function PaymentForm({
   token,
-  parties,
   onDone,
   onCancel,
 }: {
   token: string;
-  parties: Party[];
   onDone: (msg: string) => void;
   onCancel: () => void;
 }) {
-  const [partyId, setPartyId] = useState(parties[0]?.id || "");
+  // No customer is chosen to start with, so money is not recorded against the wrong one.
+  const [party, setParty] = useState<Party | null>(null);
   const [amount, setAmount] = useState("");
   const [mode, setMode] = useState("UPI");
   const [agst, setAgst] = useState("");
@@ -41,7 +41,7 @@ export function PaymentForm({
   const [error, setError] = useState("");
 
   const errors = {
-    party: partyId ? "" : "Choose the customer",
+    party: party ? "" : "Choose the customer",
     amount: Number(amount) > 0 ? "" : "Enter the amount received",
     cheque: mode === "CHEQUE" && !chequeNo ? "Enter the cheque number" : "",
   };
@@ -49,7 +49,7 @@ export function PaymentForm({
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setTouched(true);
-    if (Object.values(errors).some(Boolean)) return;
+    if (!party || Object.values(errors).some(Boolean)) return;
     setBusy(true);
     setError("");
     try {
@@ -58,7 +58,7 @@ export function PaymentForm({
         {
           method: "POST",
           body: JSON.stringify({
-            party_id: partyId,
+            party_id: party.id,
             amount: Number(amount),
             payment_mode: mode,
             agst_ref_number: agst.trim() || "ON_ACCOUNT",
@@ -82,14 +82,7 @@ export function PaymentForm({
     <SidePanel title="Record payment" subtitle="Goes to Tally as a receipt." onClose={onCancel}>
     <PanelForm onSubmit={submit} onCancel={onCancel} error={error} submitDisabled={busy} submitLabel={busy ? "Saving…" : "Save payment"}>
       <FieldSection title="Payment" cols={2}>
-        <SelectField
-          label="Customer"
-          required
-          value={partyId}
-          onChange={setPartyId}
-          options={parties.length ? parties.map((p) => [p.id, p.name] as [string, string]) : [["", "No customers yet"]]}
-          className="sm:col-span-2"
-        />
+        <CustomerPicker token={token} value={party} onPick={setParty} required error={touched ? errors.party : ""} className="sm:col-span-2" />
         <Field
           label="Amount" prefix="₹"
           required
