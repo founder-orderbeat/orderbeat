@@ -23,7 +23,7 @@
 ;; ============================================================================
 
 [System: Formula]
-    OBTDLVersion : "13.28.0"
+    OBTDLVersion : "13.29.0"
 
 ;; ----------------------------------------------------------------------------
 ;; Company-level settings stored in Tally (entered once per company)
@@ -214,6 +214,16 @@
     Type : String
 [Variable: OBMAddr3]
     Type : String
+[Variable: OBMPincode]
+    Type : String
+[Variable: OBMEmail]
+    Type : String
+[Variable: OBMContact]
+    Type : String
+[Variable: OBMPAN]
+    Type : String
+[Variable: OBVNarration]
+    Type : String
 [Variable: OBMCreditLimit]
     Type : Number
 [Variable: OBMHSN]
@@ -350,6 +360,11 @@
     OBMAddr1          : ""
     OBMAddr2          : ""
     OBMAddr3          : ""
+    OBMPincode        : ""
+    OBMEmail          : ""
+    OBMContact        : ""
+    OBMPAN            : ""
+    OBVNarration      : ""
     OBMCreditLimit    : 0
     OBMHSN            : ""
     OBMGSTRate        : 0
@@ -735,23 +750,27 @@
     15 :    Set  : OBMAddr1       : $address1
     16 :    Set  : OBMAddr2       : $address2
     17 :    Set  : OBMAddr3       : $address3
-    18 :    Set  : OBMCreditLimit : $$Number:$credit_limit
-    19 :    Set  : OBMHSN         : $hsn_code
-    20 :    Set  : OBMGSTRate     : $$Number:$gst_rate
-    21 :    Set  : OBMHalfRate    : $$Number:$half_rate
-    22 :    Set  : OBMGSTFrom     : $gst_from
-    23 :    Set  : OBMBaseUnit    : $base_unit
-    24 :    Set  : OBMAltUnit     : $alt_unit
-    25 :    Set  : OBMDenominator : $$Number:$denominator
-    26 :    Set  : OBMConversion  : $$Number:$conversion
-    27 :    Set  : OBMRateText    : $rate_text
-    28 :    If   : ##OBMKind = "LEDGER"
-    29 :       Call : OBSaveLedger
-    30 :    Else
-    31 :       Call : OBSaveItem
-    32 :    End If
-    33 :    Call : OBPostResult
-    34 : End Walk
+    18 :    Set  : OBMPincode     : $pincode
+    19 :    Set  : OBMEmail       : $email
+    20 :    Set  : OBMContact     : $contact_person
+    21 :    Set  : OBMPAN         : $pan
+    22 :    Set  : OBMCreditLimit : $$Number:$credit_limit
+    23 :    Set  : OBMHSN         : $hsn_code
+    24 :    Set  : OBMGSTRate     : $$Number:$gst_rate
+    25 :    Set  : OBMHalfRate    : $$Number:$half_rate
+    26 :    Set  : OBMGSTFrom     : $gst_from
+    27 :    Set  : OBMBaseUnit    : $base_unit
+    28 :    Set  : OBMAltUnit     : $alt_unit
+    29 :    Set  : OBMDenominator : $$Number:$denominator
+    30 :    Set  : OBMConversion  : $$Number:$conversion
+    31 :    Set  : OBMRateText    : $rate_text
+    32 :    If   : ##OBMKind = "LEDGER"
+    33 :       Call : OBSaveLedger
+    34 :    Else
+    35 :       Call : OBSaveItem
+    36 :    End If
+    37 :    Call : OBPostResult
+    38 : End Walk
 
 [Function: OBSaveLedger]
     01 : If : ##OBMIsAlter = "Yes"
@@ -808,20 +827,32 @@
     52 : If : NOT $$IsEmpty:##OBMPhone
     53 :    Set Value : LedgerMobile : ##OBMPhone
     54 : End If
-    55 : Set Value : GSTRegistrationType : ##OBMGSTRegType
-    56 : If : NOT $$IsEmpty:##OBMGSTIN
-    57 :    Set Value : PartyGSTIN : ##OBMGSTIN
-    58 : End If
-    59 : If : ##OBMCreditLimit <> 0
-    60 :    Set Value : CreditLimit : ##OBMCreditLimit
-    61 : End If
-    62 : Save Target
-    63 : If : $$IsEmpty:$Name:Ledger:##OBMName
-    64 :    Set : OBResStatus : "FAILED"
-    65 :    Set : OBResError  : "Tally did not save customer '" + ##OBMName + "'"
-    66 : Else
-    67 :    Set : OBResRemoteID : $GUID:Ledger:##OBMName
-    68 : End If
+    55 : If : NOT $$IsEmpty:##OBMPincode
+    56 :    Set Value : Pincode : ##OBMPincode
+    57 : End If
+    58 : If : NOT $$IsEmpty:##OBMEmail
+    59 :    Set Value : Email : ##OBMEmail
+    60 : End If
+    61 : If : NOT $$IsEmpty:##OBMContact
+    62 :    Set Value : LedgerContact : ##OBMContact
+    63 : End If
+    64 : If : NOT $$IsEmpty:##OBMPAN
+    65 :    Set Value : IncomeTaxNumber : ##OBMPAN
+    66 : End If
+    67 : Set Value : GSTRegistrationType : ##OBMGSTRegType
+    68 : If : NOT $$IsEmpty:##OBMGSTIN
+    69 :    Set Value : PartyGSTIN : ##OBMGSTIN
+    70 : End If
+    71 : If : ##OBMCreditLimit <> 0
+    72 :    Set Value : CreditLimit : ##OBMCreditLimit
+    73 : End If
+    74 : Save Target
+    75 : If : $$IsEmpty:$Name:Ledger:##OBMName
+    76 :    Set : OBResStatus : "FAILED"
+    77 :    Set : OBResError  : "Tally did not save customer '" + ##OBMName + "'"
+    78 : Else
+    79 :    Set : OBResRemoteID : $GUID:Ledger:##OBMName
+    80 : End If
 
 [Function: OBSaveItem]
     01 : If : ##OBMIsAlter = "Yes"
@@ -876,7 +907,7 @@
     50 :    Set Value : ApplicableFrom : $$Date:##OBMGSTFrom
     51 :    Set Value : CalculationType : "On Value"
     52 :    Set Value : HSNCode : ##OBMHSN
-    53 :    Set Value : Taxability : "Taxable"
+    53 :    Set Value : Taxability : If ##OBMGSTRate = 0 Then "Exempt" Else "Taxable"
     54 :    Insert Collection Object : StateWiseDetails
     55 :    Set Value : StateName : $$SysName:Any
     56 :    Insert Collection Object : RateDetails
@@ -958,13 +989,14 @@
     06 :       Set  : OBVNum        : $number
     07 :       Set  : OBVDate       : $date
     08 :       Set  : OBVParty      : $party
-    09 :       Set  : OBResRef      : ##OBCurTxn
-    10 :       Set  : OBResRemoteID : ##OBCurTxn
-    11 :       Set  : OBResName     : ##OBVType + " " + ##OBVNum + " - " + ##OBVParty
-    12 :       Call : OBSaveVoucher
-    13 :       Call : OBPostResult
-    14 :    End If
-    15 : End Walk
+    09 :       Set  : OBVNarration  : $narration
+    10 :       Set  : OBResRef      : ##OBCurTxn
+    11 :       Set  : OBResRemoteID : ##OBCurTxn
+    12 :       Set  : OBResName     : ##OBVType + " " + ##OBVNum + " - " + ##OBVParty
+    13 :       Call : OBSaveVoucher
+    14 :       Call : OBPostResult
+    15 :    End If
+    16 : End Walk
 
 ;; Names every missing master in OBVMissing before anything is written.
 [Function: OBCheckVoucherParts]
@@ -1009,37 +1041,40 @@
     16 : Set Value  : PartyLedgerName    : ##OBVParty
     17 : Set Value  : OrderBeatSyncTxnID : ##OBCurTxn
     18 : Set Value  : OrderBeatOrigin    : "TDL_HTTPS"
-    19 : Walk Collection : OBLinesColl
-    20 :    Insert Collection Object : AllInventoryEntries
-    21 :    Set Value : StockItemName    : $item
-    22 :    Set Value : IsDeemedPositive : No
-    23 :    Set Value : Rate             : $rate_text
-    24 :    Set Value : ActualQty        : $actual_qty
-    25 :    Set Value : BilledQty        : $billed_qty
-    26 :    Set Value : Amount           : $$Number:$amount
-    27 :    Set Target : ..
-    28 : End Walk
-    29 : Walk Collection : OBLedgersColl
-    30 :    Insert Collection Object : AllLedgerEntries
-    31 :    Set Value : LedgerName       : $ledger
-    32 :    Set Value : IsDeemedPositive : $deemed_positive = "Yes"
-    33 :    Set Value : IsPartyLedger    : $is_party = "Yes"
-    34 :    Set Value : Amount           : $$Number:$amount
-    35 :    If : NOT $$IsEmpty:$bill_ref
-    36 :       Insert Collection Object : BillAllocations
-    37 :       Set Value : Name     : $bill_ref
-    38 :       Set Value : BillType : "Agst Ref"
-    39 :       Set Value : Amount   : $$Number:$bill_amount
-    40 :       Set Target : ..
-    41 :    End If
-    42 :    Set Target : ..
-    43 : End Walk
-    44 : Create Target
-    45 : If : $$NumItems:OBExistingVch = 0
-    46 :    Set : OBResStatus    : "FAILED"
-    47 :    Set : OBResErrorCode : "TALLY_LINEERROR"
-    48 :    Set : OBResError     : "Tally did not accept " + ##OBVType + " " + ##OBVNum + " (check the date is inside the books period, quantities and rates)"
-    49 : End If
+    19 : If : NOT $$IsEmpty:##OBVNarration
+    20 :    Set Value : Narration : ##OBVNarration
+    21 : End If
+    22 : Walk Collection : OBLinesColl
+    23 :    Insert Collection Object : AllInventoryEntries
+    24 :    Set Value : StockItemName    : $item
+    25 :    Set Value : IsDeemedPositive : No
+    26 :    Set Value : Rate             : $rate_text
+    27 :    Set Value : ActualQty        : $actual_qty
+    28 :    Set Value : BilledQty        : $billed_qty
+    29 :    Set Value : Amount           : $$Number:$amount
+    30 :    Set Target : ..
+    31 : End Walk
+    32 : Walk Collection : OBLedgersColl
+    33 :    Insert Collection Object : AllLedgerEntries
+    34 :    Set Value : LedgerName       : $ledger
+    35 :    Set Value : IsDeemedPositive : $deemed_positive = "Yes"
+    36 :    Set Value : IsPartyLedger    : $is_party = "Yes"
+    37 :    Set Value : Amount           : $$Number:$amount
+    38 :    If : NOT $$IsEmpty:$bill_ref
+    39 :       Insert Collection Object : BillAllocations
+    40 :       Set Value : Name     : $bill_ref
+    41 :       Set Value : BillType : "Agst Ref"
+    42 :       Set Value : Amount   : $$Number:$bill_amount
+    43 :       Set Target : ..
+    44 :    End If
+    45 :    Set Target : ..
+    46 : End Walk
+    47 : Create Target
+    48 : If : $$NumItems:OBExistingVch = 0
+    49 :    Set : OBResStatus    : "FAILED"
+    50 :    Set : OBResErrorCode : "TALLY_LINEERROR"
+    51 :    Set : OBResError     : "Tally did not accept " + ##OBVType + " " + ##OBVNum + " (check the date is inside the books period, quantities and rates)"
+    52 : End If
 
 ;; ----------------------------------------------------------------------------
 ;; 5. Changes made in Tally, back to OrderBeat (oldest first, 500 per stream per run)

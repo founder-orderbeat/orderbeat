@@ -28,6 +28,11 @@ type OutboxMaster struct {
 	StateName   string   `json:"state_name"`
 	Address     []string `json:"address"`
 	CreditLimit float64  `json:"credit_limit"`
+	Pincode     string   `json:"pincode"`
+	Email       string   `json:"email"`
+	Contact     string   `json:"contact_person"`
+	PAN         string   `json:"pan"`
+	RegType     string   `json:"gst_registration_type"` // REGULAR | COMPOSITION | UNREGISTERED
 	HSNCode     string   `json:"hsn_code"`
 	GSTRate     float64  `json:"gst_rate"`
 	BaseUnit    string   `json:"base_unit"`
@@ -111,11 +116,27 @@ func BuildLedgerMasterXML(m OutboxMaster, companyName string) string {
 	if m.StateName != "" {
 		fmt.Fprintf(&b, "\n            <LEDSTATENAME>%s</LEDSTATENAME><COUNTRYNAME>India</COUNTRYNAME>", esc(m.StateName))
 	}
+	if m.Pincode != "" {
+		fmt.Fprintf(&b, "\n            <PINCODE>%s</PINCODE>", esc(m.Pincode))
+	}
+	if m.Email != "" {
+		fmt.Fprintf(&b, "\n            <EMAIL>%s</EMAIL>", esc(m.Email))
+	}
+	if m.Contact != "" {
+		fmt.Fprintf(&b, "\n            <LEDGERCONTACT>%s</LEDGERCONTACT>", esc(m.Contact))
+	}
+	if m.PAN != "" {
+		fmt.Fprintf(&b, "\n            <INCOMETAXNUMBER>%s</INCOMETAXNUMBER>", esc(m.PAN))
+	}
 	if m.Phone != "" {
 		fmt.Fprintf(&b, "\n            <LEDGERMOBILE>%s</LEDGERMOBILE>", esc(m.Phone))
 	}
 	if m.GSTIN != "" {
-		fmt.Fprintf(&b, "\n            <GSTREGISTRATIONTYPE>Regular</GSTREGISTRATIONTYPE><PARTYGSTIN>%s</PARTYGSTIN>", esc(m.GSTIN))
+		regType := "Regular"
+		if m.RegType == "COMPOSITION" {
+			regType = "Composition"
+		}
+		fmt.Fprintf(&b, "\n            <GSTREGISTRATIONTYPE>%s</GSTREGISTRATIONTYPE><PARTYGSTIN>%s</PARTYGSTIN>", regType, esc(m.GSTIN))
 	} else {
 		b.WriteString("\n            <GSTREGISTRATIONTYPE>Unregistered/Consumer</GSTREGISTRATIONTYPE>")
 	}
@@ -182,20 +203,25 @@ func BuildStockItemMasterXML(m OutboxMaster, companyName string) string {
 	}
 	if m.GSTRate > 0 || m.HSNCode != "" {
 		half := m.GSTRate / 2
+		// A 0% item with an HSN code is exempt in Tally, not taxable at 0.
+		taxability := "Taxable"
+		if m.GSTRate == 0 {
+			taxability = "Exempt"
+		}
 		fmt.Fprintf(&b, `
             <GSTAPPLICABLE>&#4; Applicable</GSTAPPLICABLE>
             <GSTTYPEOFSUPPLY>Goods</GSTTYPEOFSUPPLY>
             <GSTDETAILS.LIST>
               <APPLICABLEFROM>%s</APPLICABLEFROM>
               <HSNCODE>%s</HSNCODE>
-              <TAXABILITY>Taxable</TAXABILITY>
+              <TAXABILITY>%s</TAXABILITY>
               <STATEWISEDETAILS.LIST>
                 <STATENAME>&#4; Any</STATENAME>
                 <RATEDETAILS.LIST><GSTRATEDUTYHEAD>Central Tax</GSTRATEDUTYHEAD><GSTRATEVALUATIONTYPE>Based on Value</GSTRATEVALUATIONTYPE><GSTRATE>%s</GSTRATE></RATEDETAILS.LIST>
                 <RATEDETAILS.LIST><GSTRATEDUTYHEAD>State Tax</GSTRATEDUTYHEAD><GSTRATEVALUATIONTYPE>Based on Value</GSTRATEVALUATIONTYPE><GSTRATE>%s</GSTRATE></RATEDETAILS.LIST>
                 <RATEDETAILS.LIST><GSTRATEDUTYHEAD>Integrated Tax</GSTRATEDUTYHEAD><GSTRATEVALUATIONTYPE>Based on Value</GSTRATEVALUATIONTYPE><GSTRATE>%s</GSTRATE></RATEDETAILS.LIST>
               </STATEWISEDETAILS.LIST>
-            </GSTDETAILS.LIST>`, gstFrom(m), esc(m.HSNCode), num(half), num(half), num(m.GSTRate))
+            </GSTDETAILS.LIST>`, gstFrom(m), esc(m.HSNCode), taxability, num(half), num(half), num(m.GSTRate))
 	}
 	if m.Rate > 0 && m.RateUnit != "" {
 		fmt.Fprintf(&b, `

@@ -29,6 +29,14 @@ var partySyncFields = []masterField{
 	{Name: "phone"},
 	{Name: "gstin", Money: true},
 	{Name: "credit_limit", Money: true, Numeric: true},
+	// Postal details and contact, sent to the Tally ledger (027).
+	{Name: "address_line1"},
+	{Name: "address_line2"},
+	{Name: "pincode"},
+	{Name: "email"},
+	{Name: "contact_person"},
+	{Name: "pan", Money: true},
+	{Name: "gst_registration_type", Money: true},
 }
 
 var itemSyncFields = []masterField{
@@ -134,15 +142,19 @@ func loadMasterRow(ctx context.Context, tx pgx.Tx, table, id string) (masterRow,
 		row.Values = map[string]string{"name": name, "stock_group": group, "hsn_code": hsn,
 			"gst_rate": normField(itemSyncFields[3], gst), "wholesale_rate": normField(itemSyncFields[4], rate)}
 	} else {
-		var name, group, phone, gstin string
+		var name, group, phone, gstin, a1, a2, pin, email, contact, pan, regType string
 		var credit float64
 		err = tx.QueryRow(ctx, `
 			SELECT name, ledger_group, COALESCE(phone,''), COALESCE(gstin,''), credit_limit::float8,
+			       COALESCE(address_line1,''), COALESCE(address_line2,''), COALESCE(pincode,''),
+			       COALESCE(email,''), COALESCE(contact_person,''), COALESCE(pan,''), COALESCE(gst_registration_type,''),
 			       tally_baseline, app_changed_fields, tally_status
 			FROM parties WHERE id = $1
-		`, id).Scan(&name, &group, &phone, &gstin, &credit, &baseRaw, &changed, &row.Status)
+		`, id).Scan(&name, &group, &phone, &gstin, &credit, &a1, &a2, &pin, &email, &contact, &pan, &regType, &baseRaw, &changed, &row.Status)
 		row.Values = map[string]string{"name": name, "ledger_group": group, "phone": phone, "gstin": gstin,
-			"credit_limit": normField(partySyncFields[4], credit)}
+			"credit_limit": normField(partySyncFields[4], credit),
+			"address_line1": a1, "address_line2": a2, "pincode": pin, "email": email, "contact_person": contact, "pan": pan,
+			"gst_registration_type": regType}
 	}
 	if err != nil {
 		return row, err
@@ -169,9 +181,14 @@ func saveMasterValues(ctx context.Context, tx pgx.Tx, table, id string, v map[st
 	}
 	_, err := tx.Exec(ctx, `
 		UPDATE parties SET name = $2, ledger_group = $3, phone = NULLIF($4,''), gstin = NULLIF($5,''),
-		       credit_limit = $6::numeric
+		       credit_limit = $6::numeric,
+		       address_line1 = NULLIF($7,''), address_line2 = NULLIF($8,''), pincode = NULLIF($9,''),
+		       email = NULLIF($10,''), contact_person = NULLIF($11,''), pan = NULLIF($12,''),
+		       gst_registration_type = NULLIF($13,'')
 		WHERE id = $1
-	`, id, v["name"], v["ledger_group"], v["phone"], v["gstin"], v["credit_limit"])
+	`, id, v["name"], v["ledger_group"], v["phone"], v["gstin"], v["credit_limit"],
+		v["address_line1"], v["address_line2"], v["pincode"], v["email"], v["contact_person"], v["pan"],
+		v["gst_registration_type"])
 	return err
 }
 

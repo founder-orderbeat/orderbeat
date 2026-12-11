@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/orderbeat/backend-api/backend/internal/auth"
@@ -75,4 +76,39 @@ func (d dataScope) Contains(userID string) bool {
 		}
 	}
 	return false
+}
+
+// checkDecider guards approvals (orders, expenses, beat changes): an admin may
+// decide anything; others may not approve their own request, and a sales
+// manager may not decide for someone in another manager's team. Accountants
+// decide company-wide. ownerID "" (unknown owner) is allowed.
+func checkDecider(ctx context.Context, tx pgx.Tx, claims *auth.Claims, ownerID string) error {
+	if claims.Role == RoleAdmin || ownerID == "" {
+		return nil
+	}
+	if ownerID == claims.UserID {
+		return errDecideOwn
+	}
+	if claims.Role != RoleSalesMgr {
+		return nil
+	}
+	var mgr string
+	_ = tx.QueryRow(ctx, `SELECT COALESCE(manager_user_id::text, '') FROM users WHERE id = $1`, ownerID).Scan(&mgr)
+	if mgr != "" && mgr != claims.UserID {
+		return errNotYourTeam
+	}
+	return nil
+}
+
+var (
+	errDecideOwn   = errors.New("you cannot approve your own request; ask an admin")
+	errNotYourTeam = errors.New("not your team")
+)
+
+// decideStatus maps checkDecider refusals to 403, other errors to def.
+func decideStatus(err error, def int) int {
+	if errors.Is(err, errDecideOwn) || errors.Is(err, errNotYourTeam) {
+		return 403
+	}
+	return def
 }

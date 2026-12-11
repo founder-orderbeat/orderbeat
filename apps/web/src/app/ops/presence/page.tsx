@@ -37,10 +37,12 @@ export default function OpsPresencePage() {
   const load = useCallback(async () => {
     if (!session) return;
     const tk = session.access_token;
+    // Sign-in logs are for admins only (the API refuses sales managers).
+    const isAdmin = session.role === "ADMIN";
     const [pr, au, al, mp, fl] = await Promise.allSettled([
       apiFetch<{ items: PresenceRow[] }>("/v1/presence", {}, tk),
       apiFetch<{ items: AuditEventRow[] }>("/v1/audit-events", {}, tk),
-      apiFetch<{ items: AuthLogRow[] }>("/v1/auth/logs", {}, tk),
+      isAdmin ? apiFetch<{ items: AuthLogRow[] }>("/v1/auth/logs", {}, tk) : Promise.resolve({ items: [] as AuthLogRow[] }),
       apiFetch<{ reps: MapRepPin[]; outlets: MapOutletPin[]; trail: MapTrailPoint[] }>("/v1/presence/map", {}, tk),
       apiFetch<{ flags: Record<string, boolean> }>("/v1/admin/feature-flags", {}, tk),
     ]);
@@ -92,7 +94,7 @@ export default function OpsPresencePage() {
                 ) : (
                   <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                 )}
-                <h2 className="text-sm font-bold text-brand-navy">
+                <h2 className="text-base font-semibold text-slate-900">
                   GPS &amp; App Compliance Status
                 </h2>
               </div>
@@ -142,9 +144,11 @@ export default function OpsPresencePage() {
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
             <PresenceTab rows={presence} auditEvents={auditEvents} />
           </section>
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-            <SessionLifecycleTab authLogs={authLogs} onToast={showToast} />
-          </section>
+          {session.role === "ADMIN" && (
+            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+              <SessionLifecycleTab authLogs={authLogs} onToast={showToast} />
+            </section>
+          )}
         </div>
       )}
       {toast && (

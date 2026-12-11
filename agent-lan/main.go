@@ -65,6 +65,7 @@ type OutboxVoucher struct {
 	IGSTTotal     float64      `json:"igst_total"`
 	PaymentMode   string       `json:"payment_mode"`
 	AgstRefNumber string       `json:"agst_ref_number"`
+	Narration     string       `json:"narration"`
 	Lines         []OutboxLine `json:"lines"`
 }
 

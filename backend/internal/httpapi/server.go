@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"log/slog"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -10,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -21,11 +21,11 @@ import (
 	"github.com/orderbeat/backend-api/backend/internal/auth"
 	"github.com/orderbeat/backend-api/backend/internal/config"
 	"github.com/orderbeat/backend-api/backend/internal/db"
+	"github.com/orderbeat/backend-api/backend/internal/licensing"
 	"github.com/orderbeat/backend-api/backend/internal/media"
 	"github.com/orderbeat/backend-api/backend/internal/platformcfg"
-	"github.com/orderbeat/backend-api/backend/internal/secrets"
-	"github.com/orderbeat/backend-api/backend/internal/licensing"
 	"github.com/orderbeat/backend-api/backend/internal/search"
+	"github.com/orderbeat/backend-api/backend/internal/secrets"
 )
 
 type Server struct {
@@ -186,7 +186,7 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("POST /v1/shifts/end", s.requireAuth(s.handleShiftEnd))
 	s.Mux.HandleFunc("GET /v1/presence", s.requireAuth(requireRoles(rolesManagers, s.handlePresence)))
 	s.Mux.HandleFunc("POST /v1/presence/ping", s.requireAuth(s.handlePresencePing))
-	s.Mux.HandleFunc("GET /v1/presence/map", s.requireAuth(s.handlePresenceMap))
+	s.Mux.HandleFunc("GET /v1/presence/map", s.requireAuth(requireRoles(rolesManagers, s.handlePresenceMap)))
 	s.Mux.HandleFunc("GET /v1/targets", s.requireAuth(s.handleTargets))
 	s.Mux.HandleFunc("POST /v1/targets", s.requireAuth(s.handleTargets))
 	s.Mux.HandleFunc("GET /v1/pjp/requests", s.requireAuth(s.handlePJPRequests))
@@ -199,7 +199,7 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("POST /v1/expenses/{id}/decide", s.requireAuth(s.handleDecideExpense))
 	s.Mux.HandleFunc("GET /v1/forms", s.requireAuth(s.handleCustomForms))
 	s.Mux.HandleFunc("POST /v1/forms", s.requireAuth(s.handleCustomForms))
-	s.Mux.HandleFunc("GET /v1/forms/{id}/responses", s.requireAuth(s.handleCustomFormResponses))
+	s.Mux.HandleFunc("GET /v1/forms/{id}/responses", s.requireAuth(requireRoles(rolesManagers, s.handleCustomFormResponses)))
 	s.Mux.HandleFunc("POST /v1/forms/{id}/responses", s.requireAuth(s.handleCustomFormResponses))
 	s.Mux.HandleFunc("GET /v1/chat/messages", s.requireAuth(s.handleTeamChatMessages))
 	s.Mux.HandleFunc("POST /v1/chat/messages", s.requireAuth(s.handleTeamChatMessages))
@@ -221,8 +221,8 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("POST /v1/sync/history-import", s.requireAuth(requireSyncManager(s.handleRequestHistoryImport)))
 	s.Mux.HandleFunc("GET /v1/sync/history-import", s.requireAuth(requireSyncManager(s.handleHistoryImportStatus)))
 	s.Mux.HandleFunc("POST /v1/sync/history", s.handleIngestHistory)
-	s.Mux.HandleFunc("POST /v1/ai/parse-order", s.requireAuth(s.handleParseOrder))
-	s.Mux.HandleFunc("POST /v1/ai/shelf-photo", s.requireAuth(s.handleShelfPhoto))
+	s.Mux.HandleFunc("POST /v1/ai/parse-order", s.requireAuth(requireRoles(rolesCustomers, s.handleParseOrder)))
+	s.Mux.HandleFunc("POST /v1/ai/shelf-photo", s.requireAuth(requireRoles(rolesCustomers, s.handleShelfPhoto)))
 	s.Mux.HandleFunc("POST /v1/ai/corrections", s.requireAuth(s.handleAICorrection))
 	s.Mux.HandleFunc("POST /v1/parties/{id}/reorder-link", s.requireAuth(requireRoles(rolesCustomers, s.handleCreateReorderLink)))
 	s.Mux.HandleFunc("GET /v1/public/reorder/{token}", s.handlePublicReorder)
@@ -260,16 +260,16 @@ func (s *Server) registerRoutes() {
 
 	s.Mux.HandleFunc("GET /v1/vouchers", s.requireAuth(s.handleListVouchers))
 	s.Mux.HandleFunc("GET /v1/vouchers/{id}", s.requireAuth(s.handleGetVoucherDetail))
-	s.Mux.HandleFunc("POST /v1/orders", s.requireAuth(s.handleCreateOrder))
+	s.Mux.HandleFunc("POST /v1/orders", s.requireAuth(requireRoles(rolesCustomers, s.handleCreateOrder)))
 	s.Mux.HandleFunc("POST /v1/vouchers/{id}/approve", s.requireAuth(s.handleApproveVoucher))
 	s.Mux.HandleFunc("POST /v1/vouchers/{id}/hold", s.requireAuth(s.handleHoldVoucher))
-	s.Mux.HandleFunc("POST /v1/receipts", s.requireAuth(s.handleCreateReceipt))
+	s.Mux.HandleFunc("POST /v1/receipts", s.requireAuth(requireRoles(rolesCollectors, s.handleCreateReceipt)))
 	s.Mux.HandleFunc("POST /v1/visits", s.requireAuth(s.handleLogVisit))
 	s.Mux.HandleFunc("POST /v1/deliveries/pod", s.requireAuth(requireRoles(rolesDelivery, s.handleDeliveryPOD)))
 	s.Mux.HandleFunc("POST /v1/deliveries/van-eod", s.requireAuth(requireRoles(rolesDelivery, s.handleVanEOD)))
 	s.Mux.HandleFunc("POST /v1/expenses/{id}/review", s.requireAuth(s.handleReviewExpense))
 
-	s.Mux.HandleFunc("POST /v1/routes/optimize", s.requireAuth(s.handleOptimizeRoute))
+	s.Mux.HandleFunc("POST /v1/routes/optimize", s.requireAuth(requireRoles(rolesManagers, s.handleOptimizeRoute)))
 	s.Mux.HandleFunc("GET /v1/territories", s.requireAuth(s.handleTerritories))
 	s.Mux.HandleFunc("POST /v1/territories", s.requireAuth(requireRoles(rolesManagers, s.handleTerritories)))
 	s.Mux.HandleFunc("GET /v1/vans", s.requireAuth(s.handleVans))
@@ -289,7 +289,7 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("GET /v1/sync/bootstrap", s.requireAuth(s.handleSyncBootstrap))
 	s.Mux.HandleFunc("POST /v1/media/upload", s.requireAuth(s.handleMediaUpload))
 	s.Mux.HandleFunc("GET /v1/media/{key...}", s.requireAuth(s.handleMediaGet))
-	s.Mux.HandleFunc("GET /v1/audit-events", s.requireAuth(s.handleAuditEvents))
+	s.Mux.HandleFunc("GET /v1/audit-events", s.requireAuth(requireRoles(rolesAuditReaders, s.handleAuditEvents)))
 	s.Mux.HandleFunc("GET /v1/auth/logs", s.requireAuth(requireRoles(rolesAdminOnly, s.handleAuthLogs)))
 	s.Mux.HandleFunc("GET /v1/auth/passkeys", s.requireAuth(s.handleListPasskeys))
 	s.Mux.HandleFunc("POST /v1/auth/passkeys/register/begin", s.requireAuth(s.handlePasskeyRegisterBegin))
@@ -349,7 +349,8 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("POST /v1/admin/license", s.requireAuth(s.handleUploadLicense))
 	s.Mux.HandleFunc("GET /v1/admin/policies", s.requireAuth(s.handleAdminPolicies))
 	s.Mux.HandleFunc("PUT /v1/admin/policies", s.requireAuth(s.handleAdminPolicies))
-	s.Mux.HandleFunc("GET /v1/admin/users", s.requireAuth(s.handleAdminUsers))
+	s.Mux.HandleFunc("GET /v1/admin/users", s.requireAuth(requireRoles(rolesManagers, s.handleAdminUsers)))
+	s.Mux.HandleFunc("GET /v1/team", s.requireAuth(requireRoles(rolesAnyTenant, s.handleTeam)))
 	s.Mux.HandleFunc("POST /v1/admin/users", s.requireAuth(s.handleAdminUsers))
 	s.Mux.HandleFunc("PATCH /v1/admin/users/{id}", s.requireAuth(s.handleAdminPatchUser))
 	s.Mux.HandleFunc("POST /v1/admin/users/assign-manager", s.requireAuth(requireRoles(rolesAdminOnly, s.handleAdminAssignManager)))
@@ -379,13 +380,13 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("GET /v1/sync/dlq", s.requireAuth(requireSyncManager(s.handleListDLQ)))
 	s.Mux.HandleFunc("POST /v1/sync/dlq/{id}/retry", s.requireAuth(s.handleRetryDLQ))
 	s.Mux.HandleFunc("POST /v1/sync/vouchers/idempotent", s.handleIdempotentVoucherSync)
-	s.Mux.HandleFunc("POST /v1/ai/drafts/sales-order", s.requireAuth(s.handleAIDraftOrderGrounded))
-	s.Mux.HandleFunc("POST /v1/ai/drafts/receipt", s.requireAuth(s.handleAIDraftReceiptGrounded))
+	s.Mux.HandleFunc("POST /v1/ai/drafts/sales-order", s.requireAuth(requireRoles(rolesCustomers, s.handleAIDraftOrderGrounded)))
+	s.Mux.HandleFunc("POST /v1/ai/drafts/receipt", s.requireAuth(requireRoles(rolesCustomers, s.handleAIDraftReceiptGrounded)))
 	s.Mux.HandleFunc("GET /v1/ai/proposals", s.requireAuth(requireBackOfficeOrSync(s.handleAIProposals)))
 	s.Mux.HandleFunc("POST /v1/ai/proposals/{id}/commit", s.requireAuth(requireBackOfficeOrSync(s.handleCommitAIProposal)))
-	s.Mux.HandleFunc("GET /v1/ai/growth-suggestions", s.requireAuth(s.handleAIGrowthSuggestions))
+	s.Mux.HandleFunc("GET /v1/ai/growth-suggestions", s.requireAuth(requireRoles(rolesCustomers, s.handleAIGrowthSuggestions)))
 	s.Mux.HandleFunc("POST /v1/ai/sync-triage", s.requireAuth(requireSyncManager(s.handleAISyncTriage)))
-	s.Mux.HandleFunc("POST /v1/ai/analytics/query", s.requireAuth(s.handleAIAnalyticsQuery))
+	s.Mux.HandleFunc("POST /v1/ai/analytics/query", s.requireAuth(requireRoles(rolesCustomers, s.handleAIAnalyticsQuery)))
 	s.Mux.HandleFunc("GET /v1/ai/usage", s.requireAuth(requireRoles(rolesManagers, s.handleAIUsage)))
 }
 
@@ -628,6 +629,15 @@ func (s *Server) handleListParties(w http.ResponseWriter, r *http.Request, claim
 		OwnerGroup     string   `json:"owner_group"`
 		CreditHold     bool     `json:"credit_hold"`
 		CreditHoldNote string   `json:"credit_hold_note"`
+		AddressLine1   string   `json:"address_line1"`
+		AddressLine2   string   `json:"address_line2"`
+		Pincode        string   `json:"pincode"`
+		ContactPerson  string   `json:"contact_person"`
+		AltPhone       string   `json:"alt_phone"`
+		Email          string   `json:"email"`
+		PAN            string   `json:"pan"`
+		RegType        string   `json:"gst_registration_type"`
+		CreditDays     int      `json:"credit_days"`
 	}
 	items := make([]partyDTO, 0)
 	var total int
@@ -635,16 +645,20 @@ func (s *Server) handleListParties(w http.ResponseWriter, r *http.Request, claim
 		if err := tx.QueryRow(r.Context(), `
 			SELECT count(*)
 			FROM parties
-			WHERE ($1 = '' OR LOWER(name) LIKE '%' || LOWER($1) || '%' OR LOWER(party_code) LIKE '%' || LOWER($1) || '%' OR LOWER(city_name) LIKE '%' || LOWER($1) || '%')
+			WHERE ($1 = '' OR LOWER(name) LIKE '%' || LOWER($1) || '%' OR LOWER(party_code) LIKE '%' || LOWER($1) || '%' OR LOWER(city_name) LIKE '%' || LOWER($1) || '%'
+			       OR COALESCE(phone,'') LIKE '%' || $1 || '%' OR COALESCE(pincode,'') = $1 OR UPPER(COALESCE(gstin,'')) = UPPER($1))
 		`, searchQ).Scan(&total); err != nil {
 			return err
 		}
 		rows, err := tx.Query(r.Context(), `
 			SELECT id::text, party_code, name, city_name, area_name, credit_limit, open_due, days_since_order, geo_lat, geo_lng, geo_radius_m,
 			       tally_status, COALESCE(tally_error,''), COALESCE(phone,''), COALESCE(gstin,''), state_code,
-			       COALESCE(price_list,''), COALESCE(shop_type,''), COALESCE(owner_group,''), credit_hold, COALESCE(credit_hold_note,'')
+			       COALESCE(price_list,''), COALESCE(shop_type,''), COALESCE(owner_group,''), credit_hold, COALESCE(credit_hold_note,''),
+			       COALESCE(address_line1,''), COALESCE(address_line2,''), COALESCE(pincode,''), COALESCE(contact_person,''),
+			       COALESCE(alt_phone,''), COALESCE(email,''), COALESCE(pan,''), COALESCE(gst_registration_type,''), credit_days
 			FROM parties
-			WHERE ($1 = '' OR LOWER(name) LIKE '%' || LOWER($1) || '%' OR LOWER(party_code) LIKE '%' || LOWER($1) || '%' OR LOWER(city_name) LIKE '%' || LOWER($1) || '%')
+			WHERE ($1 = '' OR LOWER(name) LIKE '%' || LOWER($1) || '%' OR LOWER(party_code) LIKE '%' || LOWER($1) || '%' OR LOWER(city_name) LIKE '%' || LOWER($1) || '%'
+			       OR COALESCE(phone,'') LIKE '%' || $1 || '%' OR COALESCE(pincode,'') = $1 OR UPPER(COALESCE(gstin,'')) = UPPER($1))
 			ORDER BY name ASC
 			LIMIT $2 OFFSET $3
 		`, searchQ, limit, offset)
@@ -654,7 +668,8 @@ func (s *Server) handleListParties(w http.ResponseWriter, r *http.Request, claim
 		defer rows.Close()
 		for rows.Next() {
 			var p partyDTO
-			if err := rows.Scan(&p.ID, &p.PartyCode, &p.Name, &p.CityName, &p.AreaName, &p.CreditLimit, &p.OpenDue, &p.DaysSinceOrder, &p.GeoLat, &p.GeoLng, &p.GeoRadiusM, &p.TallyStatus, &p.TallyError, &p.Phone, &p.GSTIN, &p.StateCode, &p.PriceList, &p.ShopType, &p.OwnerGroup, &p.CreditHold, &p.CreditHoldNote); err != nil {
+			if err := rows.Scan(&p.ID, &p.PartyCode, &p.Name, &p.CityName, &p.AreaName, &p.CreditLimit, &p.OpenDue, &p.DaysSinceOrder, &p.GeoLat, &p.GeoLng, &p.GeoRadiusM, &p.TallyStatus, &p.TallyError, &p.Phone, &p.GSTIN, &p.StateCode, &p.PriceList, &p.ShopType, &p.OwnerGroup, &p.CreditHold, &p.CreditHoldNote,
+				&p.AddressLine1, &p.AddressLine2, &p.Pincode, &p.ContactPerson, &p.AltPhone, &p.Email, &p.PAN, &p.RegType, &p.CreditDays); err != nil {
 				return err
 			}
 			items = append(items, p)
@@ -672,18 +687,24 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, claims 
 	limit, offset := parsePagination(r, 50, 200)
 	searchQ := strings.TrimSpace(r.URL.Query().Get("q"))
 	type itemDTO struct {
-		ID            string  `json:"id"`
-		SKU           string  `json:"sku"`
-		Name          string  `json:"name"`
-		StockGroup    string  `json:"stock_group"`
-		GSTRate       float64 `json:"gst_rate"`
-		BoxQty        int     `json:"box_qty"`
-		WholesaleRate float64 `json:"wholesale_rate"`
-		TallyStatus   string  `json:"tally_status"`
-		TallyError    string  `json:"tally_error,omitempty"`
-		HSNCode       string  `json:"hsn_code"`
+		ID            string   `json:"id"`
+		SKU           string   `json:"sku"`
+		Name          string   `json:"name"`
+		StockGroup    string   `json:"stock_group"`
+		GSTRate       float64  `json:"gst_rate"`
+		BoxQty        int      `json:"box_qty"`
+		WholesaleRate float64  `json:"wholesale_rate"`
+		TallyStatus   string   `json:"tally_status"`
+		TallyError    string   `json:"tally_error,omitempty"`
+		HSNCode       string   `json:"hsn_code"`
+		MRP           *float64 `json:"mrp"`
+		CostRate      *float64 `json:"cost_rate,omitempty"` // office only
+		Barcode       string   `json:"barcode"`
+		Brand         string   `json:"brand"`
+		ReorderLevel  *float64 `json:"reorder_level"`
 		itemUnitsView
 	}
+	seeCost := claims.Role == RoleAdmin || claims.Role == RoleAccountant || claims.Role == RoleSalesMgr
 	items := make([]itemDTO, 0)
 	var total int
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
@@ -691,7 +712,8 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, claims 
 		// so short names and typos match (roadmap item 15).
 		rows, err := tx.Query(r.Context(), `
 			SELECT si.id::text, si.sku, si.name, si.stock_group, si.gst_rate, si.box_qty, si.wholesale_rate,
-			       si.tally_status, COALESCE(si.tally_error,''), COALESCE(si.hsn_code,''), `+itemUnitColumnsSQL+`
+			       si.tally_status, COALESCE(si.tally_error,''), COALESCE(si.hsn_code,''),
+			       si.mrp::float8, si.cost_rate::float8, COALESCE(si.barcode,''), COALESCE(si.brand,''), si.reorder_level::float8, `+itemUnitColumnsSQL+`
 			FROM stock_items si ORDER BY si.name ASC
 		`)
 		if err != nil {
@@ -701,9 +723,13 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, claims 
 		for rows.Next() {
 			var it itemDTO
 			var su scannedItemUnits
-			if err := rows.Scan(append([]any{&it.ID, &it.SKU, &it.Name, &it.StockGroup, &it.GSTRate, &it.BoxQty, &it.WholesaleRate, &it.TallyStatus, &it.TallyError, &it.HSNCode}, su.dest()...)...); err != nil {
+			if err := rows.Scan(append([]any{&it.ID, &it.SKU, &it.Name, &it.StockGroup, &it.GSTRate, &it.BoxQty, &it.WholesaleRate, &it.TallyStatus, &it.TallyError, &it.HSNCode,
+				&it.MRP, &it.CostRate, &it.Barcode, &it.Brand, &it.ReorderLevel}, su.dest()...)...); err != nil {
 				rows.Close()
 				return err
+			}
+			if !seeCost {
+				it.CostRate = nil
 			}
 			it.itemUnitsView = su.view(it.BoxQty)
 			all = append(all, it)
@@ -711,6 +737,16 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, claims 
 		rows.Close()
 		if err := rows.Err(); err != nil {
 			return err
+		}
+		// A scanned barcode finds its one item.
+		if searchQ != "" && reBarcode.MatchString(searchQ) {
+			for _, it := range all {
+				if it.Barcode == searchQ {
+					all = []itemDTO{it}
+					searchQ = ""
+					break
+				}
+			}
 		}
 		if searchQ != "" {
 			aliases, err := itemAliasNames(r.Context(), tx)
@@ -720,7 +756,7 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, claims 
 			docs := make([]search.Doc, len(all))
 			byID := map[string]itemDTO{}
 			for i, it := range all {
-				docs[i] = search.Doc{ID: it.ID, Names: append([]string{it.Name, it.SKU, it.StockGroup}, aliases[it.SKU]...)}
+				docs[i] = search.Doc{ID: it.ID, Names: append([]string{it.Name, it.SKU, it.StockGroup, it.Brand}, aliases[it.SKU]...)}
 				byID[it.ID] = it
 			}
 			ranked := search.Rank(searchQ, docs, 0)
@@ -941,16 +977,7 @@ func (s *Server) handleUploadLicense(w http.ResponseWriter, r *http.Request, cla
 	})
 }
 
-func (s *Server) validateAgentToken(r *http.Request) bool {
-	_, ok := s.resolveAgentCompany(r, "")
-	return ok
-}
-
 func (s *Server) handleSyncHeartbeat(w http.ResponseWriter, r *http.Request) {
-	if !s.validateAgentToken(r) {
-		writeError(w, http.StatusUnauthorized, "invalid agent token")
-		return
-	}
 	var hb struct {
 		CompanyID   string `json:"company_id"`
 		CompanyGUID string `json:"company_guid"`
@@ -961,9 +988,13 @@ func (s *Server) handleSyncHeartbeat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid heartbeat payload")
 		return
 	}
-	if hb.CompanyID == "" {
-		hb.CompanyID = "00000000-0000-0000-0000-000000000001"
+	// The key decides the company: a key from one company cannot move another's position.
+	companyID, ok := s.resolveAgentCompany(r, hb.CompanyID)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "invalid agent token")
+		return
 	}
+	hb.CompanyID = companyID
 	var latest int64
 	err := s.Store.WithTenantTx(r.Context(), hb.CompanyID, func(tx pgx.Tx) error {
 		return tx.QueryRow(r.Context(), `
@@ -983,19 +1014,8 @@ func (s *Server) handleSyncHeartbeat(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleIdempotentVoucherSync(w http.ResponseWriter, r *http.Request) {
-	// Accepts either an AGENT_LAN bearer token or an authenticated user JWT.
-	companyID := "00000000-0000-0000-0000-000000000001"
-	var actorUserID string
-	if !s.validateAgentToken(r) {
-		claims, err := s.Auth.AuthenticateRequest(r)
-		if err != nil {
-			writeError(w, http.StatusUnauthorized, "unauthorized")
-			return
-		}
-		companyID = claims.CompanyID
-		actorUserID = claims.UserID
-	}
-
+	// Accepts either a connector key (for the company it belongs to) or a person's sign-in.
+	var companyID, actorUserID string
 	var v struct {
 		CompanyID     string         `json:"company_id"`
 		AppSyncTxnID  string         `json:"app_sync_txn_id"`
@@ -1010,8 +1030,24 @@ func (s *Server) handleIdempotentVoucherSync(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "invalid voucher json")
 		return
 	}
-	if v.CompanyID != "" && actorUserID == "" {
-		companyID = v.CompanyID
+	if id, ok := s.resolveAgentCompany(r, v.CompanyID); ok {
+		companyID = id
+	} else {
+		claims, err := s.Auth.AuthenticateRequest(r)
+		if err != nil {
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		allowed := false
+		for _, role := range rolesCustomers {
+			allowed = allowed || claims.Role == role
+		}
+		if !allowed {
+			writeError(w, http.StatusForbidden, "your role does not have access to this action")
+			return
+		}
+		companyID = claims.CompanyID
+		actorUserID = claims.UserID
 	}
 	txnID := strings.TrimSpace(v.AppSyncTxnID)
 	if txnID == "" {

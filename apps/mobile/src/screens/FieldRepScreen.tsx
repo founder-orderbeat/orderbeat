@@ -127,10 +127,22 @@ export function FieldRepScreen({
   const [showKyc, setShowKyc] = useState(false);
   const [kycName, setKycName] = useState("");
   const [kycGstin, setKycGstin] = useState("");
+  const [kycContact, setKycContact] = useState("");
+  const [kycPhone, setKycPhone] = useState("");
+  const [kycAddress, setKycAddress] = useState("");
+  const [kycArea, setKycArea] = useState("");
+  const [kycCity, setKycCity] = useState("");
+  const [kycPin, setKycPin] = useState("");
+  const [kycErr, setKycErr] = useState("");
 
   const [showReceipt, setShowReceipt] = useState(false);
-  const [rcpAmount, setRcpAmount] = useState("10000");
-  const [rcpAgst, setRcpAgst] = useState("ON_ACCOUNT");
+  const [rcpAmount, setRcpAmount] = useState("");
+  const [rcpAgst, setRcpAgst] = useState("");
+  const [rcpMode, setRcpMode] = useState<"UPI" | "CASH" | "CHEQUE">("UPI");
+  const [rcpChequeNo, setRcpChequeNo] = useState("");
+  const [rcpBank, setRcpBank] = useState("");
+  const [rcpRef, setRcpRef] = useState("");
+  const [rcpErr, setRcpErr] = useState("");
 
   const [itemSearch, setItemSearch] = useState("");
   const [aiPrompt, setAiPrompt] = useState("");
@@ -499,12 +511,18 @@ export function FieldRepScreen({
   }
 
   async function submitReceipt() {
-    if (!selectedPartyId || Number(rcpAmount) <= 0) return;
+    if (!selectedPartyId) return;
+    if (!(Number(rcpAmount) > 0)) return setRcpErr("Enter the amount received");
+    if (rcpMode === "CHEQUE" && !rcpChequeNo.trim()) return setRcpErr("Enter the cheque number");
+    setRcpErr("");
     const payload = {
       party_id: selectedPartyId,
       amount: Number(rcpAmount),
-      payment_mode: "UPI",
-      agst_ref_number: rcpAgst || "ON_ACCOUNT",
+      payment_mode: rcpMode,
+      agst_ref_number: rcpAgst.trim() || "ON_ACCOUNT",
+      instrument_no: rcpMode === "CHEQUE" ? rcpChequeNo.trim() : "",
+      bank_name: rcpMode === "CHEQUE" ? rcpBank.trim() : "",
+      payment_ref: rcpMode === "UPI" ? rcpRef.trim() : "",
     };
     if (offline) {
       await wal.enqueue({ opType: "ORDER", endpoint: "/v1/receipts", summary: `Receipt ${fmtINR(payload.amount)}`, payload });
@@ -697,13 +715,42 @@ export function FieldRepScreen({
 
             {showKyc && (
               <View style={styles.subBox}>
-                <TextInput style={styles.input} value={kycName} onChangeText={setKycName} placeholder="Shop Name *" />
-                <TextInput style={styles.input} value={kycGstin} onChangeText={setKycGstin} placeholder="GSTIN" />
+                <Text style={styles.fieldLbl}>Shop name *</Text>
+                <TextInput style={styles.input} value={kycName} onChangeText={setKycName} autoCapitalize="words" accessibilityLabel="Shop name" />
+                <Text style={styles.fieldLbl}>Owner / contact person</Text>
+                <TextInput style={styles.input} value={kycContact} onChangeText={setKycContact} autoCapitalize="words" textContentType="name" accessibilityLabel="Contact person" />
+                <Text style={styles.fieldLbl}>Mobile</Text>
+                <TextInput style={styles.input} value={kycPhone} onChangeText={(v) => setKycPhone(v.replace(/[^0-9+ ]/g, ""))} keyboardType="phone-pad" textContentType="telephoneNumber" maxLength={15} accessibilityLabel="Mobile" />
+                <Text style={styles.fieldLbl}>Address (shop no., street)</Text>
+                <TextInput style={styles.input} value={kycAddress} onChangeText={setKycAddress} textContentType="streetAddressLine1" accessibilityLabel="Address" />
+                <Text style={styles.fieldLbl}>Area / beat</Text>
+                <TextInput style={styles.input} value={kycArea} onChangeText={setKycArea} autoCapitalize="words" accessibilityLabel="Area" />
+                <Text style={styles.fieldLbl}>City</Text>
+                <TextInput style={styles.input} value={kycCity} onChangeText={setKycCity} autoCapitalize="words" textContentType="addressCity" accessibilityLabel="City" />
+                <Text style={styles.fieldLbl}>PIN code</Text>
+                <TextInput style={styles.input} value={kycPin} onChangeText={(v) => setKycPin(v.replace(/[^0-9]/g, "").slice(0, 6))} keyboardType="number-pad" textContentType="postalCode" maxLength={6} accessibilityLabel="PIN code" />
+                <Text style={styles.fieldLbl}>GSTIN (if registered)</Text>
+                <TextInput style={styles.input} value={kycGstin} onChangeText={(v) => setKycGstin(v.toUpperCase().replace(/\s/g, "").slice(0, 15))} autoCapitalize="characters" autoCorrect={false} maxLength={15} accessibilityLabel="GSTIN" />
+                {!!kycErr && <Text style={styles.fieldErr}>{kycErr}</Text>}
                 <TouchableOpacity
                   style={styles.primaryBtn}
                   onPress={async () => {
-                    if (!kycName.trim()) return;
-                    const payload = { name: kycName.trim(), gstin: kycGstin.trim(), city_name: "Bengaluru", area_name: "Indiranagar East", credit_limit: 50000 };
+                    if (!kycName.trim()) return setKycErr("Enter the shop name");
+                    if (kycPin && !/^[1-9][0-9]{5}$/.test(kycPin)) return setKycErr("PIN code is 6 digits");
+                    if (kycGstin && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(kycGstin)) return setKycErr("GSTIN is 15 characters, like 29ABCDE1234F1Z5");
+                    setKycErr("");
+                    // The office sets credit; the shop's GPS is where the rep is standing.
+                    const payload = {
+                      name: kycName.trim(),
+                      contact_person: kycContact.trim(),
+                      phone: kycPhone.trim(),
+                      address_line1: kycAddress.trim(),
+                      area_name: kycArea.trim(),
+                      city_name: kycCity.trim(),
+                      pincode: kycPin,
+                      gstin: kycGstin,
+                      ...(repCoords ? { geo_lat: repCoords.lat, geo_lng: repCoords.lng } : {}),
+                    };
                     if (offline) {
                       await wal.enqueue({ opType: "PARTY_KYC", endpoint: "/v1/parties", summary: `KYC: ${payload.name}`, payload });
                       await refreshWal();
@@ -727,7 +774,7 @@ export function FieldRepScreen({
                         return;
                       }
                     }
-                    setKycName("");
+                    for (const clear of [setKycName, setKycContact, setKycPhone, setKycAddress, setKycArea, setKycCity, setKycPin, setKycGstin]) clear("");
                     setShowKyc(false);
                   }}
                 >
@@ -803,10 +850,41 @@ export function FieldRepScreen({
 
             {showReceipt && (
               <View style={styles.subBox}>
-                <TextInput style={styles.input} value={rcpAmount} onChangeText={setRcpAmount} keyboardType="numeric" placeholder="UPI Amount (₹)" />
-                <TextInput style={styles.input} value={rcpAgst} onChangeText={setRcpAgst} placeholder="Agst Ref Invoice #" />
+                <Text style={styles.fieldLbl}>Amount received (₹) *</Text>
+                <TextInput style={styles.input} value={rcpAmount} onChangeText={(v) => setRcpAmount(v.replace(/[^0-9.]/g, ""))} keyboardType="decimal-pad" accessibilityLabel="Amount received" />
+                <Text style={styles.fieldLbl}>Paid by</Text>
+                <View style={styles.rowGap}>
+                  {(["UPI", "CASH", "CHEQUE"] as const).map((m) => (
+                    <TouchableOpacity
+                      key={m}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: rcpMode === m }}
+                      style={[styles.outlineBtn, rcpMode === m && styles.partyRowActive]}
+                      onPress={() => setRcpMode(m)}
+                    >
+                      <Text style={styles.btnLbl}>{m === "UPI" ? "UPI" : m === "CASH" ? "Cash" : "Cheque"}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                {rcpMode === "UPI" && (
+                  <>
+                    <Text style={styles.fieldLbl}>UPI reference (UTR)</Text>
+                    <TextInput style={styles.input} value={rcpRef} onChangeText={setRcpRef} keyboardType="number-pad" autoCorrect={false} maxLength={40} accessibilityLabel="UPI reference" />
+                  </>
+                )}
+                {rcpMode === "CHEQUE" && (
+                  <>
+                    <Text style={styles.fieldLbl}>Cheque no. *</Text>
+                    <TextInput style={styles.input} value={rcpChequeNo} onChangeText={(v) => setRcpChequeNo(v.replace(/[^0-9]/g, "").slice(0, 10))} keyboardType="number-pad" accessibilityLabel="Cheque number" />
+                    <Text style={styles.fieldLbl}>Bank</Text>
+                    <TextInput style={styles.input} value={rcpBank} onChangeText={setRcpBank} autoCapitalize="words" maxLength={60} accessibilityLabel="Bank" />
+                  </>
+                )}
+                <Text style={styles.fieldLbl}>Against invoice no. (optional)</Text>
+                <TextInput style={styles.input} value={rcpAgst} onChangeText={setRcpAgst} autoCapitalize="characters" autoCorrect={false} accessibilityLabel="Against invoice number" />
+                {!!rcpErr && <Text style={styles.fieldErr}>{rcpErr}</Text>}
                 <TouchableOpacity style={styles.primaryBtn} onPress={() => void submitReceipt()}>
-                  <Text style={styles.primaryTxt}>Post UPI Receipt</Text>
+                  <Text style={styles.primaryTxt}>Save payment</Text>
                 </TouchableOpacity>
               </View>
             )}
@@ -1070,4 +1148,6 @@ const styles = StyleSheet.create({
   partyRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", padding: 10, borderRadius: 8, backgroundColor: "#f8fafc", borderWidth: 1, borderColor: "#e2e8f0" },
   partyRowActive: { borderColor: "#0b6f53", backgroundColor: "#ebfaf4" },
   input: { borderWidth: 1, borderColor: "#cbd5e1", borderRadius: 8, padding: 9, backgroundColor: "#ffffff" },
+  fieldLbl: { fontSize: 13, fontWeight: "600", color: "#334155", marginBottom: -4 },
+  fieldErr: { fontSize: 13, color: "#be123c" },
 });

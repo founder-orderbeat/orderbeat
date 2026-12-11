@@ -26,6 +26,9 @@ const passkeySessionTTL = 5 * time.Minute
 
 var ErrPasskeySession = errors.New("passkey request expired; please try again")
 
+// ErrPasskeyNotFound: the passkey is not the signed-in person's (404, not a sign-out).
+var ErrPasskeyNotFound = errors.New("passkey not found")
+
 type passkeyUser struct {
 	id, name, display string
 	creds             []webauthn.Credential
@@ -154,7 +157,8 @@ func (s *Service) FinishPasskeyRegistration(ctx context.Context, claims *Claims,
 	}
 	parsed, err := protocol.ParseCredentialCreationResponseBody(body)
 	if err != nil {
-		return "", fmt.Errorf("%w: invalid passkey response", ErrUnauthorized)
+		// The person is signed in; a bad response is a bad request, not a sign-out.
+		return "", errors.New("invalid passkey response")
 	}
 	label = strings.TrimSpace(label)
 	if label == "" {
@@ -223,7 +227,7 @@ func (s *Service) DeletePasskey(ctx context.Context, claims *Claims, passkeyID s
 			return err
 		}
 		if tag.RowsAffected() == 0 {
-			return fmt.Errorf("%w: passkey not found", ErrUnauthorized)
+			return ErrPasskeyNotFound
 		}
 		return db.LogAudit(ctx, tx, claims.CompanyID, claims.UserID, "PASSKEY_REMOVED", "USER_PASSKEY", passkeyID, nil)
 	})

@@ -49,6 +49,28 @@ func TestStockItemMasterXML(t *testing.T) {
 	mustWellFormed(t, BuildStockGroupMasterXML("Beverages", "Acme"))
 }
 
+func TestLedgerPostalAndGSTType(t *testing.T) {
+	x := BuildLedgerMasterXML(OutboxMaster{
+		Name: "Rao Stores", Parent: "Sundry Debtors", GSTIN: "29ABCDE1234F1Z5", RegType: "COMPOSITION",
+		Pincode: "560038", Email: "rao@example.com", Contact: "Suresh Rao", PAN: "ABCDE1234F",
+	}, "Acme")
+	mustWellFormed(t, x)
+	for _, want := range []string{"<GSTREGISTRATIONTYPE>Composition</GSTREGISTRATIONTYPE>", "<PINCODE>560038</PINCODE>",
+		"<EMAIL>rao@example.com</EMAIL>", "<LEDGERCONTACT>Suresh Rao</LEDGERCONTACT>", "<INCOMETAXNUMBER>ABCDE1234F</INCOMETAXNUMBER>"} {
+		if !strings.Contains(x, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+}
+
+func TestZeroRatedItemIsExempt(t *testing.T) {
+	x := BuildStockItemMasterXML(OutboxMaster{Name: "Rice 25kg", Parent: "Grains", BaseUnit: "Bag", HSNCode: "1006", GSTRate: 0}, "Acme")
+	mustWellFormed(t, x)
+	if !strings.Contains(x, "<TAXABILITY>Exempt</TAXABILITY>") {
+		t.Errorf("0%% item not exempt:\n%s", x)
+	}
+}
+
 func TestAlreadyExistsIsLink(t *testing.T) {
 	if !isAlreadyExists("Ledger 'Sharma' already exists") || isAlreadyExists("Group 'X' does not exist") {
 		t.Fatal("already-exists detection wrong")
@@ -76,5 +98,17 @@ func TestCompoundUnitMasterXML(t *testing.T) {
 		if !strings.Contains(x, want) {
 			t.Fatalf("missing %q in\n%s", want, x)
 		}
+	}
+}
+
+func TestVoucherNarration(t *testing.T) {
+	x := BuildImportVoucherXML(OutboxVoucher{AppSyncTxnID: "t1", VoucherType: "RECEIPT", VoucherNumber: "R1", VoucherDate: "2026-12-11",
+		PartyName: "Rao", NetAmount: 500, PaymentMode: "CHEQUE", Narration: "Cheque 004512 dated 15 Dec 2026, SBI"}, "Acme")
+	mustWellFormed(t, x)
+	if !strings.Contains(x, "<NARRATION>Cheque 004512 dated 15 Dec 2026, SBI</NARRATION>") {
+		t.Errorf("narration missing:\n%s", x)
+	}
+	if strings.Contains(BuildImportVoucherXML(OutboxVoucher{AppSyncTxnID: "t2", VoucherType: "RECEIPT", PartyName: "Rao", NetAmount: 1}, "Acme"), "NARRATION") {
+		t.Error("empty narration written")
 	}
 }

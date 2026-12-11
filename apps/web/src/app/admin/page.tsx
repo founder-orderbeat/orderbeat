@@ -998,7 +998,7 @@ function AdminConsolePageInner() {
           <div className="grid gap-6 lg:grid-cols-3">
             <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs lg:col-span-2">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
+                <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
                   <Users className="h-4 w-4 text-teal-700" /> Tally companies ({companies.length})
                 </div>
                 {tallySyncLic && (
@@ -1361,7 +1361,7 @@ function AdminConsolePageInner() {
               }}
               className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3"
             >
-              <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
+              <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
                 <CalendarClock className="h-4 w-4 text-teal-700" /> Start a new financial year
               </div>
               <p className="text-xs text-slate-500">
@@ -1406,7 +1406,7 @@ function AdminConsolePageInner() {
         {tab === "companies" && (
           <div className="grid gap-6 lg:grid-cols-2 text-xs">
             <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-              <div className="text-sm font-bold text-brand-navy">
+              <div className="text-base font-semibold text-slate-900">
                 Tally connector keys
               </div>
               <form
@@ -1485,7 +1485,7 @@ function AdminConsolePageInner() {
 
             <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
+                <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
                   <Terminal className="h-4 w-4 text-teal-700" /> Tally connector (LAN agent) settings
                 </div>
                 <button
@@ -1510,7 +1510,7 @@ function AdminConsolePageInner() {
 
             <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
+                <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
                   <ShieldCheck className="h-4 w-4 text-teal-700" /> TallyPrime .tcp Connector (TDL_HTTPS / Tally on Cloud)
                 </div>
                 <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs text-slate-700">
@@ -2233,7 +2233,7 @@ function AdminConsolePageInner() {
             </div>
 
             <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs">
-              <div className="text-sm font-bold text-brand-navy">
+              <div className="text-base font-semibold text-slate-900">
                 Canonical Master Aliases ({aliases.length})
               </div>
               <p className="text-xs text-slate-500">
@@ -2317,7 +2317,7 @@ function AdminConsolePageInner() {
           <div className="space-y-6 text-xs">
             <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
+                <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
                   <Users className="h-4 w-4 text-teal-700" /> Users, Sync Delegation, Seat Cap &amp; AI Caps
                 </div>
                 <div className="flex items-center gap-2">
@@ -2636,7 +2636,7 @@ function AdminConsolePageInner() {
                   }}
                   className="w-full max-w-md space-y-3 rounded-2xl bg-white p-6 text-xs shadow-2xl"
                 >
-                  <div className="text-sm font-bold text-brand-navy">
+                  <div className="text-base font-semibold text-slate-900">
                     Edit User Account
                   </div>
                   <label className="block font-semibold">
@@ -2692,7 +2692,7 @@ function AdminConsolePageInner() {
             )}
 
             <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-              <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
+              <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
                 <Laptop className="h-4 w-4 text-teal-700" /> Bound Devices ({devices.length})
               </div>
               <div className="space-y-2">
@@ -2738,7 +2738,7 @@ function AdminConsolePageInner() {
         {tab === "field_pol" && (
           <div className="grid gap-6 xl:grid-cols-3">
             <form onSubmit={savePolicies} className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-5 xl:col-span-2">
-              <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
+              <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
                 <MapPin className="h-4 w-4 text-teal-700" /> Geofence Order Gate, Shop Closed Photos &amp; Presence
               </div>
               <div className="">
@@ -2810,7 +2810,7 @@ function AdminConsolePageInner() {
             </form>
 
             <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3">
-              <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
+              <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
                 <Activity className="h-4 w-4 text-teal-700" /> Field Presence ({devices.filter((d) => d.status === "ACTIVE").length} active devices)
               </div>
               {devices.length === 0 ? (
@@ -2853,7 +2853,7 @@ function AdminConsolePageInner() {
             </div>
             <div className="grid gap-6 lg:grid-cols-2">
               <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3">
-                <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
+                <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
                   <BarChart3 className="h-4 w-4 text-teal-700" /> Users by Role
                 </div>
                 {TENANT_ROLES.map((r) => {
@@ -2873,7 +2873,7 @@ function AdminConsolePageInner() {
                 })}
               </div>
               <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3">
-                <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
+                <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
                   <Activity className="h-4 w-4 text-teal-700" /> Recent AI Usage
                 </div>
                 {!aiUsage || aiUsage.recent_usage.length === 0 ? (
@@ -2969,7 +2969,7 @@ function AdminConsolePageInner() {
                 }}
                 className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3"
               >
-                <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
+                <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
                   <Wallet className="h-4 w-4 text-teal-700" /> Top-Up Packs &amp; Renewal via NEFT
                 </div>
                 <label className="block font-semibold">
@@ -3025,7 +3025,7 @@ function AdminConsolePageInner() {
               </form>
 
               <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3 lg:col-span-2">
-                <div className="text-sm font-bold text-brand-navy">Payments &amp; Pack History</div>
+                <div className="text-base font-semibold text-slate-900">Payments &amp; Pack History</div>
                 {payments.length === 0 ? (
                   <p className="text-slate-500">No NEFT/UTR submissions yet.</p>
                 ) : (
@@ -3125,7 +3125,7 @@ function AdminConsolePageInner() {
               className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs"
             >
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
+                <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
                   <Key className="h-4 w-4 text-teal-700" /> SaaS / On-Prem Ed25519 License
                 </div>
                 <span className="rounded-full bg-teal-50 px-2.5 py-0.5 font-semibold text-teal-700">
@@ -3157,7 +3157,7 @@ function AdminConsolePageInner() {
             </form>
 
             <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs">
-              <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
+              <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
                 <Crown className="h-4 w-4 text-teal-700" /> Tenant Scope &amp; Platform Governance
               </div>
               <p className="text-slate-600">
@@ -3184,7 +3184,7 @@ function AdminConsolePageInner() {
         {tab === "tenants" && (
           <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs">
             <div className="mb-4 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
+              <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
                 <Crown className="h-4 w-4 text-teal-700" /> Tenant Directory, Active Seats &amp; Tally Fleet Health ({tenants.filter((t) => !t.is_platform_hq).length} customers)
               </div>
               {isSuper && (
@@ -3276,7 +3276,7 @@ function AdminConsolePageInner() {
           <div className="space-y-6 text-xs">
             <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
+                <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
                   <BarChart3 className="h-4 w-4 text-teal-700" /> Per-Tenant Usage, Variable AI/WA/Storage Cost &amp; Gross Margin
                 </div>
                 <select value={usageDays} onChange={(e) => setUsageDays(Number(e.target.value))} className="rounded-lg border border-slate-300 px-2 py-1">
@@ -3341,7 +3341,7 @@ function AdminConsolePageInner() {
                 }}
                 className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3"
               >
-                <div className="text-sm font-bold text-brand-navy">Unit Costs, Seat Prices &amp; Packs</div>
+                <div className="text-base font-semibold text-slate-900">Unit Costs, Seat Prices &amp; Packs</div>
                 <div className="grid gap-3 sm:grid-cols-3">
                   {Object.entries(pricing.unit_costs).map(([k, v]) => (
                     <label key={k} className="block font-semibold">
@@ -3375,7 +3375,7 @@ function AdminConsolePageInner() {
         {tab === "renewals" && (
           <div className="space-y-6 text-xs">
             <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3">
-              <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
+              <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
                 <CalendarClock className="h-4 w-4 text-teal-700" /> Subscription Renewals, Grace Alerts &amp; Trials
               </div>
               <table className="w-full text-left">
@@ -3423,7 +3423,7 @@ function AdminConsolePageInner() {
               </table>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3">
-              <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
+              <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
                 <Wallet className="h-4 w-4 text-teal-700" /> Manual NEFT / UTR Approvals ({saPayments.filter((p) => p.status === "PENDING").length} pending)
               </div>
               {saPayments.length === 0 ? (
@@ -3479,7 +3479,7 @@ function AdminConsolePageInner() {
         {tab === "flags_sa" && (
           <div className="space-y-6 text-xs">
             <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3 overflow-x-auto">
-              <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
+              <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
                 <Flag className="h-4 w-4 text-teal-700" /> Platform Feature Flag Governance
               </div>
               <table className="w-full text-left">
@@ -3553,7 +3553,7 @@ function AdminConsolePageInner() {
               <p className="text-xs text-slate-500">Outlined values override the platform default; ↺ resets them.</p>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3 overflow-x-auto">
-              <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
+              <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
                 <Sliders className="h-4 w-4 text-teal-700" /> Tally Sync Company Licenses &amp; Validity Period
               </div>
               <p className="text-xs text-slate-500">
@@ -3704,7 +3704,7 @@ function AdminConsolePageInner() {
                 }}
                 className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3"
               >
-                <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
+                <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
                   <ShieldCheck className="h-4 w-4 text-teal-700" /> Sign Compiled .tcp Build
                 </div>
                 <label className="block font-semibold">
@@ -3719,7 +3719,7 @@ function AdminConsolePageInner() {
                 <button type="submit" className="btn-primary rounded-lg px-4 py-2">Upload &amp; Ed25519 Sign</button>
               </form>
               <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3 lg:col-span-2">
-                <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
+                <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
                   <RefreshCw className="h-4 w-4 text-teal-700" /> Canary OTA Rollout
                 </div>
                 <div className="flex gap-2 font-mono text-xs">
@@ -3788,7 +3788,7 @@ function AdminConsolePageInner() {
               </div>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs shadow-xs space-y-3">
-              <div className="text-sm font-bold text-brand-navy">Tenant OTA Channels</div>
+              <div className="text-base font-semibold text-slate-900">Tenant OTA Channels</div>
               <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                 {tenants.filter((t) => !t.is_platform_hq).map((t) => (
                   <div key={t.id} className="flex items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2">
@@ -3823,7 +3823,7 @@ function AdminConsolePageInner() {
           >
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
               <div>
-                <div className="text-sm font-bold text-brand-navy">
+                <div className="text-base font-semibold text-slate-900">
                   Platform service providers (AI, SMS codes & WhatsApp)
                 </div>
                 <p className="mt-0.5 text-xs text-slate-500">
@@ -3841,7 +3841,7 @@ function AdminConsolePageInner() {
             <div className="grid gap-6 lg:grid-cols-3">
               {/* 1. AI Co-Pilot */}
               <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-                <div className="text-sm font-bold text-brand-navy">1. AI provider</div>
+                <div className="text-base font-semibold text-slate-900">1. AI provider</div>
                 <label className="block font-semibold">
                   Active AI Provider
                   <select
@@ -3914,7 +3914,7 @@ function AdminConsolePageInner() {
 
               {/* 2. SMS OTP */}
               <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-                <div className="text-sm font-bold text-brand-navy">2. SMS OTP Provider</div>
+                <div className="text-base font-semibold text-slate-900">2. SMS OTP Provider</div>
                 <label className="block font-semibold">
                   Active SMS Gateway
                   <select
@@ -3961,7 +3961,7 @@ function AdminConsolePageInner() {
 
               {/* 3. WhatsApp */}
               <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-                <div className="text-sm font-bold text-brand-navy">3. WhatsApp Business Provider</div>
+                <div className="text-base font-semibold text-slate-900">3. WhatsApp Business Provider</div>
                 <label className="block font-semibold">
                   Active WhatsApp Provider
                   <select
@@ -4008,7 +4008,7 @@ function AdminConsolePageInner() {
 
               {/* 4. Email OTP Provider */}
               <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-                <div className="text-sm font-bold text-brand-navy">4. Email OTP Provider (Low-Cost Login)</div>
+                <div className="text-base font-semibold text-slate-900">4. Email OTP Provider (Low-Cost Login)</div>
                 <label className="block font-semibold">
                   Active Email Provider
                   <select
@@ -4097,7 +4097,7 @@ function AdminConsolePageInner() {
               }}
               className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
             >
-              <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
+              <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
                 <ShieldCheck className="h-4 w-4 text-teal-700" /> Request Consent-Gated Tenant Access
               </div>
               <div className="grid gap-3 sm:grid-cols-4">
@@ -4159,7 +4159,7 @@ function AdminConsolePageInner() {
             </form>
 
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-              <div className="mb-3 text-sm font-bold text-brand-navy">
+              <div className="mb-3 text-base font-semibold text-slate-900">
                 Support Access Requests ({supportReqs.length})
               </div>
               {supportReqs.length === 0 ? (
@@ -4263,7 +4263,7 @@ function AdminConsolePageInner() {
               }}
               className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
             >
-              <h2 className="text-sm font-bold text-brand-navy">Add Outbound / Referral Lead</h2>
+              <h2 className="text-base font-semibold text-slate-900">Add Outbound / Referral Lead</h2>
               <p className="mt-0.5 text-xs text-slate-500">
                 Log distributors you are prospecting directly alongside inbound website demo requests.
               </p>
@@ -4326,7 +4326,7 @@ function AdminConsolePageInner() {
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-sm font-bold text-brand-navy">Sales Pipeline &amp; Demo Leads</h2>
+                  <h2 className="text-base font-semibold text-slate-900">Sales Pipeline &amp; Demo Leads</h2>
                   <p className="text-xs text-slate-500">
                     Track stages from initial inquiry to Pilot Trial &amp; Won, with full activity history.
                   </p>
@@ -4557,7 +4557,7 @@ function AdminConsolePageInner() {
               <div className="rounded-2xl border border-teal-200 bg-white p-5 shadow-xs">
                 <div className="mb-3 flex items-center justify-between">
                   <div>
-                    <h3 className="text-sm font-bold text-brand-navy">
+                    <h3 className="text-base font-semibold text-slate-900">
                       Lead Activity Timeline —{" "}
                       {demoLeads.find((l) => l.id === activeLeadId)?.company_name || "Lead"}
                     </h3>
@@ -4692,7 +4692,7 @@ function AdminConsolePageInner() {
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-sm font-bold text-brand-navy">
+                  <h2 className="text-base font-semibold text-slate-900">
                     {isSuper || isPlatformAdmin
                       ? "Extend / Renew Tenant License (Applies Immediately)"
                       : "Request Tenant License Extension / Renewal"}
@@ -4766,7 +4766,7 @@ function AdminConsolePageInner() {
 
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
               <div className="mb-3 flex items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-brand-navy">
+                <h3 className="text-base font-semibold text-slate-900">
                   License Extension Queue &amp; History
                 </h3>
                 <button
@@ -4916,7 +4916,7 @@ function AdminConsolePageInner() {
               }}
               className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
             >
-              <h2 className="text-sm font-bold text-brand-navy">Add Platform Team Member (QS-PLATFORM)</h2>
+              <h2 className="text-base font-semibold text-slate-900">Add Platform Team Member (QS-PLATFORM)</h2>
               <p className="mt-0.5 text-xs text-slate-500">
                 {isSuper
                   ? "Super Admins can add Platform Admins, Sales, Support, and co-Super Admins."
@@ -4964,7 +4964,7 @@ function AdminConsolePageInner() {
             </form>
 
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-              <h3 className="mb-3 text-sm font-bold text-brand-navy">Platform Staff Directory</h3>
+              <h3 className="mb-3 text-base font-semibold text-slate-900">Platform Staff Directory</h3>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead>

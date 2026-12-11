@@ -69,3 +69,19 @@ func TestInboundStream(t *testing.T) {
 		t.Fatal("streams")
 	}
 }
+
+func TestLedgerExtrasAndNarration(t *testing.T) {
+	o := Outbox{
+		Masters: []Master{{Kind: "LEDGER", ID: "p1", Action: "Create", Name: "Rao", GSTIN: "29ABCDE1234F1Z5", RegType: "COMPOSITION",
+			Pincode: "560038", Email: "rao@example.com", Contact: "Suresh", PAN: "ABCDE1234F"}},
+		Items: []Voucher{{AppSyncTxnID: "T9", VoucherType: "RECEIPT", VoucherDate: "2026-12-11", PartyName: "Rao", NetAmount: 10, Narration: "Ref UTR123"}},
+	}
+	p := Build(o, Settings{}, time.Now())
+	m := p.Masters[0]
+	if m.GSTRegType != "Composition" || m.Pincode != "560038" || m.Email != "rao@example.com" || m.Contact != "Suresh" || m.PAN != "ABCDE1234F" {
+		t.Fatalf("ledger extras: %+v", m)
+	}
+	if p.Vouchers[0].Narration != "Ref UTR123" {
+		t.Fatalf("narration: %+v", p.Vouchers[0])
+	}
+}

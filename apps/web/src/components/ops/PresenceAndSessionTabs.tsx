@@ -40,7 +40,7 @@ export function PresenceTab({
   return (
     <div className="space-y-5">
       <div className="space-y-3">
-        <div className="flex items-center gap-2 text-sm font-bold text-brand-navy">
+        <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
           <Users className="h-4 w-4 text-teal-700" /> Live Session &amp; Field Shift Presence ({rows.length})
         </div>
         <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">

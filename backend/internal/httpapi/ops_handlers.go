@@ -1,10 +1,10 @@
 package httpapi
 
 import (
-	"errors"
-	"encoding/hex"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -51,6 +51,16 @@ func (s *Server) handleCreateParty(w http.ResponseWriter, r *http.Request, claim
 		GeoLng      *float64 `json:"geo_lng"`
 		PriceList   string   `json:"price_list"`
 		ShopType    string   `json:"shop_type"`
+		// Postal details and contact (027).
+		AddressLine1  string `json:"address_line1"`
+		AddressLine2  string `json:"address_line2"`
+		Pincode       string `json:"pincode"`
+		ContactPerson string `json:"contact_person"`
+		AltPhone      string `json:"alt_phone"`
+		Email         string `json:"email"`
+		PAN           string `json:"pan"`
+		CreditDays    *int   `json:"credit_days"`
+		RegType       string `json:"gst_registration_type"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || strings.TrimSpace(in.Name) == "" {
 		writeError(w, http.StatusBadRequest, "name and valid json required")
@@ -62,14 +72,37 @@ func (s *Server) handleCreateParty(w http.ResponseWriter, r *http.Request, claim
 	if in.LedgerGroup == "" {
 		in.LedgerGroup = "Sundry Debtors"
 	}
-	if in.CityName == "" {
-		in.CityName = "Bengaluru"
+	// The state decides CGST+SGST or IGST: take it from the GSTIN when there is
+	// one, otherwise the business's own state (looked up below).
+	if g := strings.ToUpper(strings.TrimSpace(in.GSTIN)); in.StateCode == "" && len(g) >= 2 {
+		if _, known := gstStateNames[g[:2]]; known {
+			in.StateCode = g[:2]
+		}
 	}
-	if in.AreaName == "" {
-		in.AreaName = "Indiranagar East"
+	in.CityName, in.AreaName = clip(in.CityName, 80), clip(in.AreaName, 80)
+	in.AddressLine1, in.AddressLine2 = clip(in.AddressLine1, 120), clip(in.AddressLine2, 120)
+	in.ContactPerson, in.AltPhone = clip(in.ContactPerson, 80), clip(in.AltPhone, 20)
+	var verr error
+	if in.Pincode, verr = cleanPincode(in.Pincode); verr == nil {
+		if in.Email, verr = cleanEmail(in.Email); verr == nil {
+			if in.PAN, verr = cleanPAN(in.PAN); verr == nil {
+				if in.GSTIN, verr = cleanGSTIN(in.GSTIN, in.StateCode); verr == nil {
+					in.RegType, verr = cleanRegType(in.RegType, in.GSTIN)
+				}
+			}
+		}
 	}
-	if in.StateCode == "" {
-		in.StateCode = "29"
+	if verr != nil {
+		writeError(w, http.StatusBadRequest, verr.Error())
+		return
+	}
+	creditDays := 15 // the column's default
+	if in.CreditDays != nil {
+		if *in.CreditDays < 0 || *in.CreditDays > 365 {
+			writeError(w, http.StatusBadRequest, "credit days must be between 0 and 365")
+			return
+		}
+		creditDays = *in.CreditDays
 	}
 	id := uuid.NewString()
 	in.Name = strings.TrimSpace(in.Name)
@@ -89,10 +122,19 @@ func (s *Server) handleCreateParty(w http.ResponseWriter, r *http.Request, claim
 			return nil
 		}
 		tallyStatus = newCustomerStatus(r.Context(), tx, claims.CompanyID, claims.Role)
+		if in.StateCode == "" {
+			_ = tx.QueryRow(r.Context(), `SELECT COALESCE(NULLIF(state_code,''),'29') FROM companies WHERE id = $1`, claims.CompanyID).Scan(&in.StateCode)
+			if in.StateCode == "" {
+				in.StateCode = "29"
+			}
+		}
 		_, err = tx.Exec(r.Context(), `
-			INSERT INTO parties (id, company_id, party_code, name, ledger_group, city_name, area_name, phone, gstin, state_code, credit_limit, geo_lat, geo_lng, tally_status, created_by, price_list, shop_type)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),NULLIF($9,''),$10,$11,$12,$13,$14,$15,NULLIF($16,''),NULLIF($17,''))
-		`, id, claims.CompanyID, in.PartyCode, in.Name, in.LedgerGroup, in.CityName, in.AreaName, in.Phone, in.GSTIN, in.StateCode, in.CreditLimit, in.GeoLat, in.GeoLng, tallyStatus, claims.UserID, in.PriceList, in.ShopType)
+			INSERT INTO parties (id, company_id, party_code, name, ledger_group, city_name, area_name, phone, gstin, state_code, credit_limit, geo_lat, geo_lng, tally_status, created_by, price_list, shop_type,
+			                     address_line1, address_line2, pincode, contact_person, alt_phone, email, pan, credit_days, gst_registration_type)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),NULLIF($9,''),$10,$11,$12,$13,$14,$15,NULLIF($16,''),NULLIF($17,''),
+			        NULLIF($18,''),NULLIF($19,''),NULLIF($20,''),NULLIF($21,''),NULLIF($22,''),NULLIF($23,''),NULLIF($24,''),$25,$26)
+		`, id, claims.CompanyID, in.PartyCode, in.Name, in.LedgerGroup, in.CityName, in.AreaName, in.Phone, in.GSTIN, in.StateCode, in.CreditLimit, in.GeoLat, in.GeoLng, tallyStatus, claims.UserID, in.PriceList, in.ShopType,
+			in.AddressLine1, in.AddressLine2, in.Pincode, in.ContactPerson, in.AltPhone, in.Email, in.PAN, creditDays, in.RegType)
 		if err != nil {
 			return err
 		}
@@ -117,20 +159,21 @@ func (s *Server) handleCreateParty(w http.ResponseWriter, r *http.Request, claim
 
 func (s *Server) handleCreateItem(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
 	var in struct {
-		SKU           string  `json:"sku"`
-		Name          string  `json:"name"`
-		StockGroup    string  `json:"stock_group"`
-		HSNCode       string  `json:"hsn_code"`
-		GSTRate       float64 `json:"gst_rate"`
-		BoxQty        int     `json:"box_qty"`
-		WholesaleRate float64 `json:"wholesale_rate"`
-		OpeningBoxes  float64 `json:"opening_boxes"`
-		GodownName    string  `json:"godown_name"`
+		SKU           string   `json:"sku"`
+		Name          string   `json:"name"`
+		StockGroup    string   `json:"stock_group"`
+		HSNCode       string   `json:"hsn_code"`
+		GSTRate       *float64 `json:"gst_rate"`
+		BoxQty        int      `json:"box_qty"`
+		WholesaleRate float64  `json:"wholesale_rate"`
+		OpeningBoxes  float64  `json:"opening_boxes"`
+		GodownName    string   `json:"godown_name"`
 		// Optional units. Without them the item gets Pcs plus a Box of box_qty,
 		// priced per Box, as before.
 		BaseUnit string       `json:"base_unit"`
 		RateUnit string       `json:"rate_unit"`
 		Units    []units.Unit `json:"units"`
+		itemExtras
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || strings.TrimSpace(in.Name) == "" {
 		writeError(w, http.StatusBadRequest, "name and valid json required")
@@ -142,14 +185,32 @@ func (s *Server) handleCreateItem(w http.ResponseWriter, r *http.Request, claims
 	if in.StockGroup == "" {
 		in.StockGroup = "General"
 	}
-	if in.GSTRate <= 0 {
-		in.GSTRate = 18
+	// 0% is a real rate (exempt and nil-rated goods); only a missing rate defaults to 18%.
+	gstRate := 18.0
+	if in.GSTRate != nil {
+		gstRate = *in.GSTRate
+	}
+	if err := checkGSTRate(gstRate); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	{
+		hsn, err := cleanHSN(in.HSNCode)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		in.HSNCode = hsn
+	}
+	if err := in.itemExtras.clean(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 	if in.BoxQty <= 0 {
 		in.BoxQty = 12
 	}
 	if in.GodownName == "" {
-		in.GodownName = "Main Godown BLR"
+		in.GodownName = "Main Location"
 	}
 	id := uuid.NewString()
 	in.Name = strings.TrimSpace(in.Name)
@@ -170,7 +231,7 @@ func (s *Server) handleCreateItem(w http.ResponseWriter, r *http.Request, claims
 		_, err = tx.Exec(r.Context(), `
 			INSERT INTO stock_items (id, company_id, sku, name, stock_group, hsn_code, gst_rate, box_qty, wholesale_rate, tally_status)
 			VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),$7,$8,$9,'PENDING_TALLY')
-		`, id, claims.CompanyID, in.SKU, in.Name, in.StockGroup, in.HSNCode, in.GSTRate, in.BoxQty, in.WholesaleRate)
+		`, id, claims.CompanyID, in.SKU, in.Name, in.StockGroup, in.HSNCode, gstRate, in.BoxQty, in.WholesaleRate)
 		if err != nil {
 			return err
 		}
@@ -184,6 +245,12 @@ func (s *Server) handleCreateItem(w http.ResponseWriter, r *http.Request, claims
 			rateUnit = u.Name
 		}
 		if err := saveItemLadder(r.Context(), tx, claims.CompanyID, id, ladder, rateUnit, ""); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(r.Context(), `
+			UPDATE stock_items SET mrp = $2, cost_rate = $3, barcode = NULLIF($4,''), brand = NULLIF($5,''), reorder_level = $6
+			WHERE id = $1
+		`, id, in.MRP, in.CostRate, derefStr(in.Barcode), derefStr(in.Brand), in.ReorderLevel); err != nil {
 			return err
 		}
 		if in.OpeningBoxes > 0 {
@@ -344,10 +411,23 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 			// Extra discount the rep gives on this line, after the price list (item 30).
 			DiscountPct float64 `json:"discount_pct,omitempty"`
 		} `json:"lines"`
+		// Optional (027). omitempty keeps the replay fingerprint of older clients unchanged.
+		DeliveryDate string `json:"delivery_date,omitempty"`
+		DeliveryNote string `json:"delivery_note,omitempty"`
+		CustomerPO   string `json:"customer_po,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
+	}
+	in.DeliveryNote, in.CustomerPO = clip(in.DeliveryNote, 300), clip(in.CustomerPO, 40)
+	{
+		d, err := cleanDate("delivery date", in.DeliveryDate)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		in.DeliveryDate = d
 	}
 	if in.AppSyncTxnID == "" {
 		in.AppSyncTxnID = strings.TrimSpace(r.Header.Get("Idempotency-Key"))
@@ -365,6 +445,10 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 	if in.OriginMode == "" {
 		in.OriginMode = "MANUAL"
 	}
+	if in.DeliveryDate != "" && in.DeliveryDate < in.VoucherDate {
+		writeError(w, http.StatusBadRequest, "delivery date cannot be before the order date")
+		return
+	}
 
 	reqHash := requestFingerprint(in)
 	var resp map[string]any
@@ -374,376 +458,379 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 	// the unique (company_id, app_sync_txn_id) constraint and is retried once, which
 	// then takes the replay path.
 	for attempt := 0; attempt < 2; attempt++ {
-	httpStatus = http.StatusCreated
-	err = s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
-		// Idempotent replay check
-		var existingID, existingNum, existingState, existingSync string
-		var existingNet float64
-		var existingHash *string
-		if err := tx.QueryRow(r.Context(), `
+		httpStatus = http.StatusCreated
+		err = s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+			// Idempotent replay check
+			var existingID, existingNum, existingState, existingSync string
+			var existingNet float64
+			var existingHash *string
+			if err := tx.QueryRow(r.Context(), `
 			SELECT id::text, voucher_number, workflow_state, sync_status, net_amount, request_hash
 			FROM vouchers WHERE company_id = $1 AND app_sync_txn_id = $2
 		`, claims.CompanyID, in.AppSyncTxnID).Scan(&existingID, &existingNum, &existingState, &existingSync, &existingNet, &existingHash); err == nil {
-			if existingHash != nil && *existingHash != reqHash {
-				httpStatus = http.StatusConflict
-				return errIdempotencyMismatch
+				if existingHash != nil && *existingHash != reqHash {
+					httpStatus = http.StatusConflict
+					return errIdempotencyMismatch
+				}
+				httpStatus = http.StatusOK
+				resp = map[string]any{
+					"voucher_id":        existingID,
+					"app_sync_txn_id":   in.AppSyncTxnID,
+					"voucher_number":    existingNum,
+					"workflow_state":    existingState,
+					"sync_status":       existingSync,
+					"net_amount":        existingNet,
+					"idempotent_replay": true,
+				}
+				return nil
 			}
-			httpStatus = http.StatusOK
-			resp = map[string]any{
-				"voucher_id":        existingID,
-				"app_sync_txn_id":   in.AppSyncTxnID,
-				"voucher_number":    existingNum,
-				"workflow_state":    existingState,
-				"sync_status":       existingSync,
-				"net_amount":        existingNet,
-				"idempotent_replay": true,
+
+			companyStateCode, err := s.ensureWritableCompany(r, tx, claims.CompanyID)
+			if err != nil {
+				httpStatus = http.StatusForbidden
+				return err
 			}
-			return nil
-		}
 
-		companyStateCode, err := s.ensureWritableCompany(r, tx, claims.CompanyID)
-		if err != nil {
-			httpStatus = http.StatusForbidden
-			return err
-		}
-
-		var policyRadius int = 150
-		var enforceGeo bool = true
-		var maxRepDiscount, minOrderValue float64
-		_ = tx.QueryRow(r.Context(), `
+			var policyRadius int = 150
+			var enforceGeo bool = true
+			var maxRepDiscount, minOrderValue float64
+			_ = tx.QueryRow(r.Context(), `
 			SELECT geofence_radius_m, enforce_geofence_block, max_rep_discount_pct::float8, min_order_value::float8
 			FROM company_policies WHERE company_id = $1
 		`, claims.CompanyID).Scan(&policyRadius, &enforceGeo, &maxRepDiscount, &minOrderValue)
 
-		var partyStateCode, priceList, ownerGroup string
-		var creditLimit, openDue float64
-		var shopLat, shopLng *float64
-		var partyRadius int
-		var creditHold bool
-		if err := tx.QueryRow(r.Context(), `
+			var partyStateCode, priceList, ownerGroup string
+			var creditLimit, openDue float64
+			var shopLat, shopLng *float64
+			var partyRadius int
+			var creditHold bool
+			if err := tx.QueryRow(r.Context(), `
 			SELECT state_code, credit_limit, open_due, geo_lat, geo_lng, geo_radius_m, COALESCE(price_list,''),
 			       credit_hold, COALESCE(owner_group,'')
 			FROM parties WHERE id = $1
 		`, in.PartyID).Scan(&partyStateCode, &creditLimit, &openDue, &shopLat, &shopLng, &partyRadius, &priceList, &creditHold, &ownerGroup); err != nil {
-			httpStatus = http.StatusBadRequest
-			return fmt.Errorf("party not found")
-		}
-		if partyRadius > 0 {
-			policyRadius = partyRadius
-		}
+				httpStatus = http.StatusBadRequest
+				return fmt.Errorf("party not found")
+			}
+			if partyRadius > 0 {
+				policyRadius = partyRadius
+			}
 
-		reasonCodes := []string{rules.ReasonDeterministicGST}
-		if in.RepLat != nil && in.RepLng != nil && shopLat != nil && shopLng != nil {
-			geo := rules.CheckGeofence(*in.RepLat, *in.RepLng, *shopLat, *shopLng, policyRadius)
-			reasonCodes = append(reasonCodes, geo.Reason)
-			if !geo.Allowed && enforceGeo {
-				_, _ = tx.Exec(r.Context(), `
+			reasonCodes := []string{rules.ReasonDeterministicGST}
+			if in.RepLat != nil && in.RepLng != nil && shopLat != nil && shopLng != nil {
+				geo := rules.CheckGeofence(*in.RepLat, *in.RepLng, *shopLat, *shopLng, policyRadius)
+				reasonCodes = append(reasonCodes, geo.Reason)
+				if !geo.Allowed && enforceGeo {
+					_, _ = tx.Exec(r.Context(), `
 					INSERT INTO visit_logs (company_id, user_id, party_id, geo_lat, geo_lng, distance_m, geofence_passed, outcome, notes)
 					VALUES ($1,$2,$3,$4,$5,$6,FALSE,'GEOFENCE_BLOCKED','Order blocked outside perimeter')
 				`, claims.CompanyID, claims.UserID, in.PartyID, *in.RepLat, *in.RepLng, geo.DistanceM)
-				httpStatus = http.StatusUnprocessableEntity
-				return fmt.Errorf("outside shop perimeter (%dm > %dm): %s", geo.DistanceM, policyRadius, geo.Reason)
+					httpStatus = http.StatusUnprocessableEntity
+					return fmt.Errorf("outside shop perimeter (%dm > %dm): %s", geo.DistanceM, policyRadius, geo.Reason)
+				}
 			}
-		}
 
-		voucherID := uuid.NewString()
-		voucherNum, err := db.NextVoucherNumber(r.Context(), tx, claims.CompanyID, "SO", time.Now())
-		if err != nil {
-			return err
-		}
-
-		// Totals are summed in integer paise so they match Tally to the paisa.
-		var grossPaise, taxPaise, netPaise money.Paise
-		type preparedLine struct {
-			ItemID      string
-			BatchID     *string
-			Boxes       int
-			LoosePcs    int
-			FreeBoxes   int
-			UnitRate    float64
-			GSTRate     float64
-			GST         rules.GSTBreakdown
-			Hint        string
-			QtyBase     float64
-			FreeQtyBase float64
-			QtyEntered  []byte
-			RateUnit    string
-			PriceList   string
-			DiscountPct float64
-			RepDiscount float64
-		}
-		var prepLines []preparedLine
-		discountFlag, allCosted := false, true
-		var costPaise, costedPaise money.Paise
-		unitAliases, err := loadUnitAliases(r.Context(), tx, claims.CompanyID)
-		if err != nil {
-			return err
-		}
-
-		for _, ln := range in.Lines {
-			var itemID string
-			var rate, gstRate float64
-			var boxQty int
-			if err := tx.QueryRow(r.Context(), `
-				SELECT id::text, wholesale_rate, gst_rate, box_qty FROM stock_items WHERE sku = $1
-			`, ln.SKU).Scan(&itemID, &rate, &gstRate, &boxQty); err != nil {
-				httpStatus = http.StatusBadRequest
-				return fmt.Errorf("unknown sku %s", ln.SKU)
-			}
-			if boxQty <= 0 {
-				boxQty = 12
-			}
-			uinfo, err := loadItemUnits(r.Context(), tx, itemID)
+			voucherID := uuid.NewString()
+			voucherNum, err := db.NextVoucherNumber(r.Context(), tx, claims.CompanyID, "SO", time.Now())
 			if err != nil {
 				return err
 			}
-			// The customer's price list, when the item is on it, sets the rate and discount.
-			price := priceFor(r.Context(), tx, priceList, itemID, rate)
-			rate = price.Rate
-			// "Box" below means the item's rate unit (box_qty base units), which is
-			// what schemes and batch stock are counted in.
-			boxFactor := float64(boxQty)
-			if ru, ok := uinfo.Ladder.Find(uinfo.RateUnit); ok {
-				boxFactor = ru.Factor
-			}
-			var qtyBase float64
-			var taxable money.Paise
-			var entered []units.Qty
-			for _, q := range ln.Quantities {
-				// Accept trade words ("peti", "dabba") as well as the unit's own name.
-				if name := uinfo.Ladder.Resolve(q.Unit, unitAliases); name != "" {
-					q.Unit = name
-				}
-				entered = append(entered, q)
-			}
-			if len(entered) > 0 {
-				qtyBase, err = uinfo.Ladder.ToBase(entered)
-				if err == nil {
-					taxable, err = uinfo.Ladder.LinePrice(money.FromRupees(rate), uinfo.RateUnit, qtyBase)
-				}
-				if err != nil {
-					httpStatus = http.StatusBadRequest
-					return fmt.Errorf("%s: %v", ln.SKU, err)
-				}
-			} else {
-				if ln.Boxes < 0 || ln.LoosePcs < 0 {
-					httpStatus = http.StatusBadRequest
-					return fmt.Errorf("%s: negative quantity", ln.SKU)
-				}
-				qtyBase = float64(ln.Boxes*boxQty + ln.LoosePcs)
-				taxable = money.LineAmount(money.FromRupees(rate), ln.Boxes, ln.LoosePcs, boxQty)
-				entered = []units.Qty{{Unit: uinfo.RateUnit, Qty: float64(ln.Boxes)}}
-				if ln.LoosePcs > 0 {
-					entered = append(entered, units.Qty{Unit: uinfo.Ladder.Base, Qty: float64(ln.LoosePcs)})
-				}
-			}
-			if qtyBase <= 0 {
-				httpStatus = http.StatusBadRequest
-				return fmt.Errorf("%s: quantity must be more than zero", ln.SKU)
-			}
-			taxable = applyDiscount(taxable, price.DiscountPct)
-			if ln.DiscountPct < 0 || ln.DiscountPct >= 100 {
-				httpStatus = http.StatusBadRequest
-				return fmt.Errorf("%s: discount must be between 0 and 100%%", ln.SKU)
-			}
-			if ln.DiscountPct > 0 {
-				taxable = applyDiscount(taxable, ln.DiscountPct)
-				if ln.DiscountPct > maxRepDiscount {
-					discountFlag = true // item 30: above the rep's limit, a manager approves
-				}
-			}
-			var costRate *float64
-			_ = tx.QueryRow(r.Context(), `SELECT cost_rate::float8 FROM stock_items WHERE id = $1`, itemID).Scan(&costRate)
-			if costRate != nil && *costRate > 0 {
-				costPaise += money.FromRupees(*costRate * qtyBase / boxFactor)
-				costedPaise += taxable
-			} else {
-				allCosted = false
-			}
-			// Legacy columns, kept filled for older screens and reports.
-			lineBoxes := int(math.Floor(qtyBase/boxFactor + 1e-9))
-			lineLoose := int(math.Round(qtyBase - float64(lineBoxes)*boxFactor))
-			equivBoxes := qtyBase / boxFactor
-			gst := rules.ComputeGSTPaise(companyStateCode, partyStateCode, taxable, gstRate)
 
-			// Schemes
-			var slabs []rules.SchemeSlab
-			sRows, err := tx.Query(r.Context(), `
+			// Totals are summed in integer paise so they match Tally to the paisa.
+			var grossPaise, taxPaise, netPaise money.Paise
+			type preparedLine struct {
+				ItemID      string
+				BatchID     *string
+				Boxes       int
+				LoosePcs    int
+				FreeBoxes   int
+				UnitRate    float64
+				GSTRate     float64
+				GST         rules.GSTBreakdown
+				Hint        string
+				QtyBase     float64
+				FreeQtyBase float64
+				QtyEntered  []byte
+				RateUnit    string
+				PriceList   string
+				DiscountPct float64
+				RepDiscount float64
+			}
+			var prepLines []preparedLine
+			discountFlag, allCosted := false, true
+			var costPaise, costedPaise money.Paise
+			unitAliases, err := loadUnitAliases(r.Context(), tx, claims.CompanyID)
+			if err != nil {
+				return err
+			}
+
+			for _, ln := range in.Lines {
+				var itemID string
+				var rate, gstRate float64
+				var boxQty int
+				if err := tx.QueryRow(r.Context(), `
+				SELECT id::text, wholesale_rate, gst_rate, box_qty FROM stock_items WHERE sku = $1
+			`, ln.SKU).Scan(&itemID, &rate, &gstRate, &boxQty); err != nil {
+					httpStatus = http.StatusBadRequest
+					return fmt.Errorf("unknown sku %s", ln.SKU)
+				}
+				if boxQty <= 0 {
+					boxQty = 12
+				}
+				uinfo, err := loadItemUnits(r.Context(), tx, itemID)
+				if err != nil {
+					return err
+				}
+				// The customer's price list, when the item is on it, sets the rate and discount.
+				price := priceFor(r.Context(), tx, priceList, itemID, rate)
+				rate = price.Rate
+				// "Box" below means the item's rate unit (box_qty base units), which is
+				// what schemes and batch stock are counted in.
+				boxFactor := float64(boxQty)
+				if ru, ok := uinfo.Ladder.Find(uinfo.RateUnit); ok {
+					boxFactor = ru.Factor
+				}
+				var qtyBase float64
+				var taxable money.Paise
+				var entered []units.Qty
+				for _, q := range ln.Quantities {
+					// Accept trade words ("peti", "dabba") as well as the unit's own name.
+					if name := uinfo.Ladder.Resolve(q.Unit, unitAliases); name != "" {
+						q.Unit = name
+					}
+					entered = append(entered, q)
+				}
+				if len(entered) > 0 {
+					qtyBase, err = uinfo.Ladder.ToBase(entered)
+					if err == nil {
+						taxable, err = uinfo.Ladder.LinePrice(money.FromRupees(rate), uinfo.RateUnit, qtyBase)
+					}
+					if err != nil {
+						httpStatus = http.StatusBadRequest
+						return fmt.Errorf("%s: %v", ln.SKU, err)
+					}
+				} else {
+					if ln.Boxes < 0 || ln.LoosePcs < 0 {
+						httpStatus = http.StatusBadRequest
+						return fmt.Errorf("%s: negative quantity", ln.SKU)
+					}
+					qtyBase = float64(ln.Boxes*boxQty + ln.LoosePcs)
+					taxable = money.LineAmount(money.FromRupees(rate), ln.Boxes, ln.LoosePcs, boxQty)
+					entered = []units.Qty{{Unit: uinfo.RateUnit, Qty: float64(ln.Boxes)}}
+					if ln.LoosePcs > 0 {
+						entered = append(entered, units.Qty{Unit: uinfo.Ladder.Base, Qty: float64(ln.LoosePcs)})
+					}
+				}
+				if qtyBase <= 0 {
+					httpStatus = http.StatusBadRequest
+					return fmt.Errorf("%s: quantity must be more than zero", ln.SKU)
+				}
+				taxable = applyDiscount(taxable, price.DiscountPct)
+				if ln.DiscountPct < 0 || ln.DiscountPct >= 100 {
+					httpStatus = http.StatusBadRequest
+					return fmt.Errorf("%s: discount must be between 0 and 100%%", ln.SKU)
+				}
+				if ln.DiscountPct > 0 {
+					taxable = applyDiscount(taxable, ln.DiscountPct)
+					if ln.DiscountPct > maxRepDiscount {
+						discountFlag = true // item 30: above the rep's limit, a manager approves
+					}
+				}
+				var costRate *float64
+				_ = tx.QueryRow(r.Context(), `SELECT cost_rate::float8 FROM stock_items WHERE id = $1`, itemID).Scan(&costRate)
+				if costRate != nil && *costRate > 0 {
+					costPaise += money.FromRupees(*costRate * qtyBase / boxFactor)
+					costedPaise += taxable
+				} else {
+					allCosted = false
+				}
+				// Legacy columns, kept filled for older screens and reports.
+				lineBoxes := int(math.Floor(qtyBase/boxFactor + 1e-9))
+				lineLoose := int(math.Round(qtyBase - float64(lineBoxes)*boxFactor))
+				equivBoxes := qtyBase / boxFactor
+				gst := rules.ComputeGSTPaise(companyStateCode, partyStateCode, taxable, gstRate)
+
+				// Schemes
+				var slabs []rules.SchemeSlab
+				sRows, err := tx.Query(r.Context(), `
 				SELECT scheme_code, min_boxes, free_boxes, discount_pct
 				FROM scheme_slabs WHERE item_id = $1 AND is_active = TRUE
 				  AND (price_list IS NULL OR price_list = NULLIF($2,''))
 			`, itemID, priceList)
-			if err == nil {
-				for sRows.Next() {
-					var sc rules.SchemeSlab
-					if scanErr := sRows.Scan(&sc.Code, &sc.MinBoxes, &sc.FreeBoxes, &sc.DiscountPct); scanErr == nil {
-						slabs = append(slabs, sc)
+				if err == nil {
+					for sRows.Next() {
+						var sc rules.SchemeSlab
+						if scanErr := sRows.Scan(&sc.Code, &sc.MinBoxes, &sc.FreeBoxes, &sc.DiscountPct); scanErr == nil {
+							slabs = append(slabs, sc)
+						}
 					}
+					sRows.Close()
 				}
-				sRows.Close()
-			}
-			sch := rules.EvaluateScheme(lineBoxes, slabs)
-			reasonCodes = append(reasonCodes, sch.ReasonCodes...)
+				sch := rules.EvaluateScheme(lineBoxes, slabs)
+				reasonCodes = append(reasonCodes, sch.ReasonCodes...)
 
-			// FEFO batch reservation
-			var batches []rules.BatchStock
-			bRows, err := tx.Query(r.Context(), `
+				// FEFO batch reservation
+				var batches []rules.BatchStock
+				bRows, err := tx.Query(r.Context(), `
 				SELECT id::text, batch_code, available_boxes, reserved_boxes
 				FROM stock_batches WHERE item_id = $1
 				ORDER BY expiry_date ASC NULLS LAST
 			`, itemID)
-			if err == nil {
-				for bRows.Next() {
-					var bs rules.BatchStock
-					if scanErr := bRows.Scan(&bs.BatchID, &bs.BatchCode, &bs.AvailableBoxes, &bs.ReservedBoxes); scanErr == nil {
-						batches = append(batches, bs)
+				if err == nil {
+					for bRows.Next() {
+						var bs rules.BatchStock
+						if scanErr := bRows.Scan(&bs.BatchID, &bs.BatchCode, &bs.AvailableBoxes, &bs.ReservedBoxes); scanErr == nil {
+							batches = append(batches, bs)
+						}
 					}
+					bRows.Close()
 				}
-				bRows.Close()
-			}
-			var firstBatchID *string
-			if len(batches) > 0 {
-				allocs, ok := rules.AllocateFEFO(equivBoxes, batches)
-				if ok && len(allocs) > 0 {
-					firstBatchID = &allocs[0].BatchID
-					for _, al := range allocs {
-						_, _ = tx.Exec(r.Context(), `
+				var firstBatchID *string
+				if len(batches) > 0 {
+					allocs, ok := rules.AllocateFEFO(equivBoxes, batches)
+					if ok && len(allocs) > 0 {
+						firstBatchID = &allocs[0].BatchID
+						for _, al := range allocs {
+							_, _ = tx.Exec(r.Context(), `
 							UPDATE stock_batches SET reserved_boxes = reserved_boxes + $2 WHERE id = $1
 						`, al.BatchID, al.Boxes)
+						}
+						reasonCodes = append(reasonCodes, rules.ReasonFEFOAllocated)
+					} else {
+						reasonCodes = append(reasonCodes, rules.ReasonInsufficientStock)
 					}
-					reasonCodes = append(reasonCodes, rules.ReasonFEFOAllocated)
-				} else {
-					reasonCodes = append(reasonCodes, rules.ReasonInsufficientStock)
 				}
+
+				grossPaise += gst.TaxablePaise
+				taxPaise += gst.TaxPaise
+				netPaise += gst.GrossPaise
+				prepLines = append(prepLines, preparedLine{
+					ItemID:      itemID,
+					BatchID:     firstBatchID,
+					Boxes:       lineBoxes,
+					LoosePcs:    lineLoose,
+					FreeBoxes:   sch.FreeBoxes,
+					UnitRate:    rate,
+					GSTRate:     gstRate,
+					GST:         gst,
+					Hint:        sch.Hint,
+					QtyBase:     qtyBase,
+					FreeQtyBase: float64(sch.FreeBoxes) * boxFactor,
+					QtyEntered:  mustJSON(entered),
+					RateUnit:    uinfo.RateUnit,
+					PriceList:   price.PriceList,
+					DiscountPct: price.DiscountPct,
+					RepDiscount: ln.DiscountPct,
+				})
 			}
 
-			grossPaise += gst.TaxablePaise
-			taxPaise += gst.TaxPaise
-			netPaise += gst.GrossPaise
-			prepLines = append(prepLines, preparedLine{
-				ItemID:    itemID,
-				BatchID:   firstBatchID,
-				Boxes:       lineBoxes,
-				LoosePcs:    lineLoose,
-				FreeBoxes:   sch.FreeBoxes,
-				UnitRate:    rate,
-				GSTRate:     gstRate,
-				GST:         gst,
-				Hint:        sch.Hint,
-				QtyBase:     qtyBase,
-				FreeQtyBase: float64(sch.FreeBoxes) * boxFactor,
-				QtyEntered:  mustJSON(entered),
-				RateUnit:    uinfo.RateUnit,
-				PriceList:   price.PriceList,
-				DiscountPct: price.DiscountPct,
-				RepDiscount: ln.DiscountPct,
-			})
-		}
-
-		totalGross, totalTax, totalNet := grossPaise.Rupees(), taxPaise.Rupees(), netPaise.Rupees()
-		// Item 32: minimum order value.
-		if minOrderValue > 0 && totalNet < minOrderValue {
-			httpStatus = http.StatusUnprocessableEntity
-			return fmt.Errorf("minimum order is %s; this order is %s", inr(minOrderValue), inr(totalNet))
-		}
-		// Item 37: shops with the same owner share one credit limit.
-		if ownerGroup != "" {
-			_ = tx.QueryRow(r.Context(), `
+			totalGross, totalTax, totalNet := grossPaise.Rupees(), taxPaise.Rupees(), netPaise.Rupees()
+			// Item 32: minimum order value.
+			if minOrderValue > 0 && totalNet < minOrderValue {
+				httpStatus = http.StatusUnprocessableEntity
+				return fmt.Errorf("minimum order is %s; this order is %s", inr(minOrderValue), inr(totalNet))
+			}
+			// Item 37: shops with the same owner share one credit limit.
+			if ownerGroup != "" {
+				_ = tx.QueryRow(r.Context(), `
 				SELECT COALESCE(SUM(credit_limit),0)::float8, COALESCE(SUM(open_due),0)::float8 FROM parties WHERE owner_group = $1
 			`, ownerGroup).Scan(&creditLimit, &openDue)
-		}
-		needApproval, creditReason := rules.EvaluateCreditGate(creditLimit, openDue, totalNet)
-		reasonCodes = append(reasonCodes, creditReason)
-		if creditHold {
-			needApproval = true
-			reasonCodes = append(reasonCodes, "CREDIT_HOLD")
-		}
-		if discountFlag {
-			needApproval = true
-			reasonCodes = append(reasonCodes, "DISCOUNT_ABOVE_LIMIT")
-		}
-		marginPct := -1.0
-		if allCosted && costedPaise > 0 {
-			marginPct = float64(costedPaise-costPaise) / float64(costedPaise) * 100
-		}
-		workflowState := "COMMITTED"
-		syncStatus := "QUEUED_OUTBOX"
-		if needApproval {
-			workflowState = "PENDING_APPROVAL"
-			syncStatus = "LOCAL_ONLY"
-		}
+			}
+			needApproval, creditReason := rules.EvaluateCreditGate(creditLimit, openDue, totalNet)
+			reasonCodes = append(reasonCodes, creditReason)
+			if creditHold {
+				needApproval = true
+				reasonCodes = append(reasonCodes, "CREDIT_HOLD")
+			}
+			if discountFlag {
+				needApproval = true
+				reasonCodes = append(reasonCodes, "DISCOUNT_ABOVE_LIMIT")
+			}
+			marginPct := -1.0
+			if allCosted && costedPaise > 0 {
+				marginPct = float64(costedPaise-costPaise) / float64(costedPaise) * 100
+			}
+			workflowState := "COMMITTED"
+			syncStatus := "QUEUED_OUTBOX"
+			if needApproval {
+				workflowState = "PENDING_APPROVAL"
+				syncStatus = "LOCAL_ONLY"
+			}
 
-		rcJSON, _ := json.Marshal(reasonCodes)
-		_, err = tx.Exec(r.Context(), `
+			rcJSON, _ := json.Marshal(reasonCodes)
+			_, err = tx.Exec(r.Context(), `
 			INSERT INTO vouchers (
 				id, company_id, app_sync_txn_id, voucher_type, voucher_number, voucher_date, party_id,
 				workflow_state, sync_status, origin_mode, rule_reason_codes,
-				gross_amount, tax_amount, net_amount, created_by, source_prompt, request_hash, credited_user_id
-			) VALUES ($1,$2,$3,'SALES_ORDER',$4,$5::date,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14,NULLIF($15,''),$16,$17)
+				gross_amount, tax_amount, net_amount, created_by, source_prompt, request_hash, credited_user_id,
+				delivery_date, delivery_note, customer_po
+			) VALUES ($1,$2,$3,'SALES_ORDER',$4,$5::date,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14,NULLIF($15,''),$16,$17,
+				NULLIF($18,'')::date, NULLIF($19,''), NULLIF($20,''))
 		`, voucherID, claims.CompanyID, in.AppSyncTxnID, voucherNum, in.VoucherDate, in.PartyID,
-			workflowState, syncStatus, in.OriginMode, string(rcJSON),
-			totalGross, totalTax, totalNet, claims.UserID, in.SourcePrompt, reqHash,
-			creditedRep(r.Context(), tx, claims.UserID, in.PartyID, time.Now()))
-		if err != nil {
-			return err
-		}
+				workflowState, syncStatus, in.OriginMode, string(rcJSON),
+				totalGross, totalTax, totalNet, claims.UserID, in.SourcePrompt, reqHash,
+				creditedRep(r.Context(), tx, claims.UserID, in.PartyID, time.Now()),
+				in.DeliveryDate, in.DeliveryNote, in.CustomerPO)
+			if err != nil {
+				return err
+			}
 
-		for i, pl := range prepLines {
-			_, err = tx.Exec(r.Context(), `
+			for i, pl := range prepLines {
+				_, err = tx.Exec(r.Context(), `
 				INSERT INTO voucher_lines (
 					company_id, voucher_id, line_no, item_id, batch_id, boxes, loose_pcs, free_boxes,
 					unit_rate, gst_rate, cgst_amount, sgst_amount, igst_amount, scheme_hint, line_total,
 					qty_base, free_qty_base, qty_entered, rate_unit, price_list, discount_pct, rep_discount_pct
 				) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19,NULLIF($20,''),$21,$22)
 			`, claims.CompanyID, voucherID, i+1, pl.ItemID, pl.BatchID, pl.Boxes, pl.LoosePcs, pl.FreeBoxes,
-				pl.UnitRate, pl.GSTRate, pl.GST.CGST, pl.GST.SGST, pl.GST.IGST, pl.Hint, pl.GST.GrossTotal,
-				pl.QtyBase, pl.FreeQtyBase, string(pl.QtyEntered), pl.RateUnit, pl.PriceList, pl.DiscountPct, pl.RepDiscount)
-			if err != nil {
+					pl.UnitRate, pl.GSTRate, pl.GST.CGST, pl.GST.SGST, pl.GST.IGST, pl.Hint, pl.GST.GrossTotal,
+					pl.QtyBase, pl.FreeQtyBase, string(pl.QtyEntered), pl.RateUnit, pl.PriceList, pl.DiscountPct, pl.RepDiscount)
+				if err != nil {
+					return err
+				}
+			}
+
+			// Measurement (item 18): what was ordered against today's suggestions.
+			ordered := map[string]float64{}
+			for _, pl := range prepLines {
+				ordered[pl.ItemID] += pl.QtyBase
+			}
+			if err := recordOrderedAgainstSuggestions(r.Context(), tx, in.PartyID, voucherID, ordered); err != nil {
 				return err
 			}
-		}
 
-		// Measurement (item 18): what was ordered against today's suggestions.
-		ordered := map[string]float64{}
-		for _, pl := range prepLines {
-			ordered[pl.ItemID] += pl.QtyBase
-		}
-		if err := recordOrderedAgainstSuggestions(r.Context(), tx, in.PartyID, voucherID, ordered); err != nil {
-			return err
-		}
-
-		_, _ = tx.Exec(r.Context(), `
+			_, _ = tx.Exec(r.Context(), `
 			UPDATE parties SET last_order_at = NOW(), days_since_order = 0 WHERE id = $1
 		`, in.PartyID)
 
-		if err := db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "ORDER_CREATED", "VOUCHER", voucherID, map[string]any{
-			"voucher_number": voucherNum,
-			"workflow_state": workflowState,
-			"net_amount":     totalNet,
-			"reason_codes":   reasonCodes,
-		}); err != nil {
-			return err
-		}
+			if err := db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "ORDER_CREATED", "VOUCHER", voucherID, map[string]any{
+				"voucher_number": voucherNum,
+				"workflow_state": workflowState,
+				"net_amount":     totalNet,
+				"reason_codes":   reasonCodes,
+			}); err != nil {
+				return err
+			}
 
-		resp = map[string]any{
-			"voucher_id":        voucherID,
-			"app_sync_txn_id":   in.AppSyncTxnID,
-			"voucher_number":    voucherNum,
-			"workflow_state":    workflowState,
-			"sync_status":       syncStatus,
-			"gross_amount":      totalGross,
-			"tax_amount":        totalTax,
-			"net_amount":        totalNet,
-			"reason_codes":      reasonCodes,
-			"margin_pct":        marginPct, // -1 when an item has no cost price
-			"idempotent_replay": false,
+			resp = map[string]any{
+				"voucher_id":        voucherID,
+				"app_sync_txn_id":   in.AppSyncTxnID,
+				"voucher_number":    voucherNum,
+				"workflow_state":    workflowState,
+				"sync_status":       syncStatus,
+				"gross_amount":      totalGross,
+				"tax_amount":        totalTax,
+				"net_amount":        totalNet,
+				"reason_codes":      reasonCodes,
+				"margin_pct":        marginPct, // -1 when an item has no cost price
+				"idempotent_replay": false,
+			}
+			return nil
+		})
+		if isUniqueViolation(err) && attempt == 0 {
+			continue
 		}
-		return nil
-	})
-	if isUniqueViolation(err) && attempt == 0 {
-		continue
-	}
-	break
+		break
 	}
 	if err != nil {
 		if httpStatus < 400 {
@@ -766,14 +853,17 @@ func (s *Server) handleApproveVoucher(w http.ResponseWriter, r *http.Request, cl
 	voucherID := r.PathValue("id")
 	var finalNumber string
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
-		var number, vType string
+		var number, vType, createdBy string
 		var partyID *string
 		if err := tx.QueryRow(r.Context(), `
-			SELECT voucher_number, voucher_type, party_id::text FROM vouchers
+			SELECT voucher_number, voucher_type, party_id::text, COALESCE(created_by::text, '') FROM vouchers
 			WHERE id::text = $1 AND workflow_state IN ('DRAFT', 'PENDING_APPROVAL')
 			FOR UPDATE
-		`, voucherID).Scan(&number, &vType, &partyID); err != nil {
+		`, voucherID).Scan(&number, &vType, &partyID, &createdBy); err != nil {
 			return fmt.Errorf("voucher not found or not awaiting approval")
+		}
+		if err := checkDecider(r.Context(), tx, claims, createdBy); err != nil {
+			return err
 		}
 		// A committed order goes to Tally, which needs a customer ledger.
 		if partyID == nil || *partyID == "" {
@@ -804,7 +894,7 @@ func (s *Server) handleApproveVoucher(w http.ResponseWriter, r *http.Request, cl
 			map[string]any{"status": "COMMITTED", "draft_number": number, "voucher_number": finalNumber})
 	})
 	if err != nil {
-		s.clientError(w, r, http.StatusBadRequest, err)
+		s.clientError(w, r, decideStatus(err, http.StatusBadRequest), err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"voucher_id": voucherID, "voucher_number": finalNumber, "workflow_state": "COMMITTED", "sync_status": "QUEUED_OUTBOX"})
@@ -817,16 +907,26 @@ func (s *Server) handleHoldVoucher(w http.ResponseWriter, r *http.Request, claim
 	}
 	voucherID := r.PathValue("id")
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
-		_, err := tx.Exec(r.Context(), `
-			UPDATE vouchers SET workflow_state = 'QUARANTINED', updated_at = NOW() WHERE id = $1
-		`, voucherID)
-		if err != nil {
+		// Only orders still waiting for a decision can be held; committed ones are on their way to Tally.
+		var createdBy string
+		if err := tx.QueryRow(r.Context(), `
+			SELECT COALESCE(created_by::text, '') FROM vouchers
+			WHERE id::text = $1 AND workflow_state IN ('DRAFT', 'PENDING_APPROVAL') FOR UPDATE
+		`, voucherID).Scan(&createdBy); err != nil {
+			return fmt.Errorf("voucher not found or not awaiting approval")
+		}
+		if err := checkDecider(r.Context(), tx, claims, createdBy); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(r.Context(), `
+			UPDATE vouchers SET workflow_state = 'QUARANTINED', updated_at = NOW() WHERE id::text = $1
+		`, voucherID); err != nil {
 			return err
 		}
 		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "VOUCHER_HELD", "VOUCHER", voucherID, map[string]any{"status": "QUARANTINED"})
 	})
 	if err != nil {
-		s.clientError(w, r, http.StatusBadRequest, err)
+		s.clientError(w, r, decideStatus(err, http.StatusBadRequest), err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"voucher_id": voucherID, "workflow_state": "QUARANTINED"})
@@ -840,9 +940,28 @@ func (s *Server) handleCreateReceipt(w http.ResponseWriter, r *http.Request, cla
 		PaymentMode  string  `json:"payment_mode"`
 		AgstRef      string  `json:"agst_ref_number"`
 		InvoiceID    string  `json:"invoice_voucher_id"`
+		// Optional (027): cheque details, or the UPI/NEFT reference.
+		InstrumentNo   string `json:"instrument_no"`
+		InstrumentDate string `json:"instrument_date"`
+		BankName       string `json:"bank_name"`
+		PaymentRef     string `json:"payment_ref"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.PartyID == "" || in.Amount <= 0 {
 		writeError(w, http.StatusBadRequest, "party_id and positive amount required")
+		return
+	}
+	in.PaymentMode = strings.ToUpper(strings.TrimSpace(in.PaymentMode))
+	in.InstrumentNo, in.BankName, in.PaymentRef = clip(in.InstrumentNo, 20), clip(in.BankName, 60), clip(in.PaymentRef, 40)
+	{
+		d, err := cleanDate("cheque date", in.InstrumentDate)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		in.InstrumentDate = d
+	}
+	if in.PaymentMode == "CHEQUE" && in.InstrumentNo == "" {
+		writeError(w, http.StatusBadRequest, "cheque number is required for a cheque payment")
 		return
 	}
 	if in.AppSyncTxnID == "" {
@@ -865,9 +984,12 @@ func (s *Server) handleCreateReceipt(w http.ResponseWriter, r *http.Request, cla
 			return err
 		}
 		_, err = tx.Exec(r.Context(), `
-			INSERT INTO vouchers (id, company_id, app_sync_txn_id, voucher_type, voucher_number, voucher_date, party_id, workflow_state, sync_status, origin_mode, net_amount, created_by)
-			VALUES ($1,$2,$3,'RECEIPT',$4,CURRENT_DATE,$5,'COMMITTED','QUEUED_OUTBOX','MANUAL',$6,$7)
-		`, voucherID, claims.CompanyID, in.AppSyncTxnID, voucherNum, in.PartyID, in.Amount, claims.UserID)
+			INSERT INTO vouchers (id, company_id, app_sync_txn_id, voucher_type, voucher_number, voucher_date, party_id, workflow_state, sync_status, origin_mode, net_amount, created_by,
+			                      instrument_no, instrument_date, bank_name, payment_ref)
+			VALUES ($1,$2,$3,'RECEIPT',$4,CURRENT_DATE,$5,'COMMITTED','QUEUED_OUTBOX','MANUAL',$6,$7,
+			        NULLIF($8,''), NULLIF($9,'')::date, NULLIF($10,''), NULLIF($11,''))
+		`, voucherID, claims.CompanyID, in.AppSyncTxnID, voucherNum, in.PartyID, in.Amount, claims.UserID,
+			in.InstrumentNo, in.InstrumentDate, in.BankName, in.PaymentRef)
 		if err != nil {
 			return err
 		}
@@ -1105,13 +1227,20 @@ func (s *Server) handleReviewExpense(w http.ResponseWriter, r *http.Request, cla
 		return
 	}
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		var owner string
+		if err := tx.QueryRow(r.Context(), `SELECT user_id::text FROM field_expenses WHERE id::text = $1`, expID).Scan(&owner); err != nil {
+			return fmt.Errorf("expense claim not found")
+		}
+		if err := checkDecider(r.Context(), tx, claims, owner); err != nil {
+			return err
+		}
 		_, err := tx.Exec(r.Context(), `
 			UPDATE field_expenses SET approval_state = $2, reviewed_by = $3, reviewed_at = NOW() WHERE id = $1
 		`, expID, in.Action, claims.UserID)
 		return err
 	})
 	if err != nil {
-		s.clientError(w, r, http.StatusBadRequest, err)
+		s.clientError(w, r, decideStatus(err, http.StatusBadRequest), err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"expense_id": expID, "approval_state": in.Action})
@@ -1119,12 +1248,12 @@ func (s *Server) handleReviewExpense(w http.ResponseWriter, r *http.Request, cla
 
 func (s *Server) handlePresence(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
 	type presenceRow struct {
-		UserID      string `json:"user_id"`
-		FullName    string `json:"full_name"`
-		Role        string `json:"role"`
+		UserID       string `json:"user_id"`
+		FullName     string `json:"full_name"`
+		Role         string `json:"role"`
 		SessionState string `json:"session_state"`
-		ShiftStatus string `json:"shift_status"`
-		CityArea    string `json:"city_area"`
+		ShiftStatus  string `json:"shift_status"`
+		CityArea     string `json:"city_area"`
 	}
 	var out []presenceRow
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {

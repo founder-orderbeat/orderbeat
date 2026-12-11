@@ -4,7 +4,7 @@ Manual testing is on hold. Every check that needs a person, a real Tally company
 a phone or the full test run goes here, so nothing is lost. Tick items off as they
 are done; add new ones at the bottom of the right section.
 
-Last updated: 2026-12-08 (branch `feat/v1-units`).
+Last updated: 2026-12-11 (branch `feat/ui-refresh`).
 
 ## Automated run (on a Mac with Postgres)
 
@@ -195,3 +195,20 @@ Results and history
 - [ ] Requesting an OTP for +91-00000-00001 on the normal sign-in is refused with the demo message.
 - [ ] Next morning: data rebuilt, earlier test orders gone, visitors signed out.
 - [ ] Phone width: /sandbox cards and the demo banner fit.
+
+## More input fields and GST checks (migration 027, TDL add-on 13.29.0)
+- [ ] After deploy, `make migrate` (or the upgrade script) applies 027; Customers and Items load.
+- [ ] Customers → New customer: typing a GSTIN fills in the state and PAN; a GSTIN from another state shows the error under the field; PIN takes 6 digits only; phone shows the number keypad on a phone.
+- [ ] Edit a customer: address, PIN, email, contact, PAN, GST registration and credit days save. As a field rep, the PAN, GST and credit fields are not shown.
+- [ ] Items → New item at 0% GST: saved as 0% (was turned into 18% before). After sync, the stock item in Tally shows Taxability Exempt.
+- [ ] Item barcode: typing or scanning the barcode in the item search or the order form finds the item.
+- [ ] Cost price is visible to admin/accountant/sales manager only.
+- [ ] New order with deliver-by date, PO and note: shown in the order drawer and the print view; after sync the Tally voucher narration reads "PO … · Deliver by … · note".
+- [ ] Record payment by cheque: cheque no. required; after sync the Tally receipt narration shows "Cheque … dated …, bank". UPI reference shows as "Ref …".
+- [ ] After sync (LAN agent and TDL add-on 13.29.0 both): the Tally ledger has address lines, PIN, email, contact, PAN (Income Tax No.) and GST registration type (Composition when set).
+- [ ] Print an order for a customer in another state: the print view shows an IGST column instead of CGST/SGST, plus HSN per line and the customer's address and place of supply.
+- [ ] Phone app: Add customer form has labels, number keypads for mobile and PIN, and saves the rep's GPS; Collect payment offers UPI / Cash / Cheque with the cheque number required.
+- [ ] Build and upload TDL 13.29.0 in Super-Admin OTA before testing the add-on path.
+
+## Automated since Dec 2026
+Most API-level items above are now covered by `./scripts/e2e.sh` (see the runbook). Still manual: real TallyPrime behaviour (the add-on running inside Tally, real error messages), the phone app on a device, printing, SMS/email delivery.

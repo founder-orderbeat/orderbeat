@@ -106,7 +106,13 @@ func (s *Server) handleUpdateParty(w http.ResponseWriter, r *http.Request, claim
 		writeError(w, http.StatusBadRequest, "name cannot be empty")
 		return
 	}
+	if err := cleanPartyChanges(changes); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	var local struct {
+		AltPhone   *string  `json:"alt_phone"`
+		CreditDays *int     `json:"credit_days"`
 		CityName   *string  `json:"city_name"`
 		AreaName   *string  `json:"area_name"`
 		StateCode  *string  `json:"state_code"`
@@ -121,9 +127,17 @@ func (s *Server) handleUpdateParty(w http.ResponseWriter, r *http.Request, claim
 	}
 	raw, _ := json.Marshal(in)
 	_ = json.Unmarshal(raw, &local)
-	if (local.StateCode != nil || local.PriceList != nil || local.CreditHold != nil || local.OwnerGroup != nil) && !backOffice {
-		writeError(w, http.StatusForbidden, "only the office can change the GST state or price list")
+	if (local.StateCode != nil || local.PriceList != nil || local.CreditHold != nil || local.OwnerGroup != nil || local.CreditDays != nil) && !backOffice {
+		writeError(w, http.StatusForbidden, "only the office can change the GST state, price list or credit terms")
 		return
+	}
+	if local.CreditDays != nil && (*local.CreditDays < 0 || *local.CreditDays > 365) {
+		writeError(w, http.StatusBadRequest, "credit days must be between 0 and 365")
+		return
+	}
+	if local.AltPhone != nil {
+		v := clip(*local.AltPhone, 20)
+		local.AltPhone = &v
 	}
 	var status string
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
@@ -140,13 +154,18 @@ func (s *Server) handleUpdateParty(w http.ResponseWriter, r *http.Request, claim
 				shop_type = CASE WHEN $9::text IS NULL THEN shop_type ELSE NULLIF($9::text,'') END,
 				owner_group = CASE WHEN $10::text IS NULL THEN owner_group ELSE NULLIF($10::text,'') END,
 				credit_hold = COALESCE($11, credit_hold),
-				credit_hold_note = CASE WHEN $12::text IS NULL THEN credit_hold_note ELSE NULLIF($12::text,'') END
+				credit_hold_note = CASE WHEN $12::text IS NULL THEN credit_hold_note ELSE NULLIF($12::text,'') END,
+				alt_phone = CASE WHEN $13::text IS NULL THEN alt_phone ELSE NULLIF($13::text,'') END,
+				credit_days = COALESCE($14, credit_days)
 			WHERE id = $1
 		`, id, local.CityName, local.AreaName, local.StateCode, local.GeoLat, local.GeoLng, local.GeoRadiusM, local.PriceList, local.ShopType,
-			local.OwnerGroup, local.CreditHold, local.HoldNote); err != nil {
+			local.OwnerGroup, local.CreditHold, local.HoldNote, local.AltPhone, local.CreditDays); err != nil {
 			return err
 		}
 		if _, err := editMaster(r.Context(), tx, "parties", id, changes); err != nil {
+			return err
+		}
+		if err := settlePartyGST(r.Context(), tx, id, changes); err != nil {
 			return err
 		}
 		if err := tx.QueryRow(r.Context(), `SELECT tally_status FROM parties WHERE id = $1`, id).Scan(&status); err != nil {
@@ -175,9 +194,31 @@ func (s *Server) handleUpdateItem(w http.ResponseWriter, r *http.Request, claims
 		writeError(w, http.StatusBadRequest, "name cannot be empty")
 		return
 	}
+	var extra itemExtras
+	raw, _ := json.Marshal(in)
+	_ = json.Unmarshal(raw, &extra)
+	if err := cleanItemChanges(changes); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := extra.clean(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	var status string
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		if _, err := s.ensureWritableCompany(r, tx, claims.CompanyID); err != nil {
+			return err
+		}
+		// OrderBeat-only fields; an empty barcode or brand clears it.
+		if _, err := tx.Exec(r.Context(), `
+			UPDATE stock_items SET
+				mrp = COALESCE($2, mrp), cost_rate = COALESCE($3, cost_rate),
+				barcode = CASE WHEN $4::text IS NULL THEN barcode ELSE NULLIF($4::text,'') END,
+				brand = CASE WHEN $5::text IS NULL THEN brand ELSE NULLIF($5::text,'') END,
+				reorder_level = COALESCE($6, reorder_level)
+			WHERE id = $1
+		`, id, extra.MRP, extra.CostRate, extra.Barcode, extra.Brand, extra.ReorderLevel); err != nil {
 			return err
 		}
 		if _, err := editMaster(r.Context(), tx, "stock_items", id, changes); err != nil {
@@ -191,8 +232,37 @@ func (s *Server) handleUpdateItem(w http.ResponseWriter, r *http.Request, claims
 	writeMasterEditResult(w, r, s, id, status, err)
 }
 
+// settlePartyGST checks the customer's GSTIN against the state they end up in,
+// and keeps the registration type in step with the GSTIN: adding a GSTIN makes
+// an unregistered customer regular unless the edit says composition.
+func settlePartyGST(ctx context.Context, tx pgx.Tx, id string, changes map[string]string) error {
+	var gstin, state, regType string
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(gstin,''), COALESCE(state_code,''), COALESCE(gst_registration_type,'')
+		FROM parties WHERE id = $1`, id).Scan(&gstin, &state, &regType); err != nil {
+		return err
+	}
+	if _, err := cleanGSTIN(gstin, state); err != nil {
+		return inputError{err.Error()}
+	}
+	want, err := cleanRegType(regType, gstin)
+	if err != nil {
+		if _, asked := changes["gst_registration_type"]; asked {
+			return inputError{err.Error()}
+		}
+		want, _ = cleanRegType("", gstin)
+	}
+	if want == regType {
+		return nil
+	}
+	_, err = editMaster(ctx, tx, "parties", id, map[string]string{"gst_registration_type": want})
+	return err
+}
+
 func writeMasterEditResult(w http.ResponseWriter, r *http.Request, s *Server, id, status string, err error) {
+	var bad inputError
 	switch {
+	case errors.As(err, &bad):
+		writeError(w, http.StatusBadRequest, bad.msg)
 	case errors.Is(err, errDuplicateName):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, pgx.ErrNoRows):

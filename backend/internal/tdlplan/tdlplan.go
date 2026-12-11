@@ -42,6 +42,11 @@ type Master struct {
 	StateName     string         `json:"state_name"`
 	Address       []string       `json:"address"`
 	CreditLimit   float64        `json:"credit_limit"`
+	Pincode       string         `json:"pincode"`
+	Email         string         `json:"email"`
+	Contact       string         `json:"contact_person"`
+	PAN           string         `json:"pan"`
+	RegType       string         `json:"gst_registration_type"`
 	HSNCode       string         `json:"hsn_code"`
 	GSTRate       float64        `json:"gst_rate"`
 	BaseUnit      string         `json:"base_unit"`
@@ -82,6 +87,7 @@ type Voucher struct {
 	IGSTTotal     float64 `json:"igst_total"`
 	PaymentMode   string  `json:"payment_mode"`
 	AgstRefNumber string  `json:"agst_ref_number"`
+	Narration     string  `json:"narration"`
 	Lines         []Line  `json:"lines"`
 }
 
@@ -121,6 +127,10 @@ type MasterOut struct {
 	Address1    string  `json:"address1"`
 	Address2    string  `json:"address2"`
 	Address3    string  `json:"address3"`
+	Pincode     string  `json:"pincode"`
+	Email       string  `json:"email"`
+	Contact     string  `json:"contact_person"`
+	PAN         string  `json:"pan"`
 	CreditLimit float64 `json:"credit_limit"` // Tally sign: negative for a debtor
 	HSNCode     string  `json:"hsn_code"`
 	GSTRate     float64 `json:"gst_rate"`
@@ -140,6 +150,7 @@ type VoucherOut struct {
 	Number      string  `json:"number"`
 	Date        string  `json:"date"`
 	Party       string  `json:"party"`
+	Narration   string  `json:"narration"`
 	Amount      float64 `json:"amount"`
 	LineCount   int     `json:"line_count"`
 	LedgerCount int     `json:"ledger_count"`
@@ -246,7 +257,11 @@ func Build(o Outbox, st Settings, now time.Time) Plan {
 			out.GSTRegType = "Unregistered/Consumer"
 			if out.GSTIN != "" {
 				out.GSTRegType = "Regular"
+				if strings.EqualFold(m.RegType, "COMPOSITION") {
+					out.GSTRegType = "Composition"
+				}
 			}
+			out.Pincode, out.Email, out.Contact, out.PAN = m.Pincode, m.Email, m.Contact, m.PAN
 			addr := append([]string{}, m.Address...)
 			for len(addr) > 3 { // Tally shows any number; keep the add-on simple
 				addr[2] = addr[2] + ", " + addr[3]
@@ -302,7 +317,7 @@ func Build(o Outbox, st Settings, now time.Time) Plan {
 
 	for _, v := range o.Items {
 		vo := VoucherOut{TxnID: v.AppSyncTxnID, Number: v.VoucherNumber, Date: TallyDate(v.VoucherDate),
-			Party: v.PartyName, Amount: round2(v.NetAmount)}
+			Party: v.PartyName, Narration: v.Narration, Amount: round2(v.NetAmount)}
 		switch strings.ToUpper(v.VoucherType) {
 		case "RECEIPT":
 			vo.Kind, vo.VoucherType = "RECEIPT", st.ReceiptVoucherType

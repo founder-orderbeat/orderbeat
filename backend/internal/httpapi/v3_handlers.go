@@ -55,8 +55,18 @@ func cancelOrderTx(ctx context.Context, tx pgx.Tx, claims *auth.Claims, id, reas
 	`, id).Scan(&syncStatus, &state, &createdBy); err != nil {
 		return fmt.Errorf("order not found")
 	}
-	if claims.Role == RoleFieldRep && createdBy != claims.UserID {
-		return fmt.Errorf("you can only change your own orders")
+	// Reps change their own orders, sales managers their team's; admins and accounts any.
+	if createdBy != "" {
+		scope, err := resolveDataScope(ctx, tx, claims)
+		if err != nil {
+			return err
+		}
+		if !scope.Contains(createdBy) {
+			if claims.Role == RoleFieldRep {
+				return fmt.Errorf("you can only change your own orders")
+			}
+			return fmt.Errorf("you can only change your team's orders")
+		}
 	}
 	if state == "CANCELLED" {
 		return fmt.Errorf("order is already cancelled")
@@ -132,7 +142,11 @@ func (s *Server) handleReplaceOrder(w http.ResponseWriter, r *http.Request, clai
 // handleLaunchTargets: GET /v1/launches/targets?item_id= — shops likely to buy
 // a new product: strong buyers of the same stock group who do not stock it yet.
 func (s *Server) handleLaunchTargets(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
-	itemID := r.URL.Query().Get("item_id")
+	itemID := strings.TrimSpace(r.URL.Query().Get("item_id"))
+	if itemID == "" {
+		writeError(w, http.StatusBadRequest, "item_id is required")
+		return
+	}
 	type target struct {
 		PartyID string  `json:"party_id"`
 		Name    string  `json:"name"`

@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Plus, Trash2, X } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { apiFetch, fmtINR, Party, StockItem } from "@/lib/api";
 import { formatQty, toBase, toQuantities, unitInfoOf, factorOf } from "@/lib/units";
+import { Field } from "@/components/ui/Field";
 
 // New order: find the customer, add as many items as needed (quantity in any of
 // the item's units), see an estimate with GST, then confirm. The server prices
@@ -48,6 +49,8 @@ function ItemPicker({ token, value, onPick }: { token: string; value: StockItem 
     <div className="relative">
       <input
         autoFocus={open}
+        type="search"
+        autoComplete="off"
         value={q}
         onChange={(e) => setQ(e.target.value)}
         onFocus={() => setOpen(true)}
@@ -100,6 +103,10 @@ export function OrderForm({
   const [lines, setLines] = useState<Line[]>([{ key: 0, item: null, qty: {} }]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [deliveryDate, setDeliveryDate] = useState("");
+  const [customerPO, setCustomerPO] = useState("");
+  const [note, setNote] = useState("");
+  const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
   const setLine = (key: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   const addLine = () => setLines((ls) => [...ls, { key: nextKey.current++, item: null, qty: {} }]);
@@ -131,6 +138,9 @@ export function OrderForm({
       lines: lines
         .filter((l) => l.item && toQuantities(l.qty).length > 0)
         .map((l) => ({ sku: l.item!.sku, quantities: toQuantities(l.qty) })),
+      delivery_date: deliveryDate || undefined,
+      customer_po: customerPO.trim() || undefined,
+      delivery_note: note.trim() || undefined,
     };
     setBusy(true);
     setError("");
@@ -150,16 +160,10 @@ export function OrderForm({
   }
 
   return (
-    <form onSubmit={submit} className="space-y-4 rounded-2xl border border-teal-200 bg-white p-4 shadow-sm">
-      <div className="flex items-center justify-between">
-        <h3 className="text-sm font-bold text-brand-navy">New order</h3>
-        <button type="button" onClick={onCancel} aria-label="Close" className="rounded p-1 text-slate-500 hover:bg-slate-100">
-          <X className="h-4 w-4" />
-        </button>
-      </div>
-
+    <form onSubmit={submit} className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
+      <div className="space-y-6 rounded-2xl border border-slate-200 bg-white p-4 sm:p-6">
       <div>
-        <label className="mb-1 block text-xs font-semibold text-slate-600">Customer</label>
+        <label htmlFor="order-customer" className="mb-1.5 block text-[13px] font-medium text-slate-700">Customer</label>
         {party && !partyOpen ? (
           <button type="button" onClick={() => setPartyOpen(true)} className="btn-secondary flex w-full flex-wrap items-center gap-x-3 rounded-lg px-3 py-2 text-left text-xs">
             <span className="font-semibold text-brand-navy">{party.name}</span>
@@ -170,6 +174,9 @@ export function OrderForm({
         ) : (
           <div className="relative">
             <input
+              id="order-customer"
+              type="search"
+              autoComplete="off"
               value={partyQ}
               onChange={(e) => setPartyQ(e.target.value)}
               onFocus={() => setPartyOpen(true)}
@@ -255,22 +262,31 @@ export function OrderForm({
         </button>
       </div>
 
-      <div className="flex flex-wrap items-end justify-between gap-3 border-t border-slate-200 pt-3">
-        <div className="text-xs text-slate-600">
-          <div>Items: {fmtINR(subtotal)}</div>
-          <div>GST: {fmtINR(gst)}</div>
-          <div className="text-sm font-bold text-brand-navy">Estimated total: {fmtINR(subtotal + gst)}</div>
-          <div className="text-slate-400">Final amount after price list, schemes and discounts.</div>
-          {overLimit && <div className="mt-1 font-semibold text-amber-700">This takes the customer over their credit limit; the order may need approval.</div>}
-        </div>
-        <div className="flex items-center gap-2">
-          {error && <span className="max-w-xs text-xs text-rose-700">{error}</span>}
-          <button type="button" onClick={onCancel} className="btn-secondary rounded-lg px-3 py-2 text-xs">
-            Cancel
-          </button>
-          <button type="submit" disabled={!ready || busy} className="btn-primary rounded-lg px-4 py-2 text-xs">
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Field label="Deliver by" type="date" min={today} value={deliveryDate} onChange={setDeliveryDate} hint="Optional" />
+        <Field label="Customer's PO no." value={customerPO} onChange={setCustomerPO} maxLength={40} spellCheck={false} hint="If the shop gave one" />
+        <Field label="Note for delivery" value={note} onChange={setNote} maxLength={300} hint="e.g. Call before coming, back gate" />
+      </div>
+      </div>
+
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 lg:sticky lg:top-20">
+        <h2 className="text-[15px] font-semibold text-slate-900">Summary</h2>
+        <dl className="mt-3 space-y-2 text-sm">
+          <div className="flex justify-between"><dt className="text-slate-600">Items</dt><dd className="tabular-nums">{fmtINR(subtotal)}</dd></div>
+          <div className="flex justify-between"><dt className="text-slate-600">GST</dt><dd className="tabular-nums">{fmtINR(gst)}</dd></div>
+          <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-semibold text-slate-900"><dt>Estimated total</dt><dd className="tabular-nums">{fmtINR(subtotal + gst)}</dd></div>
+        </dl>
+        <p className="mt-2 text-[12px] leading-4 text-slate-500">The final amount may change with the price list, schemes and discounts.</p>
+        {overLimit && <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">This takes the customer over their credit limit, so the order may need approval.</p>}
+        {error && <p role="alert" className="mt-3 text-sm text-rose-700">{error}</p>}
+        <div className="mt-4 space-y-2">
+          <button type="submit" disabled={!ready || busy} className="btn-primary h-11 w-full rounded-lg text-sm">
             {busy ? "Placing…" : "Place order"}
           </button>
+          <button type="button" onClick={onCancel} className="btn-secondary h-10 w-full rounded-lg text-sm">
+            Cancel
+          </button>
+          {!ready && <p className="text-center text-[12px] text-slate-500">Choose a customer and at least one item.</p>}
         </div>
       </div>
     </form>

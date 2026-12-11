@@ -317,6 +317,7 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 		IGSTTotal     float64      `json:"igst_total"`
 		PaymentMode   string       `json:"payment_mode,omitempty"`
 		AgstRefNumber string       `json:"agst_ref_number,omitempty"`
+		Narration     string       `json:"narration,omitempty"` // PO, delivery and payment details (027)
 		Lines         []outboxLine `json:"lines"`
 	}
 	out := make([]outboxItem, 0)
@@ -351,7 +352,9 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 
 		rows, err := tx.Query(r.Context(), `
 			SELECT v.id::text, v.app_sync_txn_id, v.voucher_type, v.voucher_number, v.voucher_date::text,
-			       COALESCE(p.name, 'Cash Customer'), COALESCE(v.gross_amount, v.net_amount), COALESCE(v.tax_amount, 0), v.net_amount
+			       COALESCE(p.name, 'Cash Customer'), COALESCE(v.gross_amount, v.net_amount), COALESCE(v.tax_amount, 0), v.net_amount,
+			       COALESCE(v.customer_po,''), COALESCE(v.delivery_date::text,''), COALESCE(v.delivery_note,''),
+			       COALESCE(v.instrument_no,''), COALESCE(v.instrument_date::text,''), COALESCE(v.bank_name,''), COALESCE(v.payment_ref,'')
 			FROM vouchers v
 			LEFT JOIN parties p ON p.id = v.party_id
 			WHERE v.workflow_state = 'COMMITTED' AND v.sync_status = 'QUEUED_OUTBOX'
@@ -363,10 +366,13 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 		}
 		for rows.Next() {
 			var it outboxItem
-			if err := rows.Scan(&it.voucherID, &it.AppSyncTxnID, &it.VoucherType, &it.VoucherNumber, &it.VoucherDate, &it.PartyName, &it.GrossAmount, &it.TaxAmount, &it.NetAmount); err != nil {
+			var po, dd, dn, ino, idt, bank, ref string
+			if err := rows.Scan(&it.voucherID, &it.AppSyncTxnID, &it.VoucherType, &it.VoucherNumber, &it.VoucherDate, &it.PartyName, &it.GrossAmount, &it.TaxAmount, &it.NetAmount,
+				&po, &dd, &dn, &ino, &idt, &bank, &ref); err != nil {
 				rows.Close()
 				return err
 			}
+			it.Narration = voucherNarration(po, dd, dn, ino, idt, bank, ref)
 			it.Lines = make([]outboxLine, 0)
 			out = append(out, it)
 		}
@@ -1397,6 +1403,8 @@ func (s *Server) handleRetryDLQ(w http.ResponseWriter, r *http.Request, claims *
 	writeJSON(w, http.StatusOK, map[string]any{"dlq_id": dlqID, "status": nextStatus})
 }
 
+var errCompanyNotFound = errors.New("company not found in your workspace")
+
 func isValidTenantRole(role string) bool {
 	switch role {
 	case "FIELD_REP", "DELIVERY_EXEC", "SALES_MGR", "ACCOUNTANT", "WAREHOUSE", "ADMIN":
@@ -2106,7 +2114,7 @@ func (s *Server) handleAdminEnableCompanyTallySync(w http.ResponseWriter, r *htt
 			}
 		}
 		if !found {
-			return fmt.Errorf("company %s not found under tenant", targetID)
+			return errCompanyNotFound
 		}
 		lic := loadTallySyncLicenseTx(r.Context(), tx, claims.CompanyID, isTallySyncFlagEnabledTx(r.Context(), tx, claims.CompanyID))
 		if !lic.Enabled {
@@ -2139,7 +2147,11 @@ func (s *Server) handleAdminEnableCompanyTallySync(w http.ResponseWriter, r *htt
 		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "TALLY_SYNC_COMPANY_LOCKED", "COMPANY", targetID, lic)
 	})
 	if err != nil {
-		s.clientError(w, r, http.StatusForbidden, err)
+		status := http.StatusForbidden
+		if errors.Is(err, errCompanyNotFound) {
+			status = http.StatusNotFound
+		}
+		s.clientError(w, r, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "LOCKED", "company_id": targetID, "tally_sync_license": updatedLic})

@@ -1982,21 +1982,6 @@ func (s *Server) handlePlatformTeam(w http.ResponseWriter, r *http.Request, clai
 		return
 	}
 
-	var rows pgx.Rows
-	err := s.Store.WithTenantTx(r.Context(), platformCompanyID, func(tx pgx.Tx) error {
-		var qErr error
-		rows, qErr = tx.Query(r.Context(), `
-			SELECT id::text, full_name, phone_e164, COALESCE(email, ''), role, status, created_at::text
-			FROM users
-			WHERE company_id = $1
-			ORDER BY CASE role WHEN 'SUPER_ADMIN' THEN 1 WHEN 'PLATFORM_ADMIN' THEN 2 WHEN 'PLATFORM_SUPPORT' THEN 3 WHEN 'PLATFORM_SALES' THEN 4 ELSE 5 END, created_at ASC
-		`, platformCompanyID)
-		return qErr
-	})
-	if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
 	type teamRow struct {
 		ID        string `json:"id"`
 		FullName  string `json:"full_name"`
@@ -2007,16 +1992,30 @@ func (s *Server) handlePlatformTeam(w http.ResponseWriter, r *http.Request, clai
 		CreatedAt string `json:"created_at"`
 	}
 	items := make([]teamRow, 0)
-	if rows != nil {
+	// Rows are read inside the transaction: reading them after it commits fails ("conn busy").
+	err := s.Store.WithTenantTx(r.Context(), platformCompanyID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(r.Context(), `
+			SELECT id::text, full_name, phone_e164, COALESCE(email, ''), role, status, created_at::text
+			FROM users
+			WHERE company_id = $1
+			ORDER BY CASE role WHEN 'SUPER_ADMIN' THEN 1 WHEN 'PLATFORM_ADMIN' THEN 2 WHEN 'PLATFORM_SUPPORT' THEN 3 WHEN 'PLATFORM_SALES' THEN 4 ELSE 5 END, created_at ASC
+		`, platformCompanyID)
+		if err != nil {
+			return err
+		}
 		defer rows.Close()
 		for rows.Next() {
 			var it teamRow
 			if err := rows.Scan(&it.ID, &it.FullName, &it.PhoneE164, &it.Email, &it.Role, &it.Status, &it.CreatedAt); err != nil {
-				s.internalError(w, r, err)
-				return
+				return err
 			}
 			items = append(items, it)
 		}
+		return rows.Err()
+	})
+	if err != nil {
+		s.internalError(w, r, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
