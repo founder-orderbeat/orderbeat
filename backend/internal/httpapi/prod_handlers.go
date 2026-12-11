@@ -1,16 +1,16 @@
 package httpapi
 
 import (
-	"time"
-	"errors"
-	"strconv"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -165,14 +165,14 @@ func (s *Server) handleGetVoucherDetail(w http.ResponseWriter, r *http.Request, 
 		}
 
 		detail = map[string]any{
-			"id":                 voucherID,
-			"app_sync_txn_id":    appTxnID,
-			"voucher_type":       vType,
-			"voucher_number":     vNum,
-			"voucher_date":       vDate,
-			"workflow_state":     wfState,
-			"sync_status":        syncSt,
-			"origin_mode":        originMode,
+			"id":                    voucherID,
+			"app_sync_txn_id":       appTxnID,
+			"voucher_type":          vType,
+			"voucher_number":        vNum,
+			"voucher_date":          vDate,
+			"workflow_state":        wfState,
+			"sync_status":           syncSt,
+			"origin_mode":           originMode,
 			"company_legal_name":    compLegal,
 			"company_gstin":         compGSTIN,
 			"company_address":       compAddress,
@@ -180,36 +180,36 @@ func (s *Server) handleGetVoucherDetail(w http.ResponseWriter, r *http.Request, 
 			"company_logo_url":      compLogo,
 			"company_brand_color":   compColor,
 			"company_brand_tagline": compTagline,
-			"party_id":           partyID,
-			"party_name":         partyName,
-			"party_code":         partyCode,
-			"party_gstin":        partyGSTIN,
-			"party_city":         partyCity,
-			"party_area":         partyArea,
-			"party_phone":        partyPhone,
-			"party_address_line1": partyAddr1,
-			"party_address_line2": partyAddr2,
-			"party_pincode":       partyPin,
-			"party_state_code":    partyState,
-			"party_pan":           partyPAN,
-			"delivery_date":       delivDate,
-			"delivery_note":       delivNote,
-			"customer_po":         custPO,
-			"instrument_no":       instNo,
-			"instrument_date":     instDate,
-			"bank_name":           bankName,
-			"payment_ref":         payRef,
-			"gross_amount":       gross,
-			"tax_amount":        tax,
-			"net_amount":        net,
-			"source_prompt":     sourcePrompt,
-			"ai_provenance":     aiProv,
-			"rule_reason_codes": reasonCodes,
-			"referenced_ids":    refIDs,
-			"irn_status":        irnStatus,
-			"irn_hash":          irnHash,
-			"lines":             lines,
-			"allocations":       allocs,
+			"party_id":              partyID,
+			"party_name":            partyName,
+			"party_code":            partyCode,
+			"party_gstin":           partyGSTIN,
+			"party_city":            partyCity,
+			"party_area":            partyArea,
+			"party_phone":           partyPhone,
+			"party_address_line1":   partyAddr1,
+			"party_address_line2":   partyAddr2,
+			"party_pincode":         partyPin,
+			"party_state_code":      partyState,
+			"party_pan":             partyPAN,
+			"delivery_date":         delivDate,
+			"delivery_note":         delivNote,
+			"customer_po":           custPO,
+			"instrument_no":         instNo,
+			"instrument_date":       instDate,
+			"bank_name":             bankName,
+			"payment_ref":           payRef,
+			"gross_amount":          gross,
+			"tax_amount":            tax,
+			"net_amount":            net,
+			"source_prompt":         sourcePrompt,
+			"ai_provenance":         aiProv,
+			"rule_reason_codes":     reasonCodes,
+			"referenced_ids":        refIDs,
+			"irn_status":            irnStatus,
+			"irn_hash":              irnHash,
+			"lines":                 lines,
+			"allocations":           allocs,
 		}
 		return nil
 	})
@@ -381,12 +381,12 @@ func (s *Server) handleSyncBootstrap(w http.ResponseWriter, r *http.Request, cla
 		pRows.Close()
 
 		type itemRow struct {
-			ID            string  `json:"id"`
-			SKU           string  `json:"sku"`
-			Name          string  `json:"name"`
-			StockGroup    string  `json:"stock_group"`
-			GSTRate       float64 `json:"gst_rate"`
-			BoxQty        int     `json:"box_qty"`
+			ID            string   `json:"id"`
+			SKU           string   `json:"sku"`
+			Name          string   `json:"name"`
+			StockGroup    string   `json:"stock_group"`
+			GSTRate       float64  `json:"gst_rate"`
+			BoxQty        int      `json:"box_qty"`
 			WholesaleRate float64  `json:"wholesale_rate"`
 			CostRate      *float64 `json:"cost_rate,omitempty"`
 			itemUnitsView

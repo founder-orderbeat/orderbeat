@@ -687,16 +687,16 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, claims 
 	limit, offset := parsePagination(r, 50, 200)
 	searchQ := strings.TrimSpace(r.URL.Query().Get("q"))
 	type itemDTO struct {
-		ID            string  `json:"id"`
-		SKU           string  `json:"sku"`
-		Name          string  `json:"name"`
-		StockGroup    string  `json:"stock_group"`
-		GSTRate       float64 `json:"gst_rate"`
-		BoxQty        int     `json:"box_qty"`
-		WholesaleRate float64 `json:"wholesale_rate"`
-		TallyStatus   string  `json:"tally_status"`
-		TallyError    string  `json:"tally_error,omitempty"`
-		HSNCode       string  `json:"hsn_code"`
+		ID            string   `json:"id"`
+		SKU           string   `json:"sku"`
+		Name          string   `json:"name"`
+		StockGroup    string   `json:"stock_group"`
+		GSTRate       float64  `json:"gst_rate"`
+		BoxQty        int      `json:"box_qty"`
+		WholesaleRate float64  `json:"wholesale_rate"`
+		TallyStatus   string   `json:"tally_status"`
+		TallyError    string   `json:"tally_error,omitempty"`
+		HSNCode       string   `json:"hsn_code"`
 		MRP           *float64 `json:"mrp"`
 		CostRate      *float64 `json:"cost_rate,omitempty"` // office only
 		Barcode       string   `json:"barcode"`
