@@ -176,6 +176,11 @@ var accessRules = map[string]rule{
 	"POST /v1/deliveries/van-eod":          u(delivery),
 	"GET /v1/invoices/irn":                 u(finance),
 	"POST /v1/invoices/{id}/irn-cancel":    u(finance),
+	"POST /v1/invoices/{id}/irn":           u(finance),
+	"POST /v1/invoices/{id}/eway-bill":     u(finance),
+	"GET /v1/invoices/{id}/einvoice-file":  u(finance),
+	"GET /v1/einvoice/settings":            u(adminOnly),
+	"PUT /v1/einvoice/settings":            u(adminOnly),
 
 	// --- field work ---
 	"POST /v1/shifts/start":             u(anyTenant),

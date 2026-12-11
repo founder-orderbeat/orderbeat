@@ -690,6 +690,11 @@ func (s *Server) handleCancelInvoice(w http.ResponseWriter, r *http.Request, cla
 		if sync == "SYNCED" && !in.CancelledInTally {
 			return statusError{http.StatusConflict, "it is in Tally: cancel it there first"}
 		}
+		if rec, found, err := loadIRN(r.Context(), tx, id); err != nil {
+			return err
+		} else if found && rec.Status == "ACTIVE" && !rec.Test {
+			return statusError{http.StatusConflict, "it has an IRN: cancel that first, or make a credit note"}
+		}
 		var credited bool
 		if err := tx.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM vouchers WHERE order_id::text = $1 AND workflow_state <> 'CANCELLED')`, id).Scan(&credited); err != nil {
 			return err
@@ -759,7 +764,11 @@ func voucherBilling(ctx context.Context, tx pgx.Tx, claims *auth.Claims, id stri
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"fields": fields, "billing": billing, "billing_closed": closed, "order_number": orderNo, "made_here": madeHere, "cancelled_reason": reason,
+	einvoice, err := einvoiceView(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"einvoice": einvoice, "fields": fields, "billing": billing, "billing_closed": closed, "order_number": orderNo, "made_here": madeHere, "cancelled_reason": reason,
 		"check_tally_billing": mayBeBilledInTally(inv, sync, created)}, nil
 }
 

@@ -355,53 +355,6 @@ func (s *Server) handleListIRNs(w http.ResponseWriter, r *http.Request, claims *
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
 }
 
-// handleIRNCancelOrCreditNote cancels an invoice's active IRN within 24 hours of
-// generation, or marks it for a credit note after that. It never creates IRN records:
-// an invoice without an active IRN returns 404.
-func (s *Server) handleIRNCancelOrCreditNote(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
-	voucherID := r.PathValue("id")
-	var actionTaken string
-	errNoIRN := errors.New("this invoice has no active IRN")
-	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
-		var irnID string
-		var genAt time.Time
-		if err := tx.QueryRow(r.Context(), `
-			SELECT id::text, generated_at FROM invoice_irn_records
-			WHERE voucher_id::text = $1 AND company_id = $2 AND status = 'ACTIVE'
-		`, voucherID, claims.CompanyID).Scan(&irnID, &genAt); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return errNoIRN
-			}
-			return err
-		}
-		var err error
-		if time.Since(genAt) <= 24*time.Hour {
-			actionTaken = "CANCELLED"
-			_, err = tx.Exec(r.Context(), `
-				UPDATE invoice_irn_records SET status = 'CANCELLED', cancelled_at = NOW() WHERE id = $1 AND company_id = $2
-			`, irnID, claims.CompanyID)
-		} else {
-			actionTaken = "CREDIT_NOTE_ISSUED"
-			_, err = tx.Exec(r.Context(), `
-				UPDATE invoice_irn_records SET status = 'CREDIT_NOTE_ISSUED' WHERE id = $1 AND company_id = $2
-			`, irnID, claims.CompanyID)
-		}
-		if err != nil {
-			return err
-		}
-		return db.LogAudit(r.Context(), tx, claims.CompanyID, claims.UserID, "IRN_"+actionTaken, "VOUCHER", voucherID, map[string]any{"irn_id": irnID})
-	})
-	if errors.Is(err, errNoIRN) {
-		s.clientError(w, r, http.StatusNotFound, err)
-		return
-	}
-	if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"voucher_id": voucherID, "irn_status": actionTaken})
-}
-
 func (s *Server) handleCommitAIProposal(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
 	propID := r.PathValue("id")
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {

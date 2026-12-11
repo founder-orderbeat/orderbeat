@@ -80,7 +80,7 @@ rand() { LC_ALL=C tr -dc 'a-zA-Z0-9' </dev/urandom | head -c 40; }
 APP_ENV=test PORT="$PORT" \
   DATABASE_URL="postgres://orderbeat_e2e_api:orderbeat_e2e_pw@$PGHOST:5432/$DB?sslmode=disable" \
   JWT_SECRET="$(rand)" AGENT_LAN_TOKEN="$(rand)" AUTH_RATE_LIMIT_PER_MIN=100000 \
-  MEDIA_DIR="$PWD/.verify/media" PUBLIC_WEB_URL="http://127.0.0.1:$WEB_PORT" \
+  EINVOICE_API_URL="http://127.0.0.1:18299" MEDIA_DIR="$PWD/.verify/media" PUBLIC_WEB_URL="http://127.0.0.1:$WEB_PORT" \
   CORS_ALLOWED_ORIGINS="http://127.0.0.1:$WEB_PORT,http://localhost:$WEB_PORT" \
   ./.verify/orderbeat-api > .verify/api.log 2>&1 &
 PIDS+=($!)

@@ -6,6 +6,7 @@ import { AppShell } from "@/components/AppShell";
 import { LoadErrorBanner } from "@/components/LoadErrorBanner";
 import { Section } from "@/components/field/common";
 import { Field } from "@/components/ui/Field";
+import { EinvoiceSettingsSection } from "@/components/ops/EinvoiceSettingsSection";
 import { useAuth } from "@/lib/auth-context";
 import { apiFetch } from "@/lib/api";
 import type { Invoicing } from "@/lib/invoicing";
@@ -115,13 +116,13 @@ export default function InvoicingPage() {
                   <li>Set its numbering to Manual and prevent duplicates.</li>
                   <li>Stop billing OrderBeat&apos;s orders in Tally, so nothing is billed twice.</li>
                 </ol>
-                <p className="mt-2">If you must issue e-invoices, keep making invoices in Tally: OrderBeat cannot get an IRN yet.</p>
               </div>
             </Section>
           )}
           <button type="submit" disabled={busy} className="btn-primary h-10 rounded-lg px-5 text-sm">{busy ? "Saving…" : "Save"}</button>
         </form>
       )}
+      {data?.place === "ORDERBEAT" && token && <EinvoiceSettingsSection token={token} />}
     </AppShell>
   );
 }

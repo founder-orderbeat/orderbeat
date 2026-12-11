@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Printer, X } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { EinvoicePanel, EinvoiceQR } from "@/components/ops/EinvoicePanel";
 import { DirectoryTab, DirTab } from "@/components/ops/DirectoryTab";
 import { firstLoadError, LoadErrorBanner } from "@/components/LoadErrorBanner";
 import { brandFill } from "@/lib/brand";
@@ -286,7 +287,6 @@ function Directory({ title, subtitle, tabs, extras }: DirectoryPageProps) {
                 <div>Gross: <strong className="tabular-nums ">{fmtINR(drawerVoucher.gross_amount)}</strong></div>
                 <div>Tax: <strong className="tabular-nums ">{fmtINR(drawerVoucher.tax_amount)}</strong></div>
                 <div>Net: <strong className="tabular-nums  text-teal-700">{fmtINR(drawerVoucher.net_amount)}</strong></div>
-                <div>IRN: <strong className="font-mono">{drawerVoucher.irn_status || "N/A"}</strong></div>
                 {drawerVoucher.fields?.map((f) => <div key={f.label}>{f.label}: <strong>{f.value}</strong></div>)}
                 {drawerVoucher.customer_po && <div>Customer PO: <strong>{drawerVoucher.customer_po}</strong></div>}
                 {drawerVoucher.delivery_date && <div>Deliver by: <strong className="tabular-nums">{drawerVoucher.delivery_date}</strong></div>}
@@ -300,6 +300,10 @@ function Directory({ title, subtitle, tabs, extras }: DirectoryPageProps) {
                 )}
                 {drawerVoucher.payment_ref && <div className="col-span-2">Reference: <strong className="font-mono">{drawerVoucher.payment_ref}</strong></div>}
               </div>
+
+              {session && drawerVoucher.made_here && drawerVoucher.workflow_state === "COMMITTED" && ["ADMIN", "ACCOUNTANT"].includes(session.role) && (
+                <EinvoicePanel token={session.access_token} voucher={drawerVoucher} onChanged={() => void openVoucherDrawer(drawerVoucher.id)} />
+              )}
 
               {drawerVoucher.allocations?.length > 0 && (
                 <div>
@@ -486,9 +490,13 @@ function Directory({ title, subtitle, tabs, extras }: DirectoryPageProps) {
                     Workflow: <strong className="font-mono">{printVoucher.workflow_state}</strong> · Sync:{" "}
                     <strong className="font-mono">{printVoucher.sync_status}</strong>
                   </div>
-                  {printVoucher.irn_status && (
-                    <div className="font-mono text-xs text-emerald-700">
-                      e-Invoice IRN ({printVoucher.irn_status}): {printVoucher.irn_hash?.slice(0, 24)}…
+                  {printVoucher.einvoice?.status === "ACTIVE" && (
+                    <div className="flex flex-col gap-1 text-xs text-slate-700 sm:items-end">
+                      {printVoucher.einvoice.test && <div className="font-bold text-rose-700">TEST E-INVOICE, NOT VALID</div>}
+                      <EinvoiceQR e={printVoucher.einvoice} className="h-36 w-36" />
+                      <div className="break-all">IRN: <span className="font-mono">{printVoucher.einvoice.irn}</span></div>
+                      {printVoucher.einvoice.ack_no && <div>Ack. no. {printVoucher.einvoice.ack_no}, {printVoucher.einvoice.ack_date}</div>}
+                      {printVoucher.einvoice.ewb_no && <div>E-way bill {printVoucher.einvoice.ewb_no}{printVoucher.einvoice.ewb_valid_till ? `, valid till ${printVoucher.einvoice.ewb_valid_till}` : ""}</div>}
                     </div>
                   )}
                 </div>
