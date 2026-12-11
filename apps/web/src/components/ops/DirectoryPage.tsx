@@ -8,6 +8,7 @@ import { DirectoryTab, DirTab } from "@/components/ops/DirectoryTab";
 import { firstLoadError, LoadErrorBanner } from "@/components/LoadErrorBanner";
 import { brandFill } from "@/lib/brand";
 import { useAuth } from "@/lib/auth-context";
+import { stateName } from "@/lib/gst";
 import { apiFetch, fmtINR, Party, StockBatch, StockItem, Voucher, VoucherDetail } from "@/lib/api";
 
 const PAGE_SIZE = 25;
@@ -276,6 +277,17 @@ export function DirectoryPage({
                 <div>Tax: <strong className="tabular-nums ">{fmtINR(drawerVoucher.tax_amount)}</strong></div>
                 <div>Net: <strong className="tabular-nums  text-teal-700">{fmtINR(drawerVoucher.net_amount)}</strong></div>
                 <div>IRN: <strong className="font-mono">{drawerVoucher.irn_status || "N/A"}</strong></div>
+                {drawerVoucher.customer_po && <div>Customer PO: <strong>{drawerVoucher.customer_po}</strong></div>}
+                {drawerVoucher.delivery_date && <div>Deliver by: <strong className="tabular-nums">{drawerVoucher.delivery_date}</strong></div>}
+                {drawerVoucher.delivery_note && <div className="col-span-2">Delivery note: <strong>{drawerVoucher.delivery_note}</strong></div>}
+                {drawerVoucher.instrument_no && (
+                  <div className="col-span-2">
+                    Cheque: <strong>{drawerVoucher.instrument_no}</strong>
+                    {drawerVoucher.instrument_date ? ` dated ${drawerVoucher.instrument_date}` : ""}
+                    {drawerVoucher.bank_name ? `, ${drawerVoucher.bank_name}` : ""}
+                  </div>
+                )}
+                {drawerVoucher.payment_ref && <div className="col-span-2">Reference: <strong className="font-mono">{drawerVoucher.payment_ref}</strong></div>}
               </div>
 
               {drawerVoucher.allocations?.length > 0 && (
@@ -302,7 +314,7 @@ export function DirectoryPage({
                         <span className="tabular-nums ">{fmtINR(l.line_total)}</span>
                       </div>
                       <div className="tabular-nums mt-1 text-xs text-slate-500">
-                        {l.boxes} Bx (+{l.free_boxes} free) · CGST {fmtINR(l.cgst_amount)} · SGST {fmtINR(l.sgst_amount)} · IGST {fmtINR(l.igst_amount)}
+                        {l.boxes} Bx (+{l.free_boxes} free){l.hsn_code ? ` · HSN ${l.hsn_code}` : ""} · {l.igst_amount > 0 ? `IGST ${fmtINR(l.igst_amount)}` : `CGST ${fmtINR(l.cgst_amount)} · SGST ${fmtINR(l.sgst_amount)}`}
                       </div>
                     </div>
                   ))}
@@ -408,15 +420,45 @@ export function DirectoryPage({
                   <div className="mt-1 text-base font-semibold text-slate-900">
                     {printVoucher.party_name || "Cash Customer"}
                   </div>
-                  {(printVoucher.party_city || printVoucher.party_area) && (
+                  {(() => {
+                    const pv = printVoucher;
+                    const addr = [pv.party_address_line1, pv.party_address_line2, pv.party_area, pv.party_city].filter(Boolean).join(", ");
+                    return addr || pv.party_pincode ? (
+                      <div className="mt-0.5 text-xs text-slate-600">
+                        {addr}
+                        {pv.party_pincode ? ` – ${pv.party_pincode}` : ""}
+                      </div>
+                    ) : null;
+                  })()}
+                  {printVoucher.party_state_code && (
                     <div className="mt-0.5 text-xs text-slate-600">
-                      {[printVoucher.party_area, printVoucher.party_city].filter(Boolean).join(", ")}
+                      State: {stateName(printVoucher.party_state_code)} ({printVoucher.party_state_code}) · Place of supply:{" "}
+                      {stateName(printVoucher.party_state_code)}
                     </div>
                   )}
                   <div className="mt-0.5 font-mono text-xs text-slate-500">
                     {printVoucher.party_gstin ? `GSTIN: ${printVoucher.party_gstin}` : "Unregistered / Cash"}
+                    {printVoucher.party_pan && !printVoucher.party_gstin ? ` · PAN: ${printVoucher.party_pan}` : ""}
                     {printVoucher.party_phone ? ` · Ph: ${printVoucher.party_phone}` : ""}
                   </div>
+                  {(printVoucher.customer_po || printVoucher.delivery_date || printVoucher.delivery_note) && (
+                    <div className="mt-1 text-xs text-slate-600">
+                      {[
+                        printVoucher.customer_po && `Your PO: ${printVoucher.customer_po}`,
+                        printVoucher.delivery_date && `Deliver by: ${printVoucher.delivery_date}`,
+                        printVoucher.delivery_note,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </div>
+                  )}
+                  {(printVoucher.instrument_no || printVoucher.payment_ref) && (
+                    <div className="mt-1 text-xs text-slate-600">
+                      {printVoucher.instrument_no
+                        ? `Cheque ${printVoucher.instrument_no}${printVoucher.instrument_date ? ` dated ${printVoucher.instrument_date}` : ""}${printVoucher.bank_name ? `, ${printVoucher.bank_name}` : ""}`
+                        : `Reference: ${printVoucher.payment_ref}`}
+                    </div>
+                  )}
                 </div>
                 <div className="space-y-1 sm:text-right">
                   <div className="text-[12px] font-bold uppercase tracking-wider text-slate-400">
@@ -434,17 +476,26 @@ export function DirectoryPage({
                 </div>
               </div>
 
-              {printVoucher.lines && printVoucher.lines.length > 0 && (
+              {printVoucher.lines && printVoucher.lines.length > 0 && (() => {
+                const inter = printVoucher.lines.some((l) => l.igst_amount > 0);
+                return (
                 <table className="w-full border-collapse border border-slate-300 text-left">
                   <thead className="bg-slate-100 text-xs text-slate-700">
                     <tr>
                       <th className="border border-slate-300 px-2.5 py-2">#</th>
                       <th className="border border-slate-300 px-2.5 py-2">Item &amp; SKU</th>
+                      <th className="border border-slate-300 px-2.5 py-2">HSN</th>
                       <th className="border border-slate-300 px-2.5 py-2 text-right">Qty (Free)</th>
                       <th className="border border-slate-300 px-2.5 py-2 text-right">Rate</th>
                       <th className="border border-slate-300 px-2.5 py-2 text-right">GST %</th>
-                      <th className="border border-slate-300 px-2.5 py-2 text-right">CGST</th>
-                      <th className="border border-slate-300 px-2.5 py-2 text-right">SGST</th>
+                      {inter ? (
+                        <th className="border border-slate-300 px-2.5 py-2 text-right">IGST</th>
+                      ) : (
+                        <>
+                          <th className="border border-slate-300 px-2.5 py-2 text-right">CGST</th>
+                          <th className="border border-slate-300 px-2.5 py-2 text-right">SGST</th>
+                        </>
+                      )}
                       <th className="border border-slate-300 px-2.5 py-2 text-right">Total</th>
                     </tr>
                   </thead>
@@ -456,6 +507,7 @@ export function DirectoryPage({
                           <div className="font-semibold">{l.item_name}</div>
                           <div className="font-mono text-[12px] text-slate-500">{l.sku}</div>
                         </td>
+                        <td className="border border-slate-300 px-2.5 py-2 font-mono">{l.hsn_code || "—"}</td>
                         <td className="tabular-nums border border-slate-300 px-2.5 py-2 text-right">
                           {l.boxes} Bx{l.free_boxes > 0 ? ` (+${l.free_boxes})` : ""}
                         </td>
@@ -465,12 +517,14 @@ export function DirectoryPage({
                         <td className="tabular-nums border border-slate-300 px-2.5 py-2 text-right">
                           {l.gst_rate}%
                         </td>
-                        <td className="tabular-nums border border-slate-300 px-2.5 py-2 text-right">
-                          {fmtINR(l.cgst_amount)}
-                        </td>
-                        <td className="tabular-nums border border-slate-300 px-2.5 py-2 text-right">
-                          {fmtINR(l.sgst_amount)}
-                        </td>
+                        {inter ? (
+                          <td className="tabular-nums border border-slate-300 px-2.5 py-2 text-right">{fmtINR(l.igst_amount)}</td>
+                        ) : (
+                          <>
+                            <td className="tabular-nums border border-slate-300 px-2.5 py-2 text-right">{fmtINR(l.cgst_amount)}</td>
+                            <td className="tabular-nums border border-slate-300 px-2.5 py-2 text-right">{fmtINR(l.sgst_amount)}</td>
+                          </>
+                        )}
                         <td className="tabular-nums border border-slate-300 px-2.5 py-2 text-right font-bold">
                           {fmtINR(l.line_total)}
                         </td>
@@ -478,7 +532,8 @@ export function DirectoryPage({
                     ))}
                   </tbody>
                 </table>
-              )}
+                );
+              })()}
 
               {printVoucher.allocations && printVoucher.allocations.length > 0 && (
                 <table className="w-full border-collapse border border-slate-300 text-left">

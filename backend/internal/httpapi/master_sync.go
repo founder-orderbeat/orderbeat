@@ -50,6 +50,11 @@ type outboxMaster struct {
 	StateName   string   `json:"state_name,omitempty"`
 	Address     []string `json:"address,omitempty"`
 	CreditLimit float64  `json:"credit_limit,omitempty"`
+	Pincode     string   `json:"pincode,omitempty"`
+	Email       string   `json:"email,omitempty"`
+	Contact     string   `json:"contact_person,omitempty"`
+	PAN         string   `json:"pan,omitempty"`
+	RegType     string   `json:"gst_registration_type,omitempty"` // REGULAR | COMPOSITION | UNREGISTERED
 	// Items
 	HSNCode     string   `json:"hsn_code,omitempty"`
 	GSTRate     float64  `json:"gst_rate,omitempty"`
@@ -72,7 +77,9 @@ func loadPendingMasters(ctx context.Context, tx pgx.Tx, companyID string) ([]out
 	rows, err := tx.Query(ctx, `
 		SELECT id::text, name, ledger_group, COALESCE(phone,''), COALESCE(gstin,''), state_code,
 		       city_name, area_name, credit_limit::float8, COALESCE(tally_name,''),
-		       COALESCE(to_char(app_changed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),'')
+		       COALESCE(to_char(app_changed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),''),
+		       COALESCE(address_line1,''), COALESCE(address_line2,''), COALESCE(pincode,''),
+		       COALESCE(email,''), COALESCE(contact_person,''), COALESCE(pan,''), COALESCE(gst_registration_type,'')
 		FROM parties WHERE company_id = $1 AND tally_status = 'PENDING_TALLY'
 		ORDER BY created_at ASC LIMIT 50
 	`, companyID)
@@ -81,19 +88,16 @@ func loadPendingMasters(ctx context.Context, tx pgx.Tx, companyID string) ([]out
 	}
 	for rows.Next() {
 		var m outboxMaster
-		var state, city, area string
-		if err := rows.Scan(&m.ID, &m.Name, &m.Parent, &m.Phone, &m.GSTIN, &state, &city, &area, &m.CreditLimit, &m.TallyName, &m.ChangedAt); err != nil {
+		var state, city, area, a1, a2 string
+		if err := rows.Scan(&m.ID, &m.Name, &m.Parent, &m.Phone, &m.GSTIN, &state, &city, &area, &m.CreditLimit, &m.TallyName, &m.ChangedAt,
+			&a1, &a2, &m.Pincode, &m.Email, &m.Contact, &m.PAN, &m.RegType); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		m.Kind = "LEDGER"
 		m.Action = masterAction(m.TallyName)
 		m.StateName = gstStateNames[state]
-		for _, a := range []string{area, city} {
-			if strings.TrimSpace(a) != "" {
-				m.Address = append(m.Address, a)
-			}
-		}
+		m.Address = ledgerAddress(a1, a2, area, city)
 		out = append(out, m)
 	}
 	rows.Close()
@@ -375,4 +379,20 @@ func recordCompoundUnits(ctx context.Context, tx pgx.Tx, companyID, itemID strin
 	}
 	_, err = tx.Exec(ctx, `UPDATE stock_items SET tally_base_units = $2 WHERE id = $1`, itemID, top)
 	return err
+}
+
+// ledgerAddress gives the Tally address lines: the street lines, then area and
+// city (an area or city already written in a street line is not repeated).
+func ledgerAddress(line1, line2, area, city string) []string {
+	var out []string
+	seen := ""
+	for _, a := range []string{line1, line2, area, city} {
+		a = strings.TrimSpace(a)
+		if a == "" || strings.Contains(strings.ToLower(seen), strings.ToLower(a)) {
+			continue
+		}
+		out = append(out, a)
+		seen += " " + a
+	}
+	return out
 }

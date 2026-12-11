@@ -51,6 +51,16 @@ func (s *Server) handleCreateParty(w http.ResponseWriter, r *http.Request, claim
 		GeoLng      *float64 `json:"geo_lng"`
 		PriceList   string   `json:"price_list"`
 		ShopType    string   `json:"shop_type"`
+		// Postal details and contact (027).
+		AddressLine1  string `json:"address_line1"`
+		AddressLine2  string `json:"address_line2"`
+		Pincode       string `json:"pincode"`
+		ContactPerson string `json:"contact_person"`
+		AltPhone      string `json:"alt_phone"`
+		Email         string `json:"email"`
+		PAN           string `json:"pan"`
+		CreditDays    *int   `json:"credit_days"`
+		RegType       string `json:"gst_registration_type"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || strings.TrimSpace(in.Name) == "" {
 		writeError(w, http.StatusBadRequest, "name and valid json required")
@@ -62,14 +72,37 @@ func (s *Server) handleCreateParty(w http.ResponseWriter, r *http.Request, claim
 	if in.LedgerGroup == "" {
 		in.LedgerGroup = "Sundry Debtors"
 	}
-	if in.CityName == "" {
-		in.CityName = "Bengaluru"
+	// The state decides CGST+SGST or IGST: take it from the GSTIN when there is
+	// one, otherwise the business's own state (looked up below).
+	if g := strings.ToUpper(strings.TrimSpace(in.GSTIN)); in.StateCode == "" && len(g) >= 2 {
+		if _, known := gstStateNames[g[:2]]; known {
+			in.StateCode = g[:2]
+		}
 	}
-	if in.AreaName == "" {
-		in.AreaName = "Indiranagar East"
+	in.CityName, in.AreaName = clip(in.CityName, 80), clip(in.AreaName, 80)
+	in.AddressLine1, in.AddressLine2 = clip(in.AddressLine1, 120), clip(in.AddressLine2, 120)
+	in.ContactPerson, in.AltPhone = clip(in.ContactPerson, 80), clip(in.AltPhone, 20)
+	var verr error
+	if in.Pincode, verr = cleanPincode(in.Pincode); verr == nil {
+		if in.Email, verr = cleanEmail(in.Email); verr == nil {
+			if in.PAN, verr = cleanPAN(in.PAN); verr == nil {
+				if in.GSTIN, verr = cleanGSTIN(in.GSTIN, in.StateCode); verr == nil {
+					in.RegType, verr = cleanRegType(in.RegType, in.GSTIN)
+				}
+			}
+		}
 	}
-	if in.StateCode == "" {
-		in.StateCode = "29"
+	if verr != nil {
+		writeError(w, http.StatusBadRequest, verr.Error())
+		return
+	}
+	creditDays := 15 // the column's default
+	if in.CreditDays != nil {
+		if *in.CreditDays < 0 || *in.CreditDays > 365 {
+			writeError(w, http.StatusBadRequest, "credit days must be between 0 and 365")
+			return
+		}
+		creditDays = *in.CreditDays
 	}
 	id := uuid.NewString()
 	in.Name = strings.TrimSpace(in.Name)
@@ -89,10 +122,19 @@ func (s *Server) handleCreateParty(w http.ResponseWriter, r *http.Request, claim
 			return nil
 		}
 		tallyStatus = newCustomerStatus(r.Context(), tx, claims.CompanyID, claims.Role)
+		if in.StateCode == "" {
+			_ = tx.QueryRow(r.Context(), `SELECT COALESCE(NULLIF(state_code,''),'29') FROM companies WHERE id = $1`, claims.CompanyID).Scan(&in.StateCode)
+			if in.StateCode == "" {
+				in.StateCode = "29"
+			}
+		}
 		_, err = tx.Exec(r.Context(), `
-			INSERT INTO parties (id, company_id, party_code, name, ledger_group, city_name, area_name, phone, gstin, state_code, credit_limit, geo_lat, geo_lng, tally_status, created_by, price_list, shop_type)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),NULLIF($9,''),$10,$11,$12,$13,$14,$15,NULLIF($16,''),NULLIF($17,''))
-		`, id, claims.CompanyID, in.PartyCode, in.Name, in.LedgerGroup, in.CityName, in.AreaName, in.Phone, in.GSTIN, in.StateCode, in.CreditLimit, in.GeoLat, in.GeoLng, tallyStatus, claims.UserID, in.PriceList, in.ShopType)
+			INSERT INTO parties (id, company_id, party_code, name, ledger_group, city_name, area_name, phone, gstin, state_code, credit_limit, geo_lat, geo_lng, tally_status, created_by, price_list, shop_type,
+			                     address_line1, address_line2, pincode, contact_person, alt_phone, email, pan, credit_days, gst_registration_type)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),NULLIF($9,''),$10,$11,$12,$13,$14,$15,NULLIF($16,''),NULLIF($17,''),
+			        NULLIF($18,''),NULLIF($19,''),NULLIF($20,''),NULLIF($21,''),NULLIF($22,''),NULLIF($23,''),NULLIF($24,''),$25,$26)
+		`, id, claims.CompanyID, in.PartyCode, in.Name, in.LedgerGroup, in.CityName, in.AreaName, in.Phone, in.GSTIN, in.StateCode, in.CreditLimit, in.GeoLat, in.GeoLng, tallyStatus, claims.UserID, in.PriceList, in.ShopType,
+			in.AddressLine1, in.AddressLine2, in.Pincode, in.ContactPerson, in.AltPhone, in.Email, in.PAN, creditDays, in.RegType)
 		if err != nil {
 			return err
 		}
@@ -121,7 +163,7 @@ func (s *Server) handleCreateItem(w http.ResponseWriter, r *http.Request, claims
 		Name          string  `json:"name"`
 		StockGroup    string  `json:"stock_group"`
 		HSNCode       string  `json:"hsn_code"`
-		GSTRate       float64 `json:"gst_rate"`
+		GSTRate       *float64 `json:"gst_rate"`
 		BoxQty        int     `json:"box_qty"`
 		WholesaleRate float64 `json:"wholesale_rate"`
 		OpeningBoxes  float64 `json:"opening_boxes"`
@@ -131,6 +173,7 @@ func (s *Server) handleCreateItem(w http.ResponseWriter, r *http.Request, claims
 		BaseUnit string       `json:"base_unit"`
 		RateUnit string       `json:"rate_unit"`
 		Units    []units.Unit `json:"units"`
+		itemExtras
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || strings.TrimSpace(in.Name) == "" {
 		writeError(w, http.StatusBadRequest, "name and valid json required")
@@ -142,14 +185,32 @@ func (s *Server) handleCreateItem(w http.ResponseWriter, r *http.Request, claims
 	if in.StockGroup == "" {
 		in.StockGroup = "General"
 	}
-	if in.GSTRate <= 0 {
-		in.GSTRate = 18
+	// 0% is a real rate (exempt and nil-rated goods); only a missing rate defaults to 18%.
+	gstRate := 18.0
+	if in.GSTRate != nil {
+		gstRate = *in.GSTRate
+	}
+	if err := checkGSTRate(gstRate); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	{
+		hsn, err := cleanHSN(in.HSNCode)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		in.HSNCode = hsn
+	}
+	if err := in.itemExtras.clean(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 	if in.BoxQty <= 0 {
 		in.BoxQty = 12
 	}
 	if in.GodownName == "" {
-		in.GodownName = "Main Godown BLR"
+		in.GodownName = "Main Location"
 	}
 	id := uuid.NewString()
 	in.Name = strings.TrimSpace(in.Name)
@@ -170,7 +231,7 @@ func (s *Server) handleCreateItem(w http.ResponseWriter, r *http.Request, claims
 		_, err = tx.Exec(r.Context(), `
 			INSERT INTO stock_items (id, company_id, sku, name, stock_group, hsn_code, gst_rate, box_qty, wholesale_rate, tally_status)
 			VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),$7,$8,$9,'PENDING_TALLY')
-		`, id, claims.CompanyID, in.SKU, in.Name, in.StockGroup, in.HSNCode, in.GSTRate, in.BoxQty, in.WholesaleRate)
+		`, id, claims.CompanyID, in.SKU, in.Name, in.StockGroup, in.HSNCode, gstRate, in.BoxQty, in.WholesaleRate)
 		if err != nil {
 			return err
 		}
@@ -184,6 +245,12 @@ func (s *Server) handleCreateItem(w http.ResponseWriter, r *http.Request, claims
 			rateUnit = u.Name
 		}
 		if err := saveItemLadder(r.Context(), tx, claims.CompanyID, id, ladder, rateUnit, ""); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(r.Context(), `
+			UPDATE stock_items SET mrp = $2, cost_rate = $3, barcode = NULLIF($4,''), brand = NULLIF($5,''), reorder_level = $6
+			WHERE id = $1
+		`, id, in.MRP, in.CostRate, derefStr(in.Barcode), derefStr(in.Brand), in.ReorderLevel); err != nil {
 			return err
 		}
 		if in.OpeningBoxes > 0 {
@@ -344,10 +411,23 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 			// Extra discount the rep gives on this line, after the price list (item 30).
 			DiscountPct float64 `json:"discount_pct,omitempty"`
 		} `json:"lines"`
+		// Optional (027). omitempty keeps the replay fingerprint of older clients unchanged.
+		DeliveryDate string `json:"delivery_date,omitempty"`
+		DeliveryNote string `json:"delivery_note,omitempty"`
+		CustomerPO   string `json:"customer_po,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
+	}
+	in.DeliveryNote, in.CustomerPO = clip(in.DeliveryNote, 300), clip(in.CustomerPO, 40)
+	{
+		d, err := cleanDate("delivery date", in.DeliveryDate)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		in.DeliveryDate = d
 	}
 	if in.AppSyncTxnID == "" {
 		in.AppSyncTxnID = strings.TrimSpace(r.Header.Get("Idempotency-Key"))
@@ -364,6 +444,10 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 	}
 	if in.OriginMode == "" {
 		in.OriginMode = "MANUAL"
+	}
+	if in.DeliveryDate != "" && in.DeliveryDate < in.VoucherDate {
+		writeError(w, http.StatusBadRequest, "delivery date cannot be before the order date")
+		return
 	}
 
 	reqHash := requestFingerprint(in)
@@ -678,12 +762,15 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 			INSERT INTO vouchers (
 				id, company_id, app_sync_txn_id, voucher_type, voucher_number, voucher_date, party_id,
 				workflow_state, sync_status, origin_mode, rule_reason_codes,
-				gross_amount, tax_amount, net_amount, created_by, source_prompt, request_hash, credited_user_id
-			) VALUES ($1,$2,$3,'SALES_ORDER',$4,$5::date,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14,NULLIF($15,''),$16,$17)
+				gross_amount, tax_amount, net_amount, created_by, source_prompt, request_hash, credited_user_id,
+				delivery_date, delivery_note, customer_po
+			) VALUES ($1,$2,$3,'SALES_ORDER',$4,$5::date,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14,NULLIF($15,''),$16,$17,
+				NULLIF($18,'')::date, NULLIF($19,''), NULLIF($20,''))
 		`, voucherID, claims.CompanyID, in.AppSyncTxnID, voucherNum, in.VoucherDate, in.PartyID,
 			workflowState, syncStatus, in.OriginMode, string(rcJSON),
 			totalGross, totalTax, totalNet, claims.UserID, in.SourcePrompt, reqHash,
-			creditedRep(r.Context(), tx, claims.UserID, in.PartyID, time.Now()))
+			creditedRep(r.Context(), tx, claims.UserID, in.PartyID, time.Now()),
+			in.DeliveryDate, in.DeliveryNote, in.CustomerPO)
 		if err != nil {
 			return err
 		}
@@ -853,9 +940,28 @@ func (s *Server) handleCreateReceipt(w http.ResponseWriter, r *http.Request, cla
 		PaymentMode  string  `json:"payment_mode"`
 		AgstRef      string  `json:"agst_ref_number"`
 		InvoiceID    string  `json:"invoice_voucher_id"`
+		// Optional (027): cheque details, or the UPI/NEFT reference.
+		InstrumentNo   string `json:"instrument_no"`
+		InstrumentDate string `json:"instrument_date"`
+		BankName       string `json:"bank_name"`
+		PaymentRef     string `json:"payment_ref"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.PartyID == "" || in.Amount <= 0 {
 		writeError(w, http.StatusBadRequest, "party_id and positive amount required")
+		return
+	}
+	in.PaymentMode = strings.ToUpper(strings.TrimSpace(in.PaymentMode))
+	in.InstrumentNo, in.BankName, in.PaymentRef = clip(in.InstrumentNo, 20), clip(in.BankName, 60), clip(in.PaymentRef, 40)
+	{
+		d, err := cleanDate("cheque date", in.InstrumentDate)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		in.InstrumentDate = d
+	}
+	if in.PaymentMode == "CHEQUE" && in.InstrumentNo == "" {
+		writeError(w, http.StatusBadRequest, "cheque number is required for a cheque payment")
 		return
 	}
 	if in.AppSyncTxnID == "" {
@@ -878,9 +984,12 @@ func (s *Server) handleCreateReceipt(w http.ResponseWriter, r *http.Request, cla
 			return err
 		}
 		_, err = tx.Exec(r.Context(), `
-			INSERT INTO vouchers (id, company_id, app_sync_txn_id, voucher_type, voucher_number, voucher_date, party_id, workflow_state, sync_status, origin_mode, net_amount, created_by)
-			VALUES ($1,$2,$3,'RECEIPT',$4,CURRENT_DATE,$5,'COMMITTED','QUEUED_OUTBOX','MANUAL',$6,$7)
-		`, voucherID, claims.CompanyID, in.AppSyncTxnID, voucherNum, in.PartyID, in.Amount, claims.UserID)
+			INSERT INTO vouchers (id, company_id, app_sync_txn_id, voucher_type, voucher_number, voucher_date, party_id, workflow_state, sync_status, origin_mode, net_amount, created_by,
+			                      instrument_no, instrument_date, bank_name, payment_ref)
+			VALUES ($1,$2,$3,'RECEIPT',$4,CURRENT_DATE,$5,'COMMITTED','QUEUED_OUTBOX','MANUAL',$6,$7,
+			        NULLIF($8,''), NULLIF($9,'')::date, NULLIF($10,''), NULLIF($11,''))
+		`, voucherID, claims.CompanyID, in.AppSyncTxnID, voucherNum, in.PartyID, in.Amount, claims.UserID,
+			in.InstrumentNo, in.InstrumentDate, in.BankName, in.PaymentRef)
 		if err != nil {
 			return err
 		}

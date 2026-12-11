@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Plus, Trash2, X } from "lucide-react";
 import { apiFetch, fmtINR, Party, StockItem } from "@/lib/api";
 import { formatQty, toBase, toQuantities, unitInfoOf, factorOf } from "@/lib/units";
+import { Field } from "@/components/ui/Field";
 
 // New order: find the customer, add as many items as needed (quantity in any of
 // the item's units), see an estimate with GST, then confirm. The server prices
@@ -100,6 +101,10 @@ export function OrderForm({
   const [lines, setLines] = useState<Line[]>([{ key: 0, item: null, qty: {} }]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [deliveryDate, setDeliveryDate] = useState("");
+  const [customerPO, setCustomerPO] = useState("");
+  const [note, setNote] = useState("");
+  const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
   const setLine = (key: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   const addLine = () => setLines((ls) => [...ls, { key: nextKey.current++, item: null, qty: {} }]);
@@ -131,6 +136,9 @@ export function OrderForm({
       lines: lines
         .filter((l) => l.item && toQuantities(l.qty).length > 0)
         .map((l) => ({ sku: l.item!.sku, quantities: toQuantities(l.qty) })),
+      delivery_date: deliveryDate || undefined,
+      customer_po: customerPO.trim() || undefined,
+      delivery_note: note.trim() || undefined,
     };
     setBusy(true);
     setError("");
@@ -253,6 +261,12 @@ export function OrderForm({
         <button type="button" onClick={addLine} className="btn-secondary inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs">
           <Plus className="h-3.5 w-3.5" /> Add item
         </button>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Field label="Deliver by" type="date" min={today} value={deliveryDate} onChange={setDeliveryDate} hint="Optional" />
+        <Field label="Customer's PO no." value={customerPO} onChange={setCustomerPO} maxLength={40} spellCheck={false} hint="If the shop gave one" />
+        <Field label="Note for delivery" value={note} onChange={setNote} maxLength={300} hint="e.g. Call before coming, back gate" />
       </div>
 
       <div className="flex flex-wrap items-end justify-between gap-3 border-t border-slate-200 pt-3">

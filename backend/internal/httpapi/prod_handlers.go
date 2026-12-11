@@ -43,6 +43,8 @@ func (s *Server) handleGetVoucherDetail(w http.ResponseWriter, r *http.Request, 
 		var appTxnID, vType, vNum, vDate, wfState, syncSt, originMode string
 		var partyID, partyName, sourcePrompt, irnStatus, irnHash string
 		var partyCode, partyGSTIN, partyCity, partyArea, partyPhone string
+		var partyAddr1, partyAddr2, partyPin, partyState, partyPAN string
+		var delivDate, delivNote, custPO, instNo, instDate, bankName, payRef string
 		var compLegal, compGSTIN, compAddress, compState string
 		var compLogo, compColor, compTagline string
 		var ledgerRaw []byte
@@ -83,7 +85,10 @@ func (s *Server) handleGetVoucherDetail(w http.ResponseWriter, r *http.Request, 
 			       COALESCE(v.rule_reason_codes, '[]'::jsonb),
 			       COALESCE(v.referenced_ids, '[]'::jsonb),
 			       COALESCE((SELECT status FROM invoice_irn_records ir WHERE ir.voucher_id = v.id), ''),
-			       COALESCE((SELECT irn_hash FROM invoice_irn_records ir WHERE ir.voucher_id = v.id), '')
+			       COALESCE((SELECT irn_hash FROM invoice_irn_records ir WHERE ir.voucher_id = v.id), ''),
+			       COALESCE(p.address_line1,''), COALESCE(p.address_line2,''), COALESCE(p.pincode,''), COALESCE(p.state_code,''), COALESCE(p.pan,''),
+			       COALESCE(v.delivery_date::text,''), COALESCE(v.delivery_note,''), COALESCE(v.customer_po,''),
+			       COALESCE(v.instrument_no,''), COALESCE(v.instrument_date::text,''), COALESCE(v.bank_name,''), COALESCE(v.payment_ref,'')
 			FROM vouchers v
 			LEFT JOIN parties p ON p.id = v.party_id
 			WHERE v.id = $1
@@ -96,6 +101,8 @@ func (s *Server) handleGetVoucherDetail(w http.ResponseWriter, r *http.Request, 
 			&gross, &tax, &net,
 			&sourcePrompt, &aiProv, &reasonCodes, &refIDs,
 			&irnStatus, &irnHash,
+			&partyAddr1, &partyAddr2, &partyPin, &partyState, &partyPAN,
+			&delivDate, &delivNote, &custPO, &instNo, &instDate, &bankName, &payRef,
 		); err != nil {
 			return fmt.Errorf("voucher not found")
 		}
@@ -104,6 +111,7 @@ func (s *Server) handleGetVoucherDetail(w http.ResponseWriter, r *http.Request, 
 			LineNo    int     `json:"line_no"`
 			SKU       string  `json:"sku"`
 			ItemName  string  `json:"item_name"`
+			HSNCode   string  `json:"hsn_code"`
 			Boxes     int     `json:"boxes"`
 			LoosePcs  int     `json:"loose_pcs"`
 			FreeBoxes int     `json:"free_boxes"`
@@ -117,7 +125,7 @@ func (s *Server) handleGetVoucherDetail(w http.ResponseWriter, r *http.Request, 
 		}
 		var lines []lineDTO
 		lRows, err := tx.Query(r.Context(), `
-			SELECT vl.line_no, si.sku, si.name, vl.boxes, vl.loose_pcs, vl.free_boxes,
+			SELECT vl.line_no, si.sku, si.name, COALESCE(si.hsn_code,''), vl.boxes, vl.loose_pcs, vl.free_boxes,
 			       vl.unit_rate, vl.gst_rate, vl.cgst_amount, vl.sgst_amount, vl.igst_amount,
 			       COALESCE(vl.scheme_hint,''), vl.line_total
 			FROM voucher_lines vl
@@ -129,7 +137,7 @@ func (s *Server) handleGetVoucherDetail(w http.ResponseWriter, r *http.Request, 
 			defer lRows.Close()
 			for lRows.Next() {
 				var l lineDTO
-				if lRows.Scan(&l.LineNo, &l.SKU, &l.ItemName, &l.Boxes, &l.LoosePcs, &l.FreeBoxes,
+				if lRows.Scan(&l.LineNo, &l.SKU, &l.ItemName, &l.HSNCode, &l.Boxes, &l.LoosePcs, &l.FreeBoxes,
 					&l.UnitRate, &l.GSTRate, &l.CGST, &l.SGST, &l.IGST, &l.Scheme, &l.LineTotal) == nil {
 					lines = append(lines, l)
 				}
@@ -179,6 +187,18 @@ func (s *Server) handleGetVoucherDetail(w http.ResponseWriter, r *http.Request, 
 			"party_city":         partyCity,
 			"party_area":         partyArea,
 			"party_phone":        partyPhone,
+			"party_address_line1": partyAddr1,
+			"party_address_line2": partyAddr2,
+			"party_pincode":       partyPin,
+			"party_state_code":    partyState,
+			"party_pan":           partyPAN,
+			"delivery_date":       delivDate,
+			"delivery_note":       delivNote,
+			"customer_po":         custPO,
+			"instrument_no":       instNo,
+			"instrument_date":     instDate,
+			"bank_name":           bankName,
+			"payment_ref":         payRef,
 			"gross_amount":       gross,
 			"tax_amount":        tax,
 			"net_amount":        net,

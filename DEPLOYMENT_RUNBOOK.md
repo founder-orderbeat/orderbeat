@@ -142,6 +142,13 @@ Migration 026 adds `companies.is_demo`. The demo is a sample distributor (worksp
 - **What the demo refuses:** adding or changing users, revoking devices, licences, passkeys, Tally add-on settings, history import, photo and file uploads. Demo phone numbers (`+91-00000-…`) never get an SMS. Nothing reaches Tally (no connector is linked). The demo has 200 AI credits, refilled by each reset.
 - **To switch it off:** `UPDATE companies SET is_demo = FALSE WHERE workspace_code = 'DEMO';` as the owner. The page then says the demo is not open and the nightly rebuild stops. Delete the company to remove the data.
 
+### Customer, item, order and payment fields (migration 027)
+Migration 027 adds columns only (no new tables), so it needs no RLS block: customer address lines, PIN, contact person, second phone, email, PAN and GST registration type (filled in from the GSTIN for existing customers); item MRP, barcode, brand and reorder level; order deliver-by date, note and customer PO; payment cheque number, date, bank and UPI/NEFT reference. `upgrade-server.sh` applies it like any other.
+
+What reaches Tally: the customer's address, PIN, email, contact, PAN and registration type go to the ledger; order and payment details go in the voucher narration. Both the LAN agent and the TDL add-on send them. The add-on needs version **13.29.0**: build the TCP from `tdl/orderbeat_sync.tdl` and upload it in Super-Admin OTA. Older add-ons keep working but skip the new ledger fields and the narration. MRP, cost, barcode, brand and reorder level stay in OrderBeat.
+
+The API now checks GST input: GSTIN shape and that its first two digits match the customer's state, PAN, PIN, HSN (4, 6 or 8 digits), GST rate 0–40%. A new customer with no state takes it from the GSTIN, else from the business's own state (it used to be fixed to Karnataka). An item sent with GST 0% stays 0% (it used to become 18%) and goes to Tally as Exempt.
+
 ## End-to-end tests
 `./scripts/e2e.sh` builds a throwaway database (`orderbeat_e2e`) and runs the real API and Tally connector against it, with a fake Tally in the tests. `./scripts/e2e.sh --browser` adds the web app in Chromium (desktop and phone size). On GitHub the `e2e` job runs this on every push to main; its reports are kept as the `e2e-reports` artifact.
 

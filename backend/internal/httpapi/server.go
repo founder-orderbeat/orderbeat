@@ -629,6 +629,15 @@ func (s *Server) handleListParties(w http.ResponseWriter, r *http.Request, claim
 		OwnerGroup     string   `json:"owner_group"`
 		CreditHold     bool     `json:"credit_hold"`
 		CreditHoldNote string   `json:"credit_hold_note"`
+		AddressLine1   string   `json:"address_line1"`
+		AddressLine2   string   `json:"address_line2"`
+		Pincode        string   `json:"pincode"`
+		ContactPerson  string   `json:"contact_person"`
+		AltPhone       string   `json:"alt_phone"`
+		Email          string   `json:"email"`
+		PAN            string   `json:"pan"`
+		RegType        string   `json:"gst_registration_type"`
+		CreditDays     int      `json:"credit_days"`
 	}
 	items := make([]partyDTO, 0)
 	var total int
@@ -636,16 +645,20 @@ func (s *Server) handleListParties(w http.ResponseWriter, r *http.Request, claim
 		if err := tx.QueryRow(r.Context(), `
 			SELECT count(*)
 			FROM parties
-			WHERE ($1 = '' OR LOWER(name) LIKE '%' || LOWER($1) || '%' OR LOWER(party_code) LIKE '%' || LOWER($1) || '%' OR LOWER(city_name) LIKE '%' || LOWER($1) || '%')
+			WHERE ($1 = '' OR LOWER(name) LIKE '%' || LOWER($1) || '%' OR LOWER(party_code) LIKE '%' || LOWER($1) || '%' OR LOWER(city_name) LIKE '%' || LOWER($1) || '%'
+			       OR COALESCE(phone,'') LIKE '%' || $1 || '%' OR COALESCE(pincode,'') = $1 OR UPPER(COALESCE(gstin,'')) = UPPER($1))
 		`, searchQ).Scan(&total); err != nil {
 			return err
 		}
 		rows, err := tx.Query(r.Context(), `
 			SELECT id::text, party_code, name, city_name, area_name, credit_limit, open_due, days_since_order, geo_lat, geo_lng, geo_radius_m,
 			       tally_status, COALESCE(tally_error,''), COALESCE(phone,''), COALESCE(gstin,''), state_code,
-			       COALESCE(price_list,''), COALESCE(shop_type,''), COALESCE(owner_group,''), credit_hold, COALESCE(credit_hold_note,'')
+			       COALESCE(price_list,''), COALESCE(shop_type,''), COALESCE(owner_group,''), credit_hold, COALESCE(credit_hold_note,''),
+			       COALESCE(address_line1,''), COALESCE(address_line2,''), COALESCE(pincode,''), COALESCE(contact_person,''),
+			       COALESCE(alt_phone,''), COALESCE(email,''), COALESCE(pan,''), COALESCE(gst_registration_type,''), credit_days
 			FROM parties
-			WHERE ($1 = '' OR LOWER(name) LIKE '%' || LOWER($1) || '%' OR LOWER(party_code) LIKE '%' || LOWER($1) || '%' OR LOWER(city_name) LIKE '%' || LOWER($1) || '%')
+			WHERE ($1 = '' OR LOWER(name) LIKE '%' || LOWER($1) || '%' OR LOWER(party_code) LIKE '%' || LOWER($1) || '%' OR LOWER(city_name) LIKE '%' || LOWER($1) || '%'
+			       OR COALESCE(phone,'') LIKE '%' || $1 || '%' OR COALESCE(pincode,'') = $1 OR UPPER(COALESCE(gstin,'')) = UPPER($1))
 			ORDER BY name ASC
 			LIMIT $2 OFFSET $3
 		`, searchQ, limit, offset)
@@ -655,7 +668,8 @@ func (s *Server) handleListParties(w http.ResponseWriter, r *http.Request, claim
 		defer rows.Close()
 		for rows.Next() {
 			var p partyDTO
-			if err := rows.Scan(&p.ID, &p.PartyCode, &p.Name, &p.CityName, &p.AreaName, &p.CreditLimit, &p.OpenDue, &p.DaysSinceOrder, &p.GeoLat, &p.GeoLng, &p.GeoRadiusM, &p.TallyStatus, &p.TallyError, &p.Phone, &p.GSTIN, &p.StateCode, &p.PriceList, &p.ShopType, &p.OwnerGroup, &p.CreditHold, &p.CreditHoldNote); err != nil {
+			if err := rows.Scan(&p.ID, &p.PartyCode, &p.Name, &p.CityName, &p.AreaName, &p.CreditLimit, &p.OpenDue, &p.DaysSinceOrder, &p.GeoLat, &p.GeoLng, &p.GeoRadiusM, &p.TallyStatus, &p.TallyError, &p.Phone, &p.GSTIN, &p.StateCode, &p.PriceList, &p.ShopType, &p.OwnerGroup, &p.CreditHold, &p.CreditHoldNote,
+				&p.AddressLine1, &p.AddressLine2, &p.Pincode, &p.ContactPerson, &p.AltPhone, &p.Email, &p.PAN, &p.RegType, &p.CreditDays); err != nil {
 				return err
 			}
 			items = append(items, p)
@@ -683,8 +697,14 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, claims 
 		TallyStatus   string  `json:"tally_status"`
 		TallyError    string  `json:"tally_error,omitempty"`
 		HSNCode       string  `json:"hsn_code"`
+		MRP           *float64 `json:"mrp"`
+		CostRate      *float64 `json:"cost_rate,omitempty"` // office only
+		Barcode       string   `json:"barcode"`
+		Brand         string   `json:"brand"`
+		ReorderLevel  *float64 `json:"reorder_level"`
 		itemUnitsView
 	}
+	seeCost := claims.Role == RoleAdmin || claims.Role == RoleAccountant || claims.Role == RoleSalesMgr
 	items := make([]itemDTO, 0)
 	var total int
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
@@ -692,7 +712,8 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, claims 
 		// so short names and typos match (roadmap item 15).
 		rows, err := tx.Query(r.Context(), `
 			SELECT si.id::text, si.sku, si.name, si.stock_group, si.gst_rate, si.box_qty, si.wholesale_rate,
-			       si.tally_status, COALESCE(si.tally_error,''), COALESCE(si.hsn_code,''), `+itemUnitColumnsSQL+`
+			       si.tally_status, COALESCE(si.tally_error,''), COALESCE(si.hsn_code,''),
+			       si.mrp::float8, si.cost_rate::float8, COALESCE(si.barcode,''), COALESCE(si.brand,''), si.reorder_level::float8, `+itemUnitColumnsSQL+`
 			FROM stock_items si ORDER BY si.name ASC
 		`)
 		if err != nil {
@@ -702,9 +723,13 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, claims 
 		for rows.Next() {
 			var it itemDTO
 			var su scannedItemUnits
-			if err := rows.Scan(append([]any{&it.ID, &it.SKU, &it.Name, &it.StockGroup, &it.GSTRate, &it.BoxQty, &it.WholesaleRate, &it.TallyStatus, &it.TallyError, &it.HSNCode}, su.dest()...)...); err != nil {
+			if err := rows.Scan(append([]any{&it.ID, &it.SKU, &it.Name, &it.StockGroup, &it.GSTRate, &it.BoxQty, &it.WholesaleRate, &it.TallyStatus, &it.TallyError, &it.HSNCode,
+				&it.MRP, &it.CostRate, &it.Barcode, &it.Brand, &it.ReorderLevel}, su.dest()...)...); err != nil {
 				rows.Close()
 				return err
+			}
+			if !seeCost {
+				it.CostRate = nil
 			}
 			it.itemUnitsView = su.view(it.BoxQty)
 			all = append(all, it)
@@ -712,6 +737,16 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, claims 
 		rows.Close()
 		if err := rows.Err(); err != nil {
 			return err
+		}
+		// A scanned barcode finds its one item.
+		if searchQ != "" && reBarcode.MatchString(searchQ) {
+			for _, it := range all {
+				if it.Barcode == searchQ {
+					all = []itemDTO{it}
+					searchQ = ""
+					break
+				}
+			}
 		}
 		if searchQ != "" {
 			aliases, err := itemAliasNames(r.Context(), tx)
@@ -721,7 +756,7 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, claims 
 			docs := make([]search.Doc, len(all))
 			byID := map[string]itemDTO{}
 			for i, it := range all {
-				docs[i] = search.Doc{ID: it.ID, Names: append([]string{it.Name, it.SKU, it.StockGroup}, aliases[it.SKU]...)}
+				docs[i] = search.Doc{ID: it.ID, Names: append([]string{it.Name, it.SKU, it.StockGroup, it.Brand}, aliases[it.SKU]...)}
 				byID[it.ID] = it
 			}
 			ranked := search.Rank(searchQ, docs, 0)

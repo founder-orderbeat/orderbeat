@@ -36,6 +36,15 @@ export interface Party {
   owner_group?: string;
   credit_hold?: boolean;
   credit_hold_note?: string;
+  address_line1?: string;
+  address_line2?: string;
+  pincode?: string;
+  contact_person?: string;
+  alt_phone?: string;
+  email?: string;
+  pan?: string;
+  gst_registration_type?: "REGULAR" | "COMPOSITION" | "UNREGISTERED" | "";
+  credit_days?: number;
   tally_status?: TallyStatus;
   tally_error?: string;
 }
@@ -56,6 +65,12 @@ export interface StockItem {
   sale_unit?: string;
   units?: { name: string; factor: number }[];
   hsn_code?: string;
+  mrp?: number | null;
+  /** Sent only to the office. */
+  cost_rate?: number | null;
+  barcode?: string;
+  brand?: string;
+  reorder_level?: number | null;
   tally_status?: TallyStatus;
   tally_error?: string;
 }
@@ -99,6 +114,18 @@ export interface VoucherDetail extends Voucher {
   party_city?: string;
   party_area?: string;
   party_phone?: string;
+  party_address_line1?: string;
+  party_address_line2?: string;
+  party_pincode?: string;
+  party_state_code?: string;
+  party_pan?: string;
+  delivery_date?: string;
+  delivery_note?: string;
+  customer_po?: string;
+  instrument_no?: string;
+  instrument_date?: string;
+  bank_name?: string;
+  payment_ref?: string;
   gross_amount: number;
   tax_amount: number;
   source_prompt: string;
@@ -109,6 +136,7 @@ export interface VoucherDetail extends Voucher {
     line_no: number;
     sku: string;
     item_name: string;
+    hsn_code?: string;
     boxes: number;
     loose_pcs: number;
     free_boxes: number;

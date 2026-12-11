@@ -6,6 +6,11 @@ import { apiFetch, fmtINR, Party, StockBatch, StockItem, TallyStatus, Voucher } 
 import { unitInfoOf } from "@/lib/units";
 import { OrderForm } from "@/components/ops/OrderForm";
 import { useAuth } from "@/lib/auth-context";
+import { CustomerForm } from "@/components/ops/CustomerForm";
+import { ItemForm } from "@/components/ops/ItemForm";
+import { PaymentForm } from "@/components/ops/PaymentForm";
+import { GST_RATES, GST_STATES, REG_TYPES, check, code, digits, stateName } from "@/lib/gst";
+import { Field, FieldSection, SelectField } from "@/components/ui/Field";
 
 interface Props {
   token: string;
@@ -61,6 +66,8 @@ export function DirectoryTab({
   const role = useAuth().session?.role || "";
   const canOrder = ["ADMIN", "SALES_MGR", "ACCOUNTANT", "FIELD_REP"].includes(role);
   const canCollect = canOrder || role === "DELIVERY_EXEC";
+  // Money, tax and credit terms are the office's to change (the API agrees).
+  const office = ["ADMIN", "SALES_MGR", "ACCOUNTANT"].includes(role);
   const [search, setSearch] = useState("");
   const [detail, setDetail] = useState<{ title: string; rows: [string, string][]; edit?: EditSpec } | null>(null);
   const [editValues, setEditValues] = useState<Record<string, string>>({});
@@ -76,6 +83,7 @@ export function DirectoryTab({
     for (const f of spec.fields) {
       const v = editValues[f.key] ?? "";
       if (v === f.value) continue;
+      if (f.numeric && v.trim() === "") continue; // a blank number keeps the saved value
       body[f.key] = f.numeric ? Number(v) : v;
     }
     // A credit hold is on while it has a note (item 37).
@@ -108,29 +116,14 @@ export function DirectoryTab({
   }, []);
 
   const [showReceiptForm, setShowReceiptForm] = useState(false);
-  const [rcpPartyId, setRcpPartyId] = useState(parties[0]?.id || "");
-  const [rcpAmt, setRcpAmt] = useState(10000);
-  const [rcpMode, setRcpMode] = useState("UPI");
-  const [rcpAgst, setRcpAgst] = useState("ON_ACCOUNT");
-
-  useEffect(() => {
-    if (!rcpPartyId && parties[0]?.id) setRcpPartyId(parties[0].id);
-  }, [rcpPartyId, parties]);
-
-
-
   const [showPartyForm, setShowPartyForm] = useState(false);
-  const [newPartyName, setNewPartyName] = useState("");
-  const [newPartyCity, setNewPartyCity] = useState("");
-  const [newPartyArea, setNewPartyArea] = useState("Indiranagar East");
-  const [newPartyGstin, setNewPartyGstin] = useState("");
-  const [newPartyCredit, setNewPartyCredit] = useState(50000);
-
   const [showItemForm, setShowItemForm] = useState(false);
-  const [newItemName, setNewItemName] = useState("");
-  const [newItemGroup, setNewItemGroup] = useState("Beverages");
-  const [newItemRate, setNewItemRate] = useState(1500);
-  const [newItemBoxes, setNewItemBoxes] = useState(40);
+  /** Closes a new-record form and reloads the lists. */
+  const formDone = (close: (v: boolean) => void) => (msg: string) => {
+    onToast(msg);
+    close(false);
+    onRefresh();
+  };
 
   const ordersList = vouchers.filter((v) => v.voucher_type === "SALES_ORDER");
   const invoicesList = vouchers.filter((v) => v.voucher_type === "SALES_INVOICE");
@@ -155,29 +148,6 @@ export function DirectoryTab({
   };
 
 
-  async function submitReceipt(e: React.FormEvent) {
-    e.preventDefault();
-    try {
-      const res = await apiFetch<{ voucher_number: string }>(
-        "/v1/receipts",
-        {
-          method: "POST",
-          body: JSON.stringify({
-            party_id: rcpPartyId || parties[0]?.id,
-            amount: Number(rcpAmt),
-            payment_mode: rcpMode,
-            agst_ref_number: rcpAgst,
-          }),
-        },
-        token
-      );
-      onToast(`Posted receipt ${res.voucher_number} (${rcpAgst})`);
-      setShowReceiptForm(false);
-      onRefresh();
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : "Receipt failed");
-    }
-  }
 
   /** Item 32: cancel an order that has not reached Tally yet. */
   async function cancelOrder(id: string, num: string) {
@@ -203,56 +173,7 @@ export function DirectoryTab({
     }
   }
 
-  async function submitParty(e: React.FormEvent) {
-    e.preventDefault();
-    try {
-      const res = await apiFetch<{ party_code: string; name: string }>(
-        "/v1/parties",
-        {
-          method: "POST",
-          body: JSON.stringify({
-            name: newPartyName,
-            city_name: newPartyCity,
-            area_name: newPartyArea,
-            gstin: newPartyGstin,
-            credit_limit: Number(newPartyCredit),
-          }),
-        },
-        token
-      );
-      onToast(`Registered ${res.name} (${res.party_code}).`);
-      setNewPartyName("");
-      setShowPartyForm(false);
-      onRefresh();
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : "Party creation failed");
-    }
-  }
 
-  async function submitItem(e: React.FormEvent) {
-    e.preventDefault();
-    try {
-      const res = await apiFetch<{ sku: string; name: string }>(
-        "/v1/items",
-        {
-          method: "POST",
-          body: JSON.stringify({
-            name: newItemName,
-            stock_group: newItemGroup,
-            wholesale_rate: Number(newItemRate),
-            opening_boxes: Number(newItemBoxes),
-          }),
-        },
-        token
-      );
-      onToast(`Created item ${res.name} (${res.sku}).`);
-      setNewItemName("");
-      setShowItemForm(false);
-      onRefresh();
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : "Item creation failed");
-    }
-  }
 
   async function actVoucher(id: string, action: "approve" | "hold") {
     try {
@@ -347,24 +268,9 @@ export function DirectoryTab({
         </div>
       </div>
 
-      {showPartyForm && (
-        <form onSubmit={submitParty} className="grid gap-2 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-6">
-          <input value={newPartyName} onChange={(e) => setNewPartyName(e.target.value)} placeholder="Shop Name *" required className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs sm:col-span-2" />
-          <input value={newPartyCity} onChange={(e) => setNewPartyCity(e.target.value)} placeholder="City" className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs" />
-          <input value={newPartyArea} onChange={(e) => setNewPartyArea(e.target.value)} placeholder="Area" className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs" />
-          <input value={newPartyGstin} onChange={(e) => setNewPartyGstin(e.target.value)} placeholder="GSTIN" className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs" />
-          <button type="submit" className="btn-primary rounded-lg px-3 py-1.5 text-xs">Save Customer</button>
-        </form>
-      )}
+      {showPartyForm && <CustomerForm token={token} onCancel={() => setShowPartyForm(false)} onDone={formDone(setShowPartyForm)} />}
 
-      {showItemForm && (
-        <form onSubmit={submitItem} className="grid gap-2 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-5">
-          <input value={newItemName} onChange={(e) => setNewItemName(e.target.value)} placeholder="Item Name *" required className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs sm:col-span-2" />
-          <input value={newItemGroup} onChange={(e) => setNewItemGroup(e.target.value)} placeholder="Group" className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs" />
-          <input type="number" value={newItemRate} onChange={(e) => setNewItemRate(Number(e.target.value))} placeholder="Rate" className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs" />
-          <button type="submit" className="btn-primary rounded-lg px-3 py-1.5 text-xs">Save Stock Item</button>
-        </form>
-      )}
+      {showItemForm && <ItemForm token={token} onCancel={() => setShowItemForm(false)} onDone={formDone(setShowItemForm)} />}
 
       {showOrderForm && (
         <OrderForm
@@ -379,28 +285,14 @@ export function DirectoryTab({
       )}
 
       {showReceiptForm && (
-        <form onSubmit={submitReceipt} className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-5">
-          <select value={rcpPartyId || parties[0]?.id || ""} onChange={(e) => setRcpPartyId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
-            {parties.map((p) => (
-              <option key={p.id} value={p.id}>{p.name}</option>
-            ))}
-          </select>
-          <input type="number" value={rcpAmt} onChange={(e) => setRcpAmt(Number(e.target.value))} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs" />
-          <select value={rcpMode} onChange={(e) => setRcpMode(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
-            <option value="UPI">UPI</option>
-            <option value="CASH">CASH</option>
-            <option value="NEFT">NEFT</option>
-          </select>
-          <input value={rcpAgst} onChange={(e) => setRcpAgst(e.target.value)} placeholder="Pays off invoice no." className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs" />
-          <button type="submit" className="btn-primary rounded-lg px-3 py-1.5 text-xs">Post Receipt &amp; Knock Off</button>
-        </form>
+        <PaymentForm token={token} parties={parties} onCancel={() => setShowReceiptForm(false)} onDone={formDone(setShowReceiptForm)} />
       )}
 
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder={subTab === "parties" ? "Search customers by name, code or area" : subTab === "items" ? "Search items by name or SKU" : "Search by customer or order number"}
+          placeholder={subTab === "parties" ? "Search by name, area, phone, PIN or GSTIN" : subTab === "items" ? "Search by name, SKU, brand or barcode" : "Search by customer or order number"}
           aria-label="Search"
           type="search"
           className="min-w-[200px] max-w-md flex-1 rounded-lg border bg-white"
@@ -530,7 +422,7 @@ export function DirectoryTab({
                 <tr><td colSpan={6} className="px-3 py-6 text-center text-slate-500">{loadFailed ? "Could not load this list. Use Retry above." : "No customers yet. Add one with New customer, or connect Tally to bring in your ledgers."}</td></tr>
               )}
               {parties
-                .filter((p) => !q || p.name.toLowerCase().includes(q) || p.area_name.toLowerCase().includes(q))
+                .filter((p) => !q || [p.name, p.area_name, p.city_name, p.party_code, p.phone, p.pincode, p.gstin].some((x) => (x || "").toLowerCase().includes(q)))
                 .map((p) => (
                   <tr
                     key={p.id}
@@ -538,7 +430,10 @@ export function DirectoryTab({
                       setDetail({
                         title: `${p.name} (${p.party_code})`,
                         rows: [
-                          ["Territory", `${p.city_name} · ${p.area_name}`],
+                          ["Address", [p.address_line1, p.address_line2, p.area_name, p.city_name, p.pincode].filter(Boolean).join(", ") || "—"],
+                          ["Contact", [p.contact_person, p.phone, p.alt_phone, p.email].filter(Boolean).join(" · ") || "—"],
+                          ["GST", p.gstin ? `${p.gstin} (${(p.gst_registration_type || "REGULAR").toLowerCase()})` : `Unregistered · ${stateName(p.state_code)}`],
+                          ["Credit days", p.credit_days != null ? `${p.credit_days} days` : "—"],
                           ["Open Receivables", fmtINR(p.open_due)],
                           ["Credit Limit", fmtINR(p.credit_limit)],
                           ["Days Since Last Order", `${p.days_since_order}d`],
@@ -546,22 +441,7 @@ export function DirectoryTab({
                           ["Tally", tallyStatusText(p.tally_status, p.tally_error)],
                           ["Credit hold", p.credit_hold ? `Yes${p.credit_hold_note ? ` (${p.credit_hold_note})` : ""}` : "No"],
                         ],
-                        edit: {
-                          kind: "parties",
-                          id: p.id,
-                          fields: [
-                            { key: "name", label: "Name", value: p.name },
-                            { key: "phone", label: "Phone", value: p.phone || "" },
-                            { key: "gstin", label: "GSTIN", value: p.gstin || "" },
-                            { key: "credit_limit", label: "Credit limit", value: String(p.credit_limit), numeric: true },
-                            { key: "city_name", label: "City (OrderBeat only)", value: p.city_name },
-                            { key: "area_name", label: "Area / beat (OrderBeat only)", value: p.area_name },
-                            { key: "price_list", label: "Price list (OrderBeat only)", value: p.price_list || "" },
-                            { key: "shop_type", label: "Shop type (OrderBeat only)", value: p.shop_type || "" },
-                            { key: "owner_group", label: "Owner group (linked shops share credit)", value: p.owner_group || "" },
-                            { key: "credit_hold_note", label: "Credit hold note", value: p.credit_hold_note || "" },
-                          ],
-                        },
+                        edit: { kind: "parties", id: p.id, fields: partyEditFields(p, office) },
                       })
                     }
                     className="cursor-pointer hover:bg-slate-50"
@@ -597,7 +477,7 @@ export function DirectoryTab({
                 {items.length === 0 && (
                   <tr><td colSpan={4} className="px-3 py-6 text-center text-slate-500">{loadFailed ? "Could not load this list. Use Retry above." : "No items yet. Add one with New item, or connect Tally to bring in your stock items."}</td></tr>
                 )}
-                {items.filter((it) => !q || it.name.toLowerCase().includes(q) || it.sku.toLowerCase().includes(q)).map((it) => (
+                {items.filter((it) => !q || [it.name, it.sku, it.brand, it.barcode].some((x) => (x || "").toLowerCase().includes(q))).map((it) => (
                   <tr
                     key={it.id}
                     onClick={() =>
@@ -605,22 +485,16 @@ export function DirectoryTab({
                         title: `${it.name} (${it.sku})`,
                         rows: [
                           ["Stock Group", it.stock_group],
-                          ["GST Rate", `${it.gst_rate}%`],
+                          ["GST Rate", `${it.gst_rate}%${it.gst_rate === 0 ? " (exempt)" : ""}`],
+                          ["HSN", it.hsn_code || "—"],
+                          ["Brand", it.brand || "—"],
+                          ["MRP", it.mrp != null ? fmtINR(it.mrp) : "—"],
+                          ["Barcode", it.barcode || "—"],
                           ["Units", describeUnits(it)],
                           ["Wholesale Rate", fmtINR(it.wholesale_rate)],
                           ["Tally", tallyStatusText(it.tally_status, it.tally_error)],
                         ],
-                        edit: {
-                          kind: "items",
-                          id: it.id,
-                          fields: [
-                            { key: "name", label: "Name", value: it.name },
-                            { key: "stock_group", label: "Stock group", value: it.stock_group },
-                            { key: "hsn_code", label: "HSN", value: it.hsn_code || "" },
-                            { key: "gst_rate", label: "GST %", value: String(it.gst_rate), numeric: true },
-                            { key: "wholesale_rate", label: `Rate per ${unitInfoOf(it).rateUnit}`, value: String(it.wholesale_rate), numeric: true },
-                          ],
-                        },
+                        edit: { kind: "items", id: it.id, fields: itemEditFields(it) },
                       })
                     }
                     className="cursor-pointer hover:bg-slate-50"
@@ -663,7 +537,7 @@ export function DirectoryTab({
 
       {detail && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl">
+          <div role="dialog" aria-modal="true" aria-label={detail.title} className={`max-h-[90vh] w-full overflow-y-auto rounded-2xl bg-white p-5 shadow-xl ${detail.edit ? "max-w-2xl" : "max-w-md"}`}>
             <div className="mb-3 flex items-center justify-between">
               <strong className="text-sm text-brand-navy">{detail.title}</strong>
               <button onClick={() => setDetail(null)} className="rounded p-1 hover:bg-slate-100">
@@ -672,42 +546,69 @@ export function DirectoryTab({
             </div>
             <div className="space-y-2 text-xs">
               {detail.rows.map(([k, v]) => (
-                <div key={k} className="flex justify-between border-b border-slate-100 pb-1.5">
-                  <span className="text-slate-500">{k}</span>
-                  <span className="font-mono font-semibold text-brand-navy">{v}</span>
+                <div key={k} className="flex justify-between gap-4 border-b border-slate-100 pb-1.5">
+                  <span className="shrink-0 text-slate-500">{k}</span>
+                  <span className="text-right font-medium text-slate-900">{v}</span>
                 </div>
               ))}
             </div>
-            {detail.edit && (
-              <form
-                className="mt-4 space-y-2 border-t border-slate-200 pt-3 text-xs"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void saveEdit();
-                }}
-              >
-                <div className="font-semibold text-slate-600">Edit</div>
-                {detail.edit.fields.map((f) => (
-                  <label key={f.key} className="flex items-center justify-between gap-3">
-                    <span className="text-slate-500">{f.label}</span>
-                    <input
-                      type={f.numeric ? "number" : "text"}
-                      step="any"
-                      value={editValues[f.key] ?? ""}
-                      onChange={(e) => setEditValues((v) => ({ ...v, [f.key]: e.target.value }))}
-                      className="w-48 rounded-lg border border-slate-300 px-2 py-1"
-                    />
-                  </label>
-                ))}
-                <p className="text-xs text-slate-500">
-                  Changes to name, phone, GSTIN, credit limit, group, HSN, GST and rate are sent to Tally on the next sync.
-                  If Tally changed the same money or tax field meanwhile, it waits in the Sync Center for a decision.
-                </p>
-                <button type="submit" className="btn-primary rounded-lg px-3 py-1.5">
-                  Save
-                </button>
-              </form>
-            )}
+            {detail.edit && (() => {
+              const fields = detail.edit.fields;
+              const errs = Object.fromEntries(fields.map((f) => [f.key, f.check ? f.check(editValues[f.key] ?? "", editValues) : ""]));
+              const changed = fields.some((f) => (editValues[f.key] ?? "") !== f.value);
+              const groups = Array.from(new Set(fields.map((f) => f.group || "")));
+              return (
+                <form
+                  noValidate
+                  className="mt-4 space-y-4 border-t border-slate-200 pt-4"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (Object.values(errs).some(Boolean)) return;
+                    void saveEdit();
+                  }}
+                >
+                  {groups.map((g) => (
+                    <FieldSection key={g} title={g || "Edit"} cols={2}>
+                      {fields
+                        .filter((f) => (f.group || "") === g)
+                        .map((f) => {
+                          const val = editValues[f.key] ?? "";
+                          const setVal = (x: string) => setEditValues((v) => ({ ...v, [f.key]: f.tidy ? f.tidy(x) : x }));
+                          // Show an error once the value differs from what was saved.
+                          const err = val !== f.value ? errs[f.key] : "";
+                          return f.type === "select" ? (
+                            <SelectField key={f.key} label={f.label} value={val} onChange={setVal} options={f.options || []} hint={err || f.hint} />
+                          ) : (
+                            <Field
+                              key={f.key}
+                              label={f.label}
+                              type={f.type === "tel" || f.type === "email" ? f.type : "text"}
+                              inputMode={f.inputMode}
+                              value={val}
+                              onChange={setVal}
+                              error={err}
+                              hint={f.hint}
+                              spellCheck={f.tidy ? false : undefined}
+                            />
+                          );
+                        })}
+                    </FieldSection>
+                  ))}
+                  <p className="text-xs text-slate-500">
+                    Name, phone, address, GST, PAN, credit limit, group, HSN and rate go to Tally on the next sync. If Tally changed the same
+                    money or tax field meanwhile, it waits in the Sync Center for a decision.
+                  </p>
+                  <div className="flex justify-end gap-2">
+                    <button type="button" onClick={() => setDetail(null)} className="btn-secondary rounded-lg px-3 py-2 text-sm">
+                      Cancel
+                    </button>
+                    <button type="submit" disabled={!changed} className="btn-primary rounded-lg px-4 py-2 text-sm">
+                      Save changes
+                    </button>
+                  </div>
+                </form>
+              );
+            })()}
           </div>
         </div>
       )}
@@ -722,10 +623,82 @@ function describeUnits(it: StockItem): string {
   return big.length ? big.map((u) => `1 ${u.name} = ${u.factor} ${info.baseUnit}`).join(" · ") : info.baseUnit;
 }
 
+interface EditField {
+  key: string;
+  label: string;
+  value: string;
+  numeric?: boolean;
+  /** Heading the field is shown under. */
+  group?: string;
+  type?: "text" | "tel" | "email" | "select";
+  options?: [string, string][];
+  inputMode?: React.HTMLAttributes<HTMLInputElement>["inputMode"];
+  /** Tidies what is typed (upper case, digits only). */
+  tidy?: (v: string) => string;
+  /** Returns an error message for the value, given all the values. */
+  check?: (v: string, all: Record<string, string>) => string;
+  hint?: string;
+}
+
 interface EditSpec {
   kind: "parties" | "items";
   id: string;
-  fields: { key: string; label: string; value: string; numeric?: boolean }[];
+  fields: EditField[];
+}
+
+const money = (v: string) => v.replace(/[^0-9.]/g, "");
+
+/** Edit fields for a customer; office-only ones are left out for others. */
+function partyEditFields(p: Party, office: boolean): EditField[] {
+  const shop = "Shop and contact", addr = "Address", tax = "GST and credit", ob = "OrderBeat only";
+  const f: (EditField & { officeOnly?: boolean })[] = [
+    { group: shop, key: "name", label: "Shop name", value: p.name, check: (v) => (v.trim() ? "" : "Enter the shop name") },
+    { group: shop, key: "contact_person", label: "Contact person", value: p.contact_person || "" },
+    { group: shop, key: "phone", label: "Mobile", value: p.phone || "", type: "tel", inputMode: "tel", check: check.phone },
+    { group: shop, key: "alt_phone", label: "Second phone", value: p.alt_phone || "", type: "tel", inputMode: "tel", check: check.phone },
+    { group: shop, key: "email", label: "Email", value: p.email || "", type: "email", inputMode: "email", check: check.email },
+    { group: addr, key: "address_line1", label: "Address line 1", value: p.address_line1 || "" },
+    { group: addr, key: "address_line2", label: "Address line 2", value: p.address_line2 || "" },
+    { group: addr, key: "area_name", label: "Area / beat", value: p.area_name },
+    { group: addr, key: "city_name", label: "City", value: p.city_name },
+    { group: addr, key: "pincode", label: "PIN code", value: p.pincode || "", inputMode: "numeric", tidy: (v) => digits(v).slice(0, 6), check: check.pincode },
+    { group: addr, key: "state_code", label: "State", value: p.state_code || "", type: "select", options: GST_STATES.map(([c, n]) => [c, `${n} (${c})`]), officeOnly: true, hint: "Decides CGST + SGST or IGST" },
+    { group: tax, key: "gstin", label: "GSTIN", value: p.gstin || "", tidy: (v) => code(v).slice(0, 15), check: (v, all) => check.gstin(v, all.state_code), officeOnly: true },
+    { group: tax, key: "gst_registration_type", label: "GST registration", value: p.gst_registration_type || (p.gstin ? "REGULAR" : "UNREGISTERED"), type: "select", options: REG_TYPES, officeOnly: true,
+      check: (v, all) => (v !== "UNREGISTERED" && !all.gstin ? "Needs a GSTIN" : v === "UNREGISTERED" && all.gstin ? "A shop with a GSTIN is registered" : "") },
+    { group: tax, key: "pan", label: "PAN", value: p.pan || "", tidy: (v) => code(v).slice(0, 10), check: check.pan, officeOnly: true },
+    { group: tax, key: "credit_limit", label: "Credit limit (₹)", value: String(p.credit_limit), numeric: true, inputMode: "decimal", tidy: money, officeOnly: true },
+    { group: tax, key: "credit_days", label: "Credit days", value: String(p.credit_days ?? ""), numeric: true, inputMode: "numeric", tidy: (v) => digits(v).slice(0, 3), officeOnly: true },
+    { group: tax, key: "credit_hold_note", label: "Credit hold note", value: p.credit_hold_note || "", officeOnly: true, hint: "A note puts the shop on hold" },
+    { group: ob, key: "price_list", label: "Price list", value: p.price_list || "", officeOnly: true },
+    { group: ob, key: "shop_type", label: "Shop type", value: p.shop_type || "" },
+    { group: ob, key: "owner_group", label: "Owner group", value: p.owner_group || "", officeOnly: true, hint: "Linked shops share one credit limit" },
+  ];
+  return f.filter((x) => office || !x.officeOnly);
+}
+
+/** Edit fields for an item; cost only when the list sent it (office). */
+function itemEditFields(it: StockItem): EditField[] {
+  const item = "Item", gst = "GST", price = "Price and stock";
+  const rates: [string, string][] = GST_RATES.map((r) => [String(r), r === 0 ? "0% (exempt)" : `${r}%`]);
+  if (!GST_RATES.includes(it.gst_rate)) rates.push([String(it.gst_rate), `${it.gst_rate}%`]);
+  const unit = unitInfoOf(it).rateUnit;
+  const f: EditField[] = [
+    { group: item, key: "name", label: "Item name", value: it.name, check: (v) => (v.trim() ? "" : "Enter the item name") },
+    { group: item, key: "stock_group", label: "Stock group", value: it.stock_group },
+    { group: item, key: "brand", label: "Brand", value: it.brand || "" },
+    { group: item, key: "barcode", label: "Barcode", value: it.barcode || "", inputMode: "numeric", tidy: (v) => digits(v).slice(0, 14), check: check.barcode },
+    { group: gst, key: "hsn_code", label: "HSN code", value: it.hsn_code || "", inputMode: "numeric", tidy: (v) => digits(v).slice(0, 8), check: check.hsn },
+    { group: gst, key: "gst_rate", label: "GST rate", value: String(it.gst_rate), numeric: true, type: "select", options: rates },
+    { group: price, key: "wholesale_rate", label: `Rate per ${unit} (₹)`, value: String(it.wholesale_rate), numeric: true, inputMode: "decimal", tidy: money,
+      check: (v) => (Number(v) > 0 ? "" : "Enter the rate") },
+    { group: price, key: "mrp", label: "MRP per piece (₹)", value: it.mrp != null ? String(it.mrp) : "", numeric: true, inputMode: "decimal", tidy: money },
+    { group: price, key: "reorder_level", label: `Reorder below (${unit})`, value: it.reorder_level != null ? String(it.reorder_level) : "", numeric: true, inputMode: "decimal", tidy: money },
+  ];
+  if (it.cost_rate !== undefined) {
+    f.push({ group: price, key: "cost_rate", label: `Cost per ${unit} (₹)`, value: it.cost_rate != null ? String(it.cost_rate) : "", numeric: true, inputMode: "decimal", tidy: money });
+  }
+  return f;
 }
 
 function tallyStatusText(status?: TallyStatus, error?: string): string {

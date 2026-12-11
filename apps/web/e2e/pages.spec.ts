@@ -84,3 +84,23 @@ test("the public demo page lists people", async ({ page }) => {
   await page.goto("/sandbox");
   await expect(page.getByText(/Sandbox|demo/i).first()).toBeVisible();
 });
+
+test("new customer form: labels, GSTIN fills the state, errors next to the field", async ({ page }) => {
+  await useSession(page, "ADMIN");
+  const problems = watch(page);
+  await page.goto("/ops/customers");
+  await page.waitForLoadState("networkidle");
+  await page.getByRole("button", { name: /New customer/ }).click();
+  await page.getByLabel("PIN code").fill("4110");
+  await page.getByLabel("GSTIN").fill("27abcde1234f1z5");
+  await expect(page.getByLabel("State")).toHaveValue("27");
+  await expect(page.getByLabel("PAN")).toHaveValue("ABCDE1234F");
+  await page.getByRole("button", { name: "Save customer" }).click();
+  await expect(page.getByText("Enter the shop name")).toBeVisible();
+  await expect(page.getByText("PIN code is 6 digits")).toBeVisible();
+  await page.getByLabel(/Shop name/).fill("Browser Store " + Date.now());
+  await page.getByLabel("PIN code").fill("411038");
+  await page.getByRole("button", { name: "Save customer" }).click();
+  await expect(page.getByText(/^Added Browser Store/)).toBeVisible();
+  expect(problems).toEqual([]);
+});

@@ -403,7 +403,7 @@ func BuildImportVoucherXML(v OutboxVoucher, companyName string, mappings ...map[
           <VOUCHER REMOTEID="%s" VCHTYPE="%s" ACTION="Create">
             <DATE>%s</DATE>
             <VOUCHERNUMBER>%s</VOUCHERNUMBER>
-            <PARTYLEDGERNAME>%s</PARTYLEDGERNAME>
+            <PARTYLEDGERNAME>%s</PARTYLEDGERNAME>%s
             <AMOUNT>%.2f</AMOUNT>%s
           </VOUCHER>
         </TALLYMESSAGE>
@@ -417,6 +417,7 @@ func BuildImportVoucherXML(v OutboxVoucher, companyName string, mappings ...map[
 		html.EscapeString(vDate),
 		html.EscapeString(v.VoucherNumber),
 		html.EscapeString(v.PartyName),
+		narrationXML(v.Narration),
 		v.NetAmount,
 		extraXML.String(),
 	)
@@ -446,4 +447,13 @@ func ParseTallyImportResponse(raw []byte, fallbackTxnID string, fallbackAlterID 
 		alterID = fallbackAlterID
 	}
 	return remoteID, alterID, "", nil
+}
+
+// narrationXML is the voucher's NARRATION element, or nothing when there is no note.
+func narrationXML(n string) string {
+	n = strings.TrimSpace(n)
+	if n == "" {
+		return ""
+	}
+	return "\n            <NARRATION>" + html.EscapeString(n) + "</NARRATION>"
 }
