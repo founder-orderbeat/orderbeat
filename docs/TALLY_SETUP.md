@@ -62,7 +62,7 @@ here too no IP address, port or router setting is needed on the Tally side.
    selected TDL files on startup** to Yes and give the file's full path, such
    as `C:\OrderBeat\orderbeat_sync.tdl`. Tally shows whether it loaded; errors
    are also written to `tdlerror.log` in Tally's folder.
-3. Open the company. Gateway of Tally > OrderBeat > OrderBeat Settings (Alt+S):
+3. Open the company. Gateway of Tally > OrderBeat > OrderBeat Settings:
 
    | Field | Value |
    |---|---|

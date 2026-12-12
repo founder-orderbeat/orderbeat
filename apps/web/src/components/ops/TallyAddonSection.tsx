@@ -166,7 +166,7 @@ export function TallyAddonSection({ token, workspaceCode, onToast }: { token: st
         <div className="rounded-xl bg-slate-50 p-3 text-xs text-slate-600">
           <p className="mb-1 font-semibold text-slate-700">To connect a Tally company</p>
           <p>
-            In Tally: Gateway of Tally → OrderBeat → OrderBeat Settings (Alt+S), and enter
+            In Tally: Gateway of Tally → OrderBeat → OrderBeat Settings, and enter
           </p>
           <ul className="mt-1 list-disc pl-5">
             <li>

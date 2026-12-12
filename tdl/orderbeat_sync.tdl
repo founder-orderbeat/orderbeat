@@ -23,7 +23,7 @@
 ;; ============================================================================
 
 [System: Formula]
-    OBTDLVersion : "13.31.0"
+    OBTDLVersion : "13.31.1"
 
 ;; ----------------------------------------------------------------------------
 ;; Company-level settings stored in Tally (entered once per company)
@@ -1462,7 +1462,19 @@
 ;; Gateway of Tally -> OrderBeat: status, Sync Now, settings
 ;; ----------------------------------------------------------------------------
 [#Menu: Gateway of Tally]
-    Add : Item : Before : @@locQuit : "OrderBeat" : Display : OrderBeat Sync Report
+    Add : Item : Before : @@locQuit : "OrderBeat" : Menu : OrderBeat Menu
+
+;; Settings have their own menu item: the buttons on the status screen are
+;; easy to miss, and a real TallyPrime did not open them from Alt+S.
+[Menu: OrderBeat Menu]
+    Title : "OrderBeat"
+    Item  : "Sync Status"        : Display : OrderBeat Sync Report
+    Item  : "OrderBeat Settings" : Alter   : OrderBeat Config Report
+    Item  : "Sync Now"           : Call    : OrderBeatMenuSyncNow
+    Item  : "Check for Updates"  : Call    : OrderBeatManualCheck
+
+[Function: OrderBeatMenuSyncNow]
+    01 : Call : OrderBeatRunSync : "MANUAL"
 
 [Report: OrderBeat Sync Report]
     Title   : "OrderBeat Sync"
@@ -1596,7 +1608,7 @@
     Local  : Field : Medium Prompt : Set as : "Workspace code :"
 
 [Field: OB Val WSCode]
-    Set as : If $$IsEmpty:@@OBWSCodeValue Then "Not set" Else @@OBWSCodeValue
+    Set as : If $$IsEmpty:@@OBWSCodeValue Then "Not set: Gateway of Tally > OrderBeat > OrderBeat Settings" Else @@OBWSCodeValue
 
 ;; ----------------------------------------------------------------------------
 ;; Voucher screen: show the OrderBeat reference (read-only)

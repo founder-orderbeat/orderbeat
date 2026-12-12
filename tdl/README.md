@@ -43,7 +43,7 @@ Every *N* minutes (set in OrderBeat; default 5), or on **Sync Now**:
 
 1. In OrderBeat, create an agent token (**Admin → Companies & FY → Generate Agent Key**).
    **Sync Center → Tally add-on** shows the OrderBeat URL to use.
-2. In Tally: **Gateway of Tally → OrderBeat → OrderBeat Settings** (Alt+S): enter the URL,
+2. In Tally: **Gateway of Tally → OrderBeat → OrderBeat Settings**: enter the URL,
    the workspace code (the one used to sign in to OrderBeat) and the token.
 3. Press **Sync Now** (Alt+O). After that it runs by itself.
 
