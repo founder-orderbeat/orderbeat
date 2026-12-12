@@ -160,7 +160,7 @@ func BuildSalesVoucherXML(v OutboxVoucher, companyName string, lm map[string]str
                 <AMOUNT>%.2f</AMOUNT>
               </ACCOUNTINGALLOCATIONS.LIST>
             </ALLINVENTORYENTRIES.LIST>`,
-			esc(l.ItemName), goodsIn, esc(rate), esc(actual), esc(billed), sign*taxable, batchesXML(v, l, actual, billed, sign, taxable), esc(sales), goodsIn, sign*taxable)
+			esc(l.ItemName), goodsIn, esc(rate), esc(actual), esc(billed), sign*taxable, batchesXML(v, l, actual, billed, sign, taxable), esc(ledgerFor(lm, "sales_ledger", l.GSTRate, sales)), goodsIn, sign*taxable)
 	}
 	w(`
             <LEDGERENTRIES.LIST>
@@ -172,18 +172,19 @@ func BuildSalesVoucherXML(v OutboxVoucher, companyName string, lm map[string]str
 	for _, t := range []struct {
 		key, ledger string
 		amount      float64
+		line        func(OutboxLine) float64
 	}{
-		{"cgst_ledger", "Output CGST", v.CGSTTotal},
-		{"sgst_ledger", "Output SGST", v.SGSTTotal},
-		{"igst_ledger", "Output IGST", v.IGSTTotal},
+		{"cgst_ledger", "Output CGST", v.CGSTTotal, func(l OutboxLine) float64 { return l.CGSTAmount }},
+		{"sgst_ledger", "Output SGST", v.SGSTTotal, func(l OutboxLine) float64 { return l.SGSTAmount }},
+		{"igst_ledger", "Output IGST", v.IGSTTotal, func(l OutboxLine) float64 { return l.IGSTAmount }},
 	} {
-		if t.amount > 0 {
+		for _, p := range splitByRate(lm, t.key, t.ledger, t.amount, v.Lines, t.line) {
 			w(`
             <LEDGERENTRIES.LIST>
               <LEDGERNAME>%s</LEDGERNAME>
               <ISDEEMEDPOSITIVE>%s</ISDEEMEDPOSITIVE>
               <AMOUNT>%.2f</AMOUNT>
-            </LEDGERENTRIES.LIST>`, esc(resolveLedgerMapping(lm, t.key, t.ledger)), goodsIn, sign*t.amount)
+            </LEDGERENTRIES.LIST>`, esc(p.ledger), goodsIn, sign*p.amount)
 		}
 	}
 	b.WriteString(`

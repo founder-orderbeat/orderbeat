@@ -64,6 +64,7 @@ type Line struct {
 	Boxes         int     `json:"boxes"`
 	FreeBoxes     int     `json:"free_boxes"`
 	UnitRate      float64 `json:"unit_rate"`
+	GSTRate       float64 `json:"gst_rate"`
 	CGSTAmount    float64 `json:"cgst_amount"`
 	SGSTAmount    float64 `json:"sgst_amount"`
 	IGSTAmount    float64 `json:"igst_amount"`
@@ -398,6 +399,9 @@ func Build(o Outbox, st Settings, now time.Time) Plan {
 			}
 			lo := LineOut{LineNo: i + 1, Item: l.ItemName, ActualQty: actual, BilledQty: billed, RateText: rt, Amount: round2(sign * taxable),
 				DeemedPositive: goodsIn, SalesLedger: salesLedger, OrderNo: v.OrderNumber}
+			if invoice {
+				lo.SalesLedger = ledgerFor(o.LedgerMappings, "sales_ledger", l.GSTRate, salesLedger)
+			}
 			if v.OrderNumber != "" {
 				lo.OrderDue = TallyDate(due)
 			}
@@ -487,16 +491,23 @@ func ledgerEntries(v Voucher, kind string, invoice bool, lm map[string]string) [
 	}
 	add(v.PartyName, -sign*v.NetAmount, sign > 0, true, ref)
 	if !invoice {
-		add(mapping(lm, "sales_ledger", "Sales - GST"), taxable, false, false, "")
+		lineTaxable := func(l Line) float64 { return l.LineTotal - (l.CGSTAmount + l.SGSTAmount + l.IGSTAmount) }
+		for _, p := range splitByRate(lm, "sales_ledger", "Sales - GST", taxable, v.Lines, lineTaxable) {
+			add(p.ledger, p.amount, false, false, "")
+		}
 	}
-	if v.CGSTTotal > 0 {
-		add(mapping(lm, "cgst_ledger", "Output CGST"), sign*v.CGSTTotal, sign < 0, false, "")
-	}
-	if v.SGSTTotal > 0 {
-		add(mapping(lm, "sgst_ledger", "Output SGST"), sign*v.SGSTTotal, sign < 0, false, "")
-	}
-	if v.IGSTTotal > 0 {
-		add(mapping(lm, "igst_ledger", "Output IGST"), sign*v.IGSTTotal, sign < 0, false, "")
+	for _, t := range []struct {
+		key, ledger string
+		total       float64
+		line        func(Line) float64
+	}{
+		{"cgst_ledger", "Output CGST", v.CGSTTotal, func(l Line) float64 { return l.CGSTAmount }},
+		{"sgst_ledger", "Output SGST", v.SGSTTotal, func(l Line) float64 { return l.SGSTAmount }},
+		{"igst_ledger", "Output IGST", v.IGSTTotal, func(l Line) float64 { return l.IGSTAmount }},
+	} {
+		for _, p := range splitByRate(lm, t.key, t.ledger, t.total, v.Lines, t.line) {
+			add(p.ledger, sign*p.amount, sign < 0, false, "")
+		}
 	}
 	return out
 }

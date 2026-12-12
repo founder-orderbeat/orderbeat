@@ -109,3 +109,33 @@ func TestMastersAsTallyPrimeKeepsThem(t *testing.T) {
 		}
 	}
 }
+
+// A 5% and an 18% item on one invoice: each line's sales and each tax go to
+// the ledgers kept for its rate; a rate with none uses the general ledger.
+func TestLedgersPerGSTRate(t *testing.T) {
+	v := testInvoice()
+	v.NetAmount, v.GrossAmount, v.CGSTTotal, v.SGSTTotal = 223.01, 200, 11.51, 11.5
+	v.Lines = []OutboxLine{
+		{ItemName: "Rice", GSTRate: 5, LineTotal: 105.01, CGSTAmount: 2.51, SGSTAmount: 2.5, TallyQty: "1 Bag", TallyBilled: "1 Bag", TallyRate: 100, TallyRateUnit: "Bag"},
+		{ItemName: "Soap", GSTRate: 18, LineTotal: 118, CGSTAmount: 9, SGSTAmount: 9, TallyQty: "1 Box", TallyBilled: "1 Box", TallyRate: 100, TallyRateUnit: "Box"},
+	}
+	lm := map[string]string{"sales_ledger": "Sales A/c", "sales_ledger_5": "Sales @5%", "cgst_ledger": "OUTPUT CGST 9%", "sgst_ledger": "OUTPUT SGST 9%",
+		"cgst_ledger_5": "OUTPUT CGST 2.5%", "sgst_ledger_5": "OUTPUT SGST 2.5%"}
+	x := BuildImportVoucherXML(v, "Acme", lm)
+	for _, want := range []string{"<LEDGERNAME>Sales @5%</LEDGERNAME>", "<LEDGERNAME>Sales A/c</LEDGERNAME>",
+		"<LEDGERNAME>OUTPUT CGST 2.5%</LEDGERNAME>\n              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>\n              <AMOUNT>2.51</AMOUNT>",
+		"<LEDGERNAME>OUTPUT SGST 2.5%</LEDGERNAME>\n              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>\n              <AMOUNT>2.50</AMOUNT>",
+		"<LEDGERNAME>OUTPUT CGST 9%</LEDGERNAME>\n              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>\n              <AMOUNT>9.00</AMOUNT>"} {
+		if !strings.Contains(x, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	// No per-rate ledgers: one entry per tax, for the voucher's total.
+	y := BuildImportVoucherXML(v, "Acme", map[string]string{"cgst_ledger": "CGST"})
+	if strings.Count(y, "<LEDGERNAME>CGST</LEDGERNAME>") != 1 || !strings.Contains(y, "<LEDGERNAME>CGST</LEDGERNAME>\n              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>\n              <AMOUNT>11.51</AMOUNT>") {
+		t.Errorf("one CGST entry of 11.51 expected:\n%s", y)
+	}
+	if rateKey(0.25) != "0.25" || rateKey(12) != "12" {
+		t.Errorf("rate keys: %s %s", rateKey(0.25), rateKey(12))
+	}
+}

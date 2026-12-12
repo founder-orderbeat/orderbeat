@@ -667,6 +667,7 @@ func pullTallyDeltas(cfg Config, watermarks map[string]int64, alterID *int64, ma
 		return
 	}
 	pullFigures(cfg, syncCfg)
+	pullAccountLedgers(cfg)
 }
 
 func main() {

@@ -130,3 +130,23 @@ func TestBuildInvoices(t *testing.T) {
 		t.Errorf("credit note's customer entry: %+v", l)
 	}
 }
+
+func TestLedgersPerGSTRate(t *testing.T) {
+	lm := map[string]string{"sales_ledger": "Sales A/c", "sales_ledger_5": "Sales @5%", "cgst_ledger": "CGST 9%", "cgst_ledger_5": "CGST 2.5%", "sgst_ledger": "SGST 9%"}
+	lines := []Line{
+		{ItemName: "Rice", GSTRate: 5, LineTotal: 105, CGSTAmount: 2.5, SGSTAmount: 2.5, TallyQty: "1 Bag", TallyBilled: "1 Bag", TallyRate: 100, TallyRateUnit: "Bag"},
+		{ItemName: "Soap", GSTRate: 18, LineTotal: 118, CGSTAmount: 9, SGSTAmount: 9, TallyQty: "1 Box", TallyBilled: "1 Box", TallyRate: 100, TallyRateUnit: "Box"},
+	}
+	o := Outbox{LedgerMappings: lm, Items: []Voucher{{AppSyncTxnID: "O", VoucherType: "SALES_ORDER", VoucherNumber: "SO-1", VoucherDate: "2026-12-01", PartyName: "Sharma",
+		GrossAmount: 200, NetAmount: 223, CGSTTotal: 11.5, SGSTTotal: 11.5, Lines: lines}}}
+	got := map[string]float64{}
+	for _, l := range Build(o, Settings{}, time.Now()).Ledgers["O"] {
+		got[l.Ledger] = l.Amount
+	}
+	want := map[string]float64{"Sharma": -223, "Sales @5%": 100, "Sales A/c": 100, "CGST 2.5%": 2.5, "CGST 9%": 9, "SGST 9%": 11.5}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s: got %v, want %v (all: %v)", k, got[k], v, got)
+		}
+	}
+}

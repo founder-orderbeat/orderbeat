@@ -7,6 +7,7 @@ import { LoadErrorBanner } from "@/components/LoadErrorBanner";
 import { Section } from "@/components/field/common";
 import { Field } from "@/components/ui/Field";
 import { EinvoiceSettingsSection } from "@/components/ops/EinvoiceSettingsSection";
+import { LedgerMapSection } from "@/components/ops/LedgerMapSection";
 import { useAuth } from "@/lib/auth-context";
 import { apiFetch } from "@/lib/api";
 import type { Invoicing } from "@/lib/invoicing";
@@ -122,6 +123,7 @@ export default function InvoicingPage() {
           <button type="submit" disabled={busy} className="btn-primary h-10 rounded-lg px-5 text-sm">{busy ? "Saving…" : "Save"}</button>
         </form>
       )}
+      {data && token && <LedgerMapSection token={token} />}
       {data?.place === "ORDERBEAT" && token && <EinvoiceSettingsSection token={token} />}
     </AppShell>
   );
