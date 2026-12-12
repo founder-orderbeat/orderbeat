@@ -75,6 +75,34 @@ here too no IP address, port or router setting is needed on the Tally side.
 4. Press Sync Now (Alt+O). After that it runs by itself every few minutes;
    how often, and what it sends, is set in OrderBeat.
 
+## Other tools connected to Tally
+
+Another program or add-on that syncs with Tally can usually run next to
+OrderBeat: both are clients of Tally, which serves them one request at a time.
+Not yet tried with a particular other tool, so ask what else connects to the
+customer's Tally when onboarding, and which voucher types it writes to.
+
+- **Port 9000** is Tally's, and any number of programs can call it. Nothing to change.
+- **Vouchers.** OrderBeat knows its own by its own ID and number, so it never
+  mistakes another tool's for its own. Orders or invoices another tool puts in
+  Tally are read into OrderBeat like any made in Tally.
+- **Give OrderBeat its own voucher types** (the ones on its Invoices page). Two
+  tools numbering by hand in one type can take each other's numbers, and Tally
+  refuses the duplicate.
+- **Rules another add-on adds**, such as a field that must be filled before a
+  voucher is saved, make Tally refuse OrderBeat's vouchers. Sync then stops with
+  Tally's reason under Tally sync (see below); OrderBeat must be changed to
+  fill that field in.
+- **The same customer or voucher changed by both tools:** the last change wins
+  in Tally. Where OrderBeat sees a clash it lists it under Tally sync to resolve,
+  rather than overwrite.
+- **Speed.** Two tools reading a lot at once, especially during OrderBeat's
+  first full read, can slow Tally for a few minutes. If it keeps happening, set
+  `FIGURES_INTERVAL` (such as `15m`) for the connector.
+
+If the other tool writes vouchers, send one test order through OrderBeat
+before going live and check it in Tally.
+
 ## When something goes wrong
 
 Both show in OrderBeat under **Tally sync**.
