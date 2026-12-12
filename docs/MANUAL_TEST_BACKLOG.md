@@ -336,7 +336,9 @@ Web
 - [x] A cash receipt sent into Bhavya Enterprises (OB-TEST-RCPT-1, safe to delete) against bill OB-TEST-INV-1. It was first saved as a Sales voucher: Tally ignores the VCHTYPE attribute and needs VOUCHERTYPENAME, now sent. Re-sent with the same id, it became a Receipt; read back correctly
 - [ ] In Tally, test limited's bill OB-TEST-INV-1 shows as settled (not readable over XML)
 - [ ] A bank or UPI receipt (needs the bank ledger mapped; this company's is "Bank Account")
-- [ ] Credit notes sent to Tally
+- [x] A credit note sent into Bhavya Enterprises ("Sales Return" type, safe to delete) taking back 1 Box of OB-TEST-INV-1: accepted first time, 1 Box back into batch Aug2/26, ₹118 credited against the invoice's bill, sales and both taxes reversed; read back correctly
+- [ ] Tally gave the credit note its own number (6) instead of OB-TEST-CN-1, although "Sales Return" is set to no numbering, the same as "Sales Invoice", which kept ours. Find out why in Tally (Alter Voucher Type, Sales Return, numbering) before credit notes go live: the number is the legal one
+- [ ] OrderBeat warns when Tally saves an invoice or credit note under a different number (not built)
 
 ## Checked on a real TallyPrime with a full company (13 Dec 2026, read only)
 - [x] 129 ledgers (83 customers, 37 with GSTIN), 1,728 items, 13 units, 24 orders, 80 sales, 248 receipts, 2 sales returns: all read without errors
