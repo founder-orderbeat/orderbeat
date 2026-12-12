@@ -337,4 +337,5 @@ Web
 - [x] Items kept without a unit ("Not Applicable") now sync with no unit
 - [x] Find fields looks at customers only, and skips opening balances, tax rates and other set-up
 - [x] Batches: 1,711 items kept by batch take about a minute to read in full, so each cycle reads only items whose stock changed plus 60 others in turn (at most 400)
-- [ ] An order with GST sent into a company that has tax ledgers
+- [x] An order with GST sent into Bhavya Enterprises (order 41, reference OB-TEST-GST-1, safe to delete): accepted first time, with CGST and SGST on their ledgers, place of supply, godown and order number; read back correctly
+- [ ] Invoices, receipts and credit notes sent to Tally
