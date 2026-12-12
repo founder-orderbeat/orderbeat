@@ -76,6 +76,9 @@ func checkOrderFieldSync(ctx context.Context, tx pgx.Tx, fields []orderField) er
 		if !reTallyName.MatchString(f.TallyName) {
 			return inputError{f.Label + ": enter the field's name in Tally: letters, numbers, spaces and _ only"}
 		}
+		if addon && f.AppliesTo == "INVOICE" {
+			return inputError{"the Tally add-on cannot read or write " + f.Label + " on invoices yet; this needs the LAN connector"}
+		}
 		if addon && f.writes() {
 			return inputError{"the Tally add-on can only read " + f.Label + " from Tally: choose From Tally, or use the LAN connector"}
 		}
@@ -187,30 +190,44 @@ func (f orderField) fromTally(v string) (string, bool) {
 	return v, err == nil && v != ""
 }
 
-// applyTallyOrderFields stores the values Tally has on an order. Those of an
-// invoice belong to the order it bills.
+// applyTallyOrderFields stores the values Tally has on an order or invoice.
+// An invoice's order fields belong to the order it bills; its invoice fields
+// stay on the invoice.
 func applyTallyOrderFields(ctx context.Context, tx pgx.Tx, voucherID string, sent map[string]any) error {
 	all, err := loadOrderFields(ctx, tx)
 	if err != nil {
 		return err
 	}
-	keep := map[string]string{}
+	order, invoice := map[string]string{}, map[string]string{}
 	for _, f := range all {
 		raw, ok := sent[f.ID]
 		if !ok || !f.reads() || f.archived {
 			continue
 		}
 		if v, ok := f.fromTally(fmt.Sprint(raw)); ok {
-			keep[f.ID] = v
+			if f.on("INVOICE") {
+				invoice[f.ID] = v
+			} else {
+				order[f.ID] = v
+			}
 		}
 	}
-	if len(keep) == 0 {
-		return nil
+	if len(order) > 0 {
+		raw, _ := json.Marshal(order)
+		if _, err := tx.Exec(ctx, `
+			UPDATE vouchers SET extra_fields = extra_fields || $2::jsonb
+			WHERE id = (SELECT CASE WHEN voucher_type = 'SALES_INVOICE' THEN COALESCE(order_id, id) ELSE id END FROM vouchers WHERE id::text = $1)
+		`, voucherID, string(raw)); err != nil {
+			return err
+		}
 	}
-	raw, _ := json.Marshal(keep)
-	_, err = tx.Exec(ctx, `
-		UPDATE vouchers SET extra_fields = extra_fields || $2::jsonb
-		WHERE id = (SELECT CASE WHEN voucher_type = 'SALES_INVOICE' THEN COALESCE(order_id, id) ELSE id END FROM vouchers WHERE id::text = $1)
-	`, voucherID, string(raw))
-	return err
+	if len(invoice) > 0 {
+		raw, _ := json.Marshal(invoice)
+		if _, err := tx.Exec(ctx, `
+			UPDATE vouchers SET extra_fields = extra_fields || $2::jsonb WHERE id::text = $1 AND voucher_type = 'SALES_INVOICE'
+		`, voucherID, string(raw)); err != nil {
+			return err
+		}
+	}
+	return nil
 }

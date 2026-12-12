@@ -65,6 +65,7 @@ TallyPrime yet; see [MANUAL_TEST_BACKLOG.md](MANUAL_TEST_BACKLOG.md).
 - [x] Find fields also lists Tally's own fields (connector); they are read only
 - [x] Types (text, number, date, yes/no, list) and required for a company's own customer and item fields
 - [x] Order fields on each line of an order, and on payments; a line's value can send the order for approval
+- [x] Invoice fields (migration 037), such as LR number: filled in when making the invoice, printed with the order's fields, kept in Tally through the connector
 
 ### Order fields
 - [x] A company's own fields on orders: text, number, date, yes/no or a list; required; hidden from salespeople; printed

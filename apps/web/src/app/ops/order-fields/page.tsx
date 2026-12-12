@@ -81,7 +81,7 @@ export default function OrderFieldsPage() {
     ]);
 
   return (
-    <AppShell title="Order fields" subtitle="Extra details to fill in on orders, their items, and payments">
+    <AppShell title="Order fields" subtitle="Extra details to fill in on orders, their items, invoices and payments">
       <LoadErrorBanner message={loadError} onRetry={() => void load()} />
       <div aria-live="polite">
         {message && (
@@ -100,8 +100,8 @@ export default function OrderFieldsPage() {
                   label="Filled in on"
                   value={f.applies_to || "ORDER"}
                   disabled={Boolean(f.id)}
-                  options={[["ORDER", "The whole order"], ["LINE", "Each item in the order"], ["PAYMENT", "Payments"]]}
-                  onChange={(v) => set(f.key, { applies_to: v as Draft["applies_to"], ...(v === "PAYMENT" ? { rule_op: "" } : {}), ...(v !== "ORDER" ? { tally_mode: "OFF" } : {}) })}
+                  options={[["ORDER", "The whole order"], ["LINE", "Each item in the order"], ["INVOICE", "Invoices"], ["PAYMENT", "Payments"]]}
+                  onChange={(v) => set(f.key, { applies_to: v as Draft["applies_to"], ...(v === "PAYMENT" || v === "INVOICE" ? { rule_op: "" } : {}), ...(v === "LINE" || v === "PAYMENT" ? { tally_mode: "OFF" } : {}) })}
                   hint={f.id ? "Fixed once saved" : undefined}
                 />
                 {f.kind === "LIST" && <Field label="Choices" className="sm:col-span-2" value={f.optionText} onChange={(v) => set(f.key, { optionText: v })} hint="Separate them with commas" />}
@@ -111,7 +111,7 @@ export default function OrderFieldsPage() {
                 <label className="flex items-center gap-2"><input type="checkbox" checked={f.office_only} onChange={(e) => set(f.key, { office_only: e.target.checked })} /> Hide from salespeople</label>
                 <label className="flex items-center gap-2"><input type="checkbox" checked={f.on_print} onChange={(e) => set(f.key, { on_print: e.target.checked })} /> Print it</label>
               </div>
-              {f.applies_to !== "PAYMENT" && <div className="grid items-end gap-4 sm:grid-cols-3">
+              {f.applies_to !== "PAYMENT" && f.applies_to !== "INVOICE" && <div className="grid items-end gap-4 sm:grid-cols-3">
                 <SelectField
                   label="Hold the order back?"
                   value={f.rule_op}
@@ -121,7 +121,7 @@ export default function OrderFieldsPage() {
                 {f.rule_op && <Field label="Value" value={f.rule_value} maxLength={60} required onChange={(v) => set(f.key, { rule_value: v })} hint={f.kind === "YESNO" ? "Yes or No" : f.kind === "DATE" ? "Like 2026-12-31" : undefined} />}
                 {f.rule_op && <SelectField label="Then" value={f.rule_action} options={[["APPROVAL", "Send for approval"], ["BLOCK", "Do not allow it"]]} onChange={(v) => set(f.key, { rule_action: v })} />}
               </div>}
-              {(f.applies_to || "ORDER") === "ORDER" && <div className="grid items-end gap-4 sm:grid-cols-3">
+              {["ORDER", "INVOICE"].includes(f.applies_to || "ORDER") && <div className="grid items-end gap-4 sm:grid-cols-3">
                 <SelectField
                   label="Keep in Tally too?"
                   value={f.tally_mode}

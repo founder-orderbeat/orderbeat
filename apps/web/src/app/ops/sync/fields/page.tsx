@@ -168,7 +168,7 @@ export default function TallyFieldsPage() {
             }
           >
             <p className="text-xs text-slate-600">
-              This page is for customers and items. Fields on orders, and so on their invoices, are set up under{" "}
+              This page is for customers and items. Fields on orders, their items, invoices and payments are set up under{" "}
               <Link href="/ops/order-fields" className="font-semibold text-brand-navy underline">Order fields</Link>, which can read them from Tally too.
             </p>
             {data.found_at && !data.finding && (

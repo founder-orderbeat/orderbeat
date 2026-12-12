@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { apiFetch, fmtINR, LineBatch, VoucherDetail } from "@/lib/api";
 import { SidePanel, PanelForm } from "@/components/ui/SidePanel";
+import type { OrderField } from "@/lib/orderFields";
+import { OrderFieldInput, fieldsOn } from "@/components/ops/OrderFieldInput";
 
 /** Makes an invoice for an order: everything still unbilled, or part of it. */
 export function BillPanel({ token, orderId, office, onClose, onDone }: {
@@ -21,6 +23,8 @@ export function BillPanel({ token, orderId, office, onClose, onDone }: {
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [extra, setExtra] = useState<OrderField[]>([]);
+  const [values, setValues] = useState<Record<string, string>>({});
   // Pressing twice, or again after a lost reply, gives the same invoice.
   const requestId = useRef(`${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`);
 
@@ -37,6 +41,7 @@ export function BillPanel({ token, orderId, office, onClose, onDone }: {
     apiFetch<{ lines: { line_no: number; batches: LineBatch[] }[] }>(`/v1/vouchers/${orderId}/batches`, {}, token)
       .then((r) => setStock(Object.fromEntries(r.lines.map((l) => [l.line_no, l.batches]))))
       .catch(() => {});
+    apiFetch<{ fields: OrderField[] }>("/v1/order-fields", {}, token).then((r) => setExtra(fieldsOn(r.fields, "INVOICE"))).catch(() => {});
   }, [orderId, token]);
 
   const batchKey = (b: LineBatch) => `${b.godown}|${b.batch}`;
@@ -78,6 +83,7 @@ export function BillPanel({ token, orderId, office, onClose, onDone }: {
               lines: part || Object.keys(picks).length > 0 ? lines.filter((l) => amount(l) > 0).map((l) => ({ line_no: l.line_no, qty: amount(l), batches: chosen(l.line_no) })) : [],
               close_rest: part && closeRest,
               not_billed_in_tally: checked,
+              fields: extra.length ? values : undefined,
             },
             (r) => `Invoice ${r.invoice_number} made · ${fmtINR(r.net_amount)}`
           );
@@ -164,6 +170,13 @@ export function BillPanel({ token, orderId, office, onClose, onDone }: {
             </li>
           ))}
         </ul>
+        {lines.length > 0 && extra.length > 0 && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {extra.map((f) => (
+              <OrderFieldInput key={f.id} f={f} value={values[f.id] || ""} onChange={(v) => setValues((x) => ({ ...x, [f.id]: v }))} />
+            ))}
+          </div>
+        )}
         {part && (
           <label className="flex items-center gap-2 text-sm text-slate-700">
             <input type="checkbox" checked={closeRest} onChange={(e) => setCloseRest(e.target.checked)} />

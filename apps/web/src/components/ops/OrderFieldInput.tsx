@@ -24,4 +24,4 @@ export function OrderFieldInput({ f, label, value, onChange, className }: { f: O
 }
 
 /** Fields filled in on kind: ORDER, LINE or PAYMENT. */
-export const fieldsOn = (all: OrderField[], kind: "ORDER" | "LINE" | "PAYMENT") => all.filter((f) => (f.applies_to || "ORDER") === kind);
+export const fieldsOn = (all: OrderField[], kind: OrderField["applies_to"]) => all.filter((f) => (f.applies_to || "ORDER") === kind);

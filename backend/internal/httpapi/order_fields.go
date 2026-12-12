@@ -36,9 +36,9 @@ type orderField struct {
 	RuleAction string   `json:"rule_action"` // APPROVAL | BLOCK
 	TallyName  string   `json:"tally_name"`
 	TallyMode  string   `json:"tally_mode"` // OFF | FROM_TALLY | TO_TALLY | BOTH
-	// Where it is filled in: ORDER (default), LINE (each order line) or
-	// PAYMENT. Fixed once made. Only order fields sync with Tally, and only
-	// order and line fields have rules.
+	// Where it is filled in: ORDER (default), LINE (each order line), PAYMENT
+	// or INVOICE. Fixed once made. Only order and invoice fields sync with
+	// Tally, and only order and line fields have rules.
 	AppliesTo string `json:"applies_to"`
 	archived  bool
 }
@@ -332,15 +332,15 @@ func checkOrderFields(fields []orderField) string {
 		switch f.AppliesTo {
 		case "":
 			f.AppliesTo = "ORDER"
-		case "ORDER", "LINE", "PAYMENT":
+		case "ORDER", "LINE", "PAYMENT", "INVOICE":
 		default:
 			return f.Label + ": choose where it is filled in"
 		}
-		if f.AppliesTo == "PAYMENT" && f.RuleOp != "" {
-			return f.Label + ": payments have no rules"
+		if (f.AppliesTo == "PAYMENT" || f.AppliesTo == "INVOICE") && f.RuleOp != "" {
+			return f.Label + ": only orders are held back by a field"
 		}
-		if f.AppliesTo != "ORDER" && f.TallyMode != "" && f.TallyMode != "OFF" {
-			return f.Label + ": only fields on the whole order are kept in Tally"
+		if (f.AppliesTo == "LINE" || f.AppliesTo == "PAYMENT") && f.TallyMode != "" && f.TallyMode != "OFF" {
+			return f.Label + ": only fields on orders and invoices are kept in Tally"
 		}
 		if f.RuleAction == "" {
 			f.RuleAction = "APPROVAL"

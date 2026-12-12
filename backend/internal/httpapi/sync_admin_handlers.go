@@ -389,7 +389,7 @@ func (s *Server) handleOutboxPending(w http.ResponseWriter, r *http.Request) {
 			       COALESCE(v.customer_po,''), COALESCE(v.delivery_date::text,''), COALESCE(v.delivery_note,''),
 			       COALESCE(v.instrument_no,''), COALESCE(v.instrument_date::text,''), COALESCE(v.bank_name,''), COALESCE(v.payment_ref,''),
 			       COALESCE(o.voucher_number,''), COALESCE(o.voucher_date::text,''), COALESCE(p.gstin,''), COALESCE(p.state_code,''), COALESCE(p.gst_registration_type,''),
-			       CASE WHEN v.voucher_type = 'SALES_INVOICE' THEN COALESCE(bo.extra_fields, v.extra_fields) ELSE v.extra_fields END
+			       CASE WHEN v.voucher_type = 'SALES_INVOICE' THEN COALESCE(bo.extra_fields, '{}'::jsonb) || v.extra_fields ELSE v.extra_fields END
 			FROM vouchers v
 			LEFT JOIN parties p ON p.id = v.party_id
 			LEFT JOIN vouchers o ON o.id = v.order_id AND o.sync_status <> 'LOCAL_ONLY'

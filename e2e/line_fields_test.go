@@ -78,3 +78,41 @@ func TestLineAndPaymentFields(t *testing.T) {
 		t.Errorf("payment fields shown: %s (%v)", f, r)
 	}
 }
+
+// TestInvoiceFields: fields filled in on the invoice itself, shown with the order's.
+func TestInvoiceFields(t *testing.T) {
+	tn := w.A
+	admin, rep := tn.admin(), tn.Users["FIELD_REP"]
+	put := func(want int, f ...map[string]any) []map[string]any {
+		t.Helper()
+		return listOf(admin.must(t, []int{want}, "PUT", "/v1/order-fields", map[string]any{"fields": f}).m(t)["fields"])
+	}
+	ok(t, admin, "PUT", "/v1/invoicing", map[string]any{"place": "ORDERBEAT"})
+	t.Cleanup(func() {
+		put(200)
+		ok(t, admin, "PUT", "/v1/invoicing", map[string]any{"place": "TALLY"})
+	})
+	put(400, map[string]any{"label": "LR no", "kind": "TEXT", "applies_to": "INVOICE", "rule_op": "IS", "rule_value": "x"})
+	saved := put(200,
+		map[string]any{"label": "Vehicle", "kind": "TEXT", "on_print": true},
+		map[string]any{"label": "LR no", "kind": "TEXT", "applies_to": "INVOICE", "required": true, "on_print": true})
+	vehicle, lr := str(findBy(saved, "label", "Vehicle"), "id"), str(findBy(saved, "label", "LR no"), "id")
+	if str(findBy(saved, "label", "LR no"), "applies_to") != "INVOICE" {
+		t.Fatalf("saved as %v", saved)
+	}
+	order := func() string {
+		return str(placeOrder(t, rep, tn.PartyID, []map[string]any{{"sku": tn.ItemSKU, "boxes": 1}}, map[string]any{"rep_lat": nil, "rep_lng": nil, "fields": map[string]string{vehicle: "KA01"}}), "voucher_id")
+	}
+	o := order()
+	admin.must(t, []int{400, 422}, "POST", "/v1/vouchers/"+o+"/invoice", map[string]any{"fields": map[string]string{}})
+	inv := str(admin.must(t, []int{201}, "POST", "/v1/vouchers/"+o+"/invoice", map[string]any{"fields": map[string]string{lr: "LR-9"}}).m(t), "invoice_id")
+	got := fmt.Sprint(ok(t, admin, "GET", "/v1/vouchers/"+inv, nil).m(t)["fields"])
+	if got != "[map[label:Vehicle on_print:true value:KA01] map[label:LR no on_print:true value:LR-9]]" {
+		t.Errorf("invoice shows %s", got)
+	}
+	if got := fmt.Sprint(ok(t, admin, "GET", "/v1/vouchers/"+o, nil).m(t)["fields"]); got != "[map[label:Vehicle on_print:true value:KA01]]" {
+		t.Errorf("the order shows %s", got)
+	}
+	// Screens that do not show invoice fields still bill.
+	admin.must(t, []int{201}, "POST", "/v1/vouchers/"+order()+"/invoice", nil)
+}

@@ -96,6 +96,8 @@ export function OrderForm({
   const [note, setNote] = useState("");
   const [extra, setExtra] = useState<OrderField[]>([]);
   const [lineFields, setLineFields] = useState<OrderField[]>([]);
+  const [invoiceFields, setInvoiceFields] = useState<OrderField[]>([]);
+  const [invoiceValues, setInvoiceValues] = useState<Record<string, string>>({});
   const [values, setValues] = useState<Record<string, string>>({});
   const [lineValues, setLineValues] = useState<Record<number, Record<string, string>>>({});
   useEffect(() => {
@@ -103,6 +105,7 @@ export function OrderForm({
       .then((r) => {
         setExtra(fieldsOn(r.fields, "ORDER"));
         setLineFields(fieldsOn(r.fields, "LINE"));
+        setInvoiceFields(fieldsOn(r.fields, "INVOICE"));
       })
       .catch(() => undefined);
   }, [token]);
@@ -147,6 +150,7 @@ export function OrderForm({
       customer_po: customerPO.trim() || undefined,
       delivery_note: note.trim() || undefined,
       fields: extra.length ? values : undefined,
+      invoice_fields: billNow && invoiceFields.length ? invoiceValues : undefined,
     };
     setBusy(true);
     setError("");
@@ -260,6 +264,14 @@ export function OrderForm({
           <button type="submit" disabled={!ready || busy} className="btn-primary h-11 w-full rounded-lg text-sm">
             {busy ? "Placing…" : "Place order"}
           </button>
+          {canBill && invoiceFields.length > 0 && (
+            <div className="space-y-2 rounded-lg bg-slate-50 p-2">
+              <p className="text-[12px] text-slate-600">For the invoice, if you make it now:</p>
+              {invoiceFields.map((f) => (
+                <OrderFieldInput key={f.id} f={{ ...f, required: false }} value={invoiceValues[f.id] || ""} onChange={(v) => setInvoiceValues((x) => ({ ...x, [f.id]: v }))} />
+              ))}
+            </div>
+          )}
           {canBill && (
             <button type="submit" value="bill" disabled={!ready || busy} className="btn-secondary h-11 w-full rounded-lg text-sm">
               Place and make invoice

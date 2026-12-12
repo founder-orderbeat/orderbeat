@@ -280,7 +280,10 @@ type invoiceRequest struct {
 	CloseRest bool `json:"close_rest"`
 	// NotBilledInTally confirms an order from before OrderBeat made invoices.
 	NotBilledInTally bool `json:"not_billed_in_tally"`
-	direct           bool
+	// Fields filled in on the invoice itself. Sent (even empty) by screens
+	// that show them; required ones are only asked for then.
+	Fields map[string]string `json:"fields,omitempty"`
+	direct bool
 }
 
 // lockOrder reads an order for billing and checks the caller may act on it.
@@ -351,8 +354,15 @@ func (s *Server) makeInvoice(r *http.Request, tx pgx.Tx, claims *auth.Claims, or
 	case mayBeBilledInTally(inv, o.Sync, o.CreatedAt) && !in.NotBilledInTally:
 		return nil, statusError{http.StatusConflict, "this order reached Tally before OrderBeat made invoices: check it is not already billed there"}
 	}
+	values, _, err := checkFieldValues(ctx, tx, claims.Role, "INVOICE", in.Fields, in.Fields != nil)
+	if err != nil {
+		return nil, err
+	}
 	invoiceID, number, net, left, err := s.partVoucher(ctx, tx, claims, orderID, "SALES_INVOICE", inv.Prefix, txn, in)
 	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE vouchers SET extra_fields = $2::jsonb WHERE id::text = $1`, invoiceID, string(values)); err != nil {
 		return nil, err
 	}
 	// Billed on the spot: Tally needs the invoice only, not the order as well.
@@ -561,6 +571,17 @@ func (s *Server) handleBillNow(w http.ResponseWriter, r *http.Request, claims *a
 		writeError(w, http.StatusConflict, "your company does not let you make invoices here")
 		return
 	}
+	// The order's body may also carry the invoice's own fields.
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	var extra struct {
+		Fields map[string]string `json:"invoice_fields"`
+	}
+	_ = json.Unmarshal(raw, &extra)
+	r.Body = io.NopCloser(bytes.NewReader(raw))
 	rec := httptest.NewRecorder()
 	s.handleCreateOrder(rec, r, claims)
 	var order map[string]any
@@ -572,9 +593,9 @@ func (s *Server) handleBillNow(w http.ResponseWriter, r *http.Request, claims *a
 	}
 	id, _ := order["voucher_id"].(string)
 	var bill map[string]any
-	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+	err = s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		var err error
-		bill, err = s.makeInvoice(r, tx, claims, id, invoiceRequest{RequestID: "now-" + id, direct: true})
+		bill, err = s.makeInvoice(r, tx, claims, id, invoiceRequest{RequestID: "now-" + id, direct: true, Fields: extra.Fields})
 		return err
 	})
 	if err != nil {
@@ -755,7 +776,7 @@ func voucherBilling(ctx context.Context, tx pgx.Tx, claims *auth.Claims, id stri
 	var extra []byte
 	if err := tx.QueryRow(ctx, `
 		SELECT `+orderBillingSQL+`, COALESCE(o.voucher_number,''), COALESCE(v.cancelled_reason,''), `+madeHereSQL+`, v.sync_status, v.billing_closed, v.created_at,
-			CASE WHEN v.voucher_type = 'SALES_INVOICE' THEN COALESCE(o.extra_fields, v.extra_fields) ELSE v.extra_fields END
+			CASE WHEN v.voucher_type = 'SALES_INVOICE' THEN COALESCE(o.extra_fields, '{}'::jsonb) || v.extra_fields ELSE v.extra_fields END
 		FROM vouchers v LEFT JOIN vouchers o ON o.id = v.order_id WHERE v.id::text = $1
 	`, id).Scan(&billing, &orderNo, &reason, &madeHere, &sync, &closed, &created, &extra); err != nil {
 		return nil, err

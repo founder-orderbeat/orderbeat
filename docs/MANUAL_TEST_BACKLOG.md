@@ -319,3 +319,7 @@ Add-on 13.31.0 with `orderbeat_fields.tdl`
 Web
 - [ ] A required list field on customers shows as a list in the edit panel and cannot be left empty
 - [ ] Line fields on the order form, the order panel and the print; payment fields on Record payment
+
+## Invoice fields: check in a real Tally (migration 037)
+- [ ] An invoice field set to Read it from Tally: an invoice entered in Tally with it filled in shows the value on that invoice, not on its order
+- [ ] Set to Send it to Tally: an OrderBeat invoice arrives in Tally with it filled in
