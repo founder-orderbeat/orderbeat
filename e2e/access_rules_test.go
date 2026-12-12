@@ -263,6 +263,7 @@ var accessRules = map[string]rule{
 	"POST /v1/sync/conflicts/{id}/resolve":  u(syncAdmins),
 	"POST /v1/sync/conflicts/resolve":       u(syncAdmins),
 	"GET /v1/sync/dlq":                      u(syncAdmins),
+	"GET /v1/sync/renumbered":               u(syncAdmins),
 	"POST /v1/sync/dlq/{id}/retry":          u(syncAdmins),
 	"POST /v1/sync/resume":                  u(syncAdmins).effects(),
 	"GET /v1/sync/history-import":           u(syncAdmins),

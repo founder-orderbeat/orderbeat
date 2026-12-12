@@ -40,7 +40,7 @@ func (s *Server) handleGetVoucherDetail(w http.ResponseWriter, r *http.Request, 
 	voucherID := r.PathValue("id")
 	var detail map[string]any
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
-		var appTxnID, vType, vNum, vDate, wfState, syncSt, originMode string
+		var appTxnID, vType, vNum, vDate, wfState, syncSt, originMode, tallyNo string
 		var partyID, partyName, sourcePrompt, irnStatus, irnHash string
 		var partyCode, partyGSTIN, partyCity, partyArea, partyPhone string
 		var partyAddr1, partyAddr2, partyPin, partyState, partyPAN string
@@ -88,7 +88,8 @@ func (s *Server) handleGetVoucherDetail(w http.ResponseWriter, r *http.Request, 
 			       COALESCE((SELECT irn_hash FROM invoice_irn_records ir WHERE ir.voucher_id = v.id), ''),
 			       COALESCE(p.address_line1,''), COALESCE(p.address_line2,''), COALESCE(p.pincode,''), COALESCE(p.state_code,''), COALESCE(p.pan,''),
 			       COALESCE(v.delivery_date::text,''), COALESCE(v.delivery_note,''), COALESCE(v.customer_po,''),
-			       COALESCE(v.instrument_no,''), COALESCE(v.instrument_date::text,''), COALESCE(v.bank_name,''), COALESCE(v.payment_ref,'')
+			       COALESCE(v.instrument_no,''), COALESCE(v.instrument_date::text,''), COALESCE(v.bank_name,''), COALESCE(v.payment_ref,''),
+			       COALESCE(v.tally_number,'')
 			FROM vouchers v
 			LEFT JOIN parties p ON p.id = v.party_id
 			WHERE v.id = $1
@@ -103,6 +104,7 @@ func (s *Server) handleGetVoucherDetail(w http.ResponseWriter, r *http.Request, 
 			&irnStatus, &irnHash,
 			&partyAddr1, &partyAddr2, &partyPin, &partyState, &partyPAN,
 			&delivDate, &delivNote, &custPO, &instNo, &instDate, &bankName, &payRef,
+			&tallyNo,
 		); err != nil {
 			return fmt.Errorf("voucher not found")
 		}
@@ -217,6 +219,7 @@ func (s *Server) handleGetVoucherDetail(w http.ResponseWriter, r *http.Request, 
 			"voucher_date":          vDate,
 			"workflow_state":        wfState,
 			"sync_status":           syncSt,
+			"tally_number":          tallyNo,
 			"origin_mode":           originMode,
 			"company_legal_name":    compLegal,
 			"company_gstin":         compGSTIN,

@@ -338,7 +338,8 @@ Web
 - [ ] A bank or UPI receipt (needs the bank ledger mapped; this company's is "Bank Account")
 - [x] A credit note sent into Bhavya Enterprises ("Sales Return" type, safe to delete) taking back 1 Box of OB-TEST-INV-1: accepted first time, 1 Box back into batch Aug2/26, ₹118 credited against the invoice's bill, sales and both taxes reversed; read back correctly
 - [ ] Tally gave the credit note its own number (6) instead of OB-TEST-CN-1, although "Sales Return" is set to no numbering, the same as "Sales Invoice", which kept ours. Find out why in Tally (Alter Voucher Type, Sales Return, numbering) before credit notes go live: the number is the legal one
-- [ ] OrderBeat warns when Tally saves an invoice or credit note under a different number (not built)
+- [x] After saving, the connector asks Tally for the voucher (by the id in Tally's answer) and reports Tally's id and number: checked on the real Tally, the invoice came back as OB-TEST-INV-1 and the credit note as 6
+- [ ] With the new connector, a credit note into "Sales Return" shows the warning on the credit note and on the sync screen, and reading it back from Tally does not add a second credit note
 
 ## Checked on a real TallyPrime with a full company (13 Dec 2026, read only)
 - [x] 129 ledgers (83 customers, 37 with GSTIN), 1,728 items, 13 units, 24 orders, 80 sales, 248 receipts, 2 sales returns: all read without errors

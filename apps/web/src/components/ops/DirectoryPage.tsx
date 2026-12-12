@@ -492,6 +492,15 @@ function Directory({ title, subtitle, tabs, extras }: DirectoryPageProps) {
                     Workflow: <strong className="font-mono">{printVoucher.workflow_state}</strong> · Sync:{" "}
                     <strong className="font-mono">{printVoucher.sync_status}</strong>
                   </div>
+                  {printVoucher.tally_number && printVoucher.tally_number !== printVoucher.voucher_number && (
+                    ["SALES_INVOICE", "CREDIT_NOTE"].includes(printVoucher.voucher_type) ? (
+                      <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-2 text-left text-xs text-amber-950 print:hidden">
+                        Tally saved this as number <strong>{printVoucher.tally_number}</strong>, not {printVoucher.voucher_number}. Its voucher type in Tally numbers vouchers itself: set it to no numbering, then correct the number in Tally.
+                      </div>
+                    ) : (
+                      <div className="text-xs text-slate-600">In Tally: no. {printVoucher.tally_number}</div>
+                    )
+                  )}
                   {printVoucher.einvoice?.status === "ACTIVE" && (
                     <div className="flex flex-col gap-1 text-xs text-slate-700 sm:items-end">
                       {printVoucher.einvoice.test && <div className="font-bold text-rose-700">TEST E-INVOICE, NOT VALID</div>}

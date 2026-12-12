@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { RefreshCw, Sparkles, AlertTriangle, Check, ShieldAlert, PlayCircle } from "lucide-react";
 import { apiFetch, fmtINR, SyncConflict, SyncDLQItem, Watermark } from "@/lib/api";
@@ -39,6 +39,11 @@ export function SyncCenterTab({
   onToast: (m: string) => void;
 }) {
   const openConflicts = conflicts.filter((c) => c.resolution_status === "OPEN").length;
+  // Invoices and credit notes Tally saved under its own number.
+  const [renumbered, setRenumbered] = useState<{ id: string; voucher_type: string; voucher_number: string; tally_number: string; voucher_date: string; party_name: string }[]>([]);
+  useEffect(() => {
+    apiFetch<{ items: typeof renumbered }>("/v1/sync/renumbered", {}, token).then((r) => setRenumbered(r.items)).catch(() => {});
+  }, [token, dlq]);
   // FAILED_DLQ and RETRY_QUEUED both still need to reach Tally; only RESOLVED is done.
   const unresolvedDlq = dlq.filter((d) => d.status !== "RESOLVED");
   async function retryDlq(id: string) {
@@ -127,6 +132,23 @@ export function SyncCenterTab({
           {openConflicts > 0 ? "Settle them" : "See past ones"}
         </Link>
       </div>
+
+      {renumbered.length > 0 && (
+        <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+          <div className="flex items-center gap-1.5 font-semibold">
+            <AlertTriangle className="h-4 w-4" />
+            {renumbered.length === 1 ? "1 invoice or credit note has" : `${renumbered.length} invoices and credit notes have`} a different number in Tally
+          </div>
+          <p className="mt-1 text-xs">Their voucher type in Tally numbers vouchers itself. Set it to no numbering, then correct these numbers in Tally: the number OrderBeat gave is the one on the customer&apos;s copy and in GST returns.</p>
+          <ul className="mt-2 space-y-1 text-xs">
+            {renumbered.map((v) => (
+              <li key={v.id}>
+                {v.voucher_type === "CREDIT_NOTE" ? "Credit note" : "Invoice"} <strong className="font-mono">{v.voucher_number}</strong> is <strong className="font-mono">{v.tally_number}</strong> in Tally · {v.party_name} · {v.voucher_date}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <div className="grid gap-4 md:grid-cols-2">
         <div className="rounded-xl border border-slate-200 bg-white p-4">

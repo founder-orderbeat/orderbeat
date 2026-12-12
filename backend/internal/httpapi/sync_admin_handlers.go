@@ -519,6 +519,8 @@ func (s *Server) handleOutboxAck(w http.ResponseWriter, r *http.Request) {
 		ErrorCode      string `json:"error_code"`
 		ErrorDetail    string `json:"error_detail"`
 		SuggestedAlias string `json:"suggested_alias"`
+		// The number Tally saved it under, when the connector could ask.
+		TallyNumber string `json:"tally_number"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -530,19 +532,24 @@ func (s *Server) handleOutboxAck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := s.Store.WithTenantTx(r.Context(), companyID, func(tx pgx.Tx) error {
-		var voucherID string
+		var voucherID, vType, vNum string
 		if err := tx.QueryRow(r.Context(), `
-			SELECT id::text FROM vouchers WHERE company_id = $1 AND app_sync_txn_id = $2
-		`, companyID, txnID).Scan(&voucherID); err != nil {
+			SELECT id::text, voucher_type, voucher_number FROM vouchers WHERE company_id = $1 AND app_sync_txn_id = $2
+		`, companyID, txnID).Scan(&voucherID, &vType, &vNum); err != nil {
 			return fmt.Errorf("voucher %s not found", txnID)
 		}
 		if in.Status == "SYNCED" {
+			tallyNo := strings.TrimSpace(in.TallyNumber)
 			_, err := tx.Exec(r.Context(), `
-				UPDATE vouchers SET sync_status = 'SYNCED', tally_remote_id = $2, tally_alter_id = $3, updated_at = NOW()
+				UPDATE vouchers SET sync_status = 'SYNCED', tally_remote_id = $2, tally_alter_id = $3,
+				       tally_number = COALESCE(NULLIF($4, ''), tally_number), updated_at = NOW()
 				WHERE id = $1
-			`, voucherID, in.RemoteID, in.AlterID)
+			`, voucherID, in.RemoteID, in.AlterID, tallyNo)
 			if err != nil {
 				return err
+			}
+			if tallyNo != "" && tallyNo != vNum && numberMatters(vType) {
+				_ = db.LogAudit(r.Context(), tx, companyID, "", "TALLY_RENUMBERED", "VOUCHER", voucherID, map[string]any{"voucher_number": vNum, "tally_number": tallyNo})
 			}
 			_, err = tx.Exec(r.Context(), `
 				INSERT INTO sync_stream_watermarks (company_id, stream_name, last_alter_id, updated_at)
@@ -1033,7 +1040,7 @@ func applySyncDeltaInner(ctx context.Context, tx pgx.Tx, companyID string, polic
 			FROM vouchers
 			WHERE company_id = $1 AND (($2 <> '' AND app_sync_txn_id = $2) OR ($3 <> '' AND (tally_remote_id = $3 OR app_sync_txn_id IN ($3, 'TALLY-' || $3)))
 				-- One made here whose reference Tally did not keep: our numbers are our own.
-				OR ($4 <> '' AND voucher_type = $5 AND voucher_number = $4 AND sync_status = 'SYNCED' AND app_sync_txn_id NOT LIKE 'TALLY-%'))
+				OR ($4 <> '' AND voucher_type = $5 AND (voucher_number = $4 OR tally_number = $4) AND sync_status = 'SYNCED' AND app_sync_txn_id NOT LIKE 'TALLY-%'))
 			ORDER BY (app_sync_txn_id = $2 OR tally_remote_id = $3) DESC NULLS LAST LIMIT 1
 		`, companyID, in.AppSyncTxnID, in.TallyRemoteID, snapStr(snap, "voucher_number"), vType).Scan(&vID, &vNum, &appNet, &txnID)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -1102,6 +1109,12 @@ func applySyncDeltaInner(ctx context.Context, tx pgx.Tx, companyID string, polic
 
 		if err == nil {
 			res.EntityID = vID
+			// Keep up with the number Tally has it under, which may change there.
+			if n := snapStr(snap, "voucher_number"); n != "" {
+				if _, err := tx.Exec(ctx, `UPDATE vouchers SET tally_number = $2 WHERE id::text = $1 AND tally_number IS DISTINCT FROM $2`, vID, n); err != nil {
+					return res, err
+				}
+			}
 			return res, markCancelledInTally(ctx, tx, vID, snap)
 		}
 		if snapStr(snap, "voucher_number") != "" {
@@ -1316,6 +1329,53 @@ func (s *Server) handleSyncResume(w http.ResponseWriter, r *http.Request, claims
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sync_halted": false, "status": "RESUMED"})
+}
+
+// numberMatters: invoices and credit notes, whose number is the legal one.
+// Tally numbering orders and receipts itself is expected.
+func numberMatters(voucherType string) bool {
+	return voucherType == "SALES_INVOICE" || voucherType == "CREDIT_NOTE"
+}
+
+// handleListRenumbered lists invoices and credit notes Tally saved under a
+// different number.
+func (s *Server) handleListRenumbered(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	type item struct {
+		ID            string `json:"id"`
+		VoucherType   string `json:"voucher_type"`
+		VoucherNumber string `json:"voucher_number"`
+		TallyNumber   string `json:"tally_number"`
+		VoucherDate   string `json:"voucher_date"`
+		PartyName     string `json:"party_name"`
+	}
+	out := []item{}
+	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(r.Context(), `
+			SELECT v.id::text, v.voucher_type, v.voucher_number, v.tally_number, v.voucher_date::text, COALESCE(p.name, '')
+			FROM vouchers v LEFT JOIN parties p ON p.id = v.party_id
+			WHERE v.voucher_type IN ('SALES_INVOICE', 'CREDIT_NOTE') AND v.tally_number IS NOT NULL
+			  AND v.tally_number <> v.voucher_number AND v.app_sync_txn_id NOT LIKE 'TALLY-%'
+			  AND v.workflow_state <> 'CANCELLED'
+			ORDER BY v.voucher_date DESC, v.voucher_number DESC LIMIT 100
+		`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var it item
+			if err := rows.Scan(&it.ID, &it.VoucherType, &it.VoucherNumber, &it.TallyNumber, &it.VoucherDate, &it.PartyName); err != nil {
+				return err
+			}
+			out = append(out, it)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": out})
 }
 
 func (s *Server) handleListDLQ(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {

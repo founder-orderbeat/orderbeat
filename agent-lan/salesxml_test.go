@@ -76,3 +76,17 @@ func TestReceiptNamesItsType(t *testing.T) {
 		t.Errorf("no voucher type:\n%s", x)
 	}
 }
+
+// After saving, the connector asks Tally for the voucher by the id its answer gave.
+func TestSavedVoucher(t *testing.T) {
+	if x := buildSavedVoucherXML("A & B", 868); !strings.Contains(x, "$MasterID = 868") || !strings.Contains(x, "A &amp; B") {
+		t.Errorf("request:\n%s", x)
+	}
+	g, n := parseSavedVoucher([]byte(`<ENVELOPE><BODY><DATA><COLLECTION><VOUCHER REMOTEID="x" VCHTYPE="Sales Return"><GUID>d03-364</GUID><VOUCHERNUMBER>6</VOUCHERNUMBER></VOUCHER></COLLECTION></DATA></BODY></ENVELOPE>`))
+	if g != "d03-364" || n != "6" {
+		t.Errorf("parsed %q %q", g, n)
+	}
+	if g, _ := parseSavedVoucher([]byte(`<ENVELOPE><BODY><DATA><COLLECTION></COLLECTION></DATA></BODY></ENVELOPE>`)); g != "" {
+		t.Error("none found")
+	}
+}

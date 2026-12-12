@@ -138,6 +138,8 @@ export interface Voucher {
 }
 
 export interface VoucherDetail extends Voucher {
+  /** The number Tally saved it under, when it gave its own. */
+  tally_number?: string;
   /** The company's own order fields. */
   fields?: { label: string; value: string; on_print: boolean }[];
   cancelled_reason?: string;

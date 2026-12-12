@@ -65,6 +65,7 @@ TallyPrime yet; see [MANUAL_TEST_BACKLOG.md](MANUAL_TEST_BACKLOG.md).
 - [x] Find fields also lists Tally's own fields (connector); they are read only
 - [x] Types (text, number, date, yes/no, list) and required for a company's own customer and item fields
 - [x] Order fields on each line of an order, and on payments; a line's value can send the order for approval
+- [x] Tally's own number for each voucher OrderBeat sends (migration 038); invoices and credit notes saved under another number are flagged on the voucher and the sync screen, and Tally's copy is still matched to OrderBeat's
 - [x] Invoice fields (migration 037), such as LR number: filled in when making the invoice, printed with the order's fields, kept in Tally through the connector
 
 ### Order fields

@@ -345,7 +345,7 @@ func pushVoucherToTally(cfg Config, v OutboxVoucher, mappings map[string]string,
 	return ParseTallyImportResponse(raw, v.AppSyncTxnID, nextAlterID)
 }
 
-func ackOutbox(cfg Config, txnID, status, remoteID string, alterID int64, errCode, errDetail string) error {
+func ackOutbox(cfg Config, txnID, status, remoteID string, alterID int64, errCode, errDetail string, tallyNumber ...string) error {
 	body := map[string]any{
 		"company_id":   cfg.CompanyID,
 		"status":       status,
@@ -353,6 +353,9 @@ func ackOutbox(cfg Config, txnID, status, remoteID string, alterID int64, errCod
 		"alter_id":     alterID,
 		"error_code":   errCode,
 		"error_detail": errDetail,
+	}
+	if len(tallyNumber) > 0 && tallyNumber[0] != "" {
+		body["tally_number"] = tallyNumber[0]
 	}
 	raw, _ := json.Marshal(body)
 	u := fmt.Sprintf("%s/v1/sync/outbox/%s/ack", cfg.CloudBaseURL, url.PathEscape(txnID))
@@ -412,7 +415,15 @@ func runSyncCycle(cfg Config, alterID *int64) {
 			log.Printf("[AGENT_LAN] SYNC HALTED — Voucher %s rejected by Tally (%s). Customer must resolve in UI.", v.AppSyncTxnID, lineErr)
 			return
 		}
-		if err := ackOutbox(cfg, v.AppSyncTxnID, "SYNCED", remoteID, resAlter, "", ""); err != nil {
+		// Tally's answer names no id, and may have numbered it itself.
+		number := ""
+		if guid, n := savedVoucher(cfg, resAlter); guid != "" {
+			remoteID, number = guid, n
+			if n != v.VoucherNumber {
+				log.Printf("[AGENT_LAN] Voucher %s saved in Tally as number %s, not %s", v.AppSyncTxnID, n, v.VoucherNumber)
+			}
+		}
+		if err := ackOutbox(cfg, v.AppSyncTxnID, "SYNCED", remoteID, resAlter, "", "", number); err != nil {
 			log.Printf("[AGENT_LAN] Outbox ack error for %s: %v", v.AppSyncTxnID, err)
 		} else {
 			log.Printf("[AGENT_LAN] Voucher %s -> SYNCED remote_id=%s alter_id=%d", v.AppSyncTxnID, remoteID, resAlter)
