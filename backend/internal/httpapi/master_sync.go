@@ -60,7 +60,7 @@ type outboxMaster struct {
 	GSTRate     float64  `json:"gst_rate,omitempty"`
 	BaseUnit    string   `json:"base_unit,omitempty"`
 	AltUnit     string   `json:"alt_unit,omitempty"`
-	Denominator float64  `json:"denominator,omitempty"` // "Where Denominator AltUnit = Conversion BaseUnit"
+	Denominator float64  `json:"denominator,omitempty"` // "Where Denominator BaseUnit = Conversion AltUnit"
 	Conversion  float64  `json:"conversion,omitempty"`
 	Rate        float64  `json:"rate,omitempty"` // standard selling price per RateUnit
 	RateUnit    string   `json:"rate_unit,omitempty"`
@@ -169,8 +169,10 @@ func loadPendingMasters(ctx context.Context, tx pgx.Tx, companyID string) ([]out
 		}
 		if !strings.EqualFold(alt.Name, info.Ladder.Base) {
 			m.AltUnit = alt.Name
-			m.Denominator = 1
-			m.Conversion = alt.Factor
+			// Tally: "Where Denominator <base> = Conversion <alt>", so a Box of
+			// 12 Pcs is 12 = 1.
+			m.Denominator = alt.Factor
+			m.Conversion = 1
 			m.Units = append(m.Units, alt.Name)
 		}
 		out = append(out, m)

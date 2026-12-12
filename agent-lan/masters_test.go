@@ -35,12 +35,12 @@ func TestLedgerMasterXML(t *testing.T) {
 
 func TestStockItemMasterXML(t *testing.T) {
 	x := BuildStockItemMasterXML(OutboxMaster{
-		Name: "Tea 500g", Parent: "Beverages", BaseUnit: "Pcs", AltUnit: "Box", Denominator: 1, Conversion: 12,
+		Name: "Tea 500g", Parent: "Beverages", BaseUnit: "Pcs", AltUnit: "Box", Denominator: 12, Conversion: 1,
 		HSNCode: "0902", GSTRate: 5, Rate: 1416, RateUnit: "Box",
 	}, "Acme")
 	mustWellFormed(t, x)
 	for _, want := range []string{"<BASEUNITS>Pcs</BASEUNITS>", "<ADDITIONALUNITS>Box</ADDITIONALUNITS>",
-		"<CONVERSION>12</CONVERSION>", "<HSNCODE>0902</HSNCODE>", "<GSTRATE>2.5</GSTRATE>", "<RATE>1416/Box</RATE>", "<PARENT>Beverages</PARENT>"} {
+		"<DENOMINATOR>12</DENOMINATOR><CONVERSION>1</CONVERSION>", "<HSNCODE>0902</HSNCODE>", "<GSTRATE>2.5</GSTRATE>", "<RATE>1416/Box</RATE>", "<PARENT>Beverages</PARENT>"} {
 		if !strings.Contains(x, want) {
 			t.Errorf("missing %q", want)
 		}

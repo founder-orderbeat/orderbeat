@@ -12,10 +12,11 @@ import (
 //     "Case of 12 Box" has a first unit (Case), a second unit (Box) and a
 //     conversion: 1 Case = 12 Box. Units can nest ("Box of 10 Pcs").
 //   - Stock items: BASEUNITS (simple or compound unit name) and optionally an
-//     alternate unit, "Where DENOMINATOR <alternate> = CONVERSION <base>".
+//     alternate unit, "Where DENOMINATOR <base> = CONVERSION <alternate>".
+//     Checked on a real TallyPrime: an item in pkt with a Box of 12 has
+//     DENOMINATOR 12, CONVERSION 1.
 //
-// NOTE: the field semantics below follow Tally's documented masters. They must be
-// confirmed against a real Tally company with compound units before release.
+// NOTE: compound units are not yet confirmed against a real Tally company.
 
 // TallyUnit is one Unit master as exported by Tally.
 type TallyUnit struct {
@@ -30,8 +31,8 @@ type TallyUnit struct {
 type TallyItemUnits struct {
 	BaseUnits   string  `json:"base_units"`
 	AltUnits    string  `json:"alt_units"`
-	Denominator float64 `json:"denominator"` // alternate quantity
-	Conversion  float64 `json:"conversion"`  // base quantity
+	Denominator float64 `json:"denominator"` // base quantity
+	Conversion  float64 `json:"conversion"`  // alternate quantity
 }
 
 // expand turns a (possibly compound) unit name into a list of simple units with
@@ -68,11 +69,11 @@ func FromTally(item TallyItemUnits, masters map[string]TallyUnit) Ladder {
 		if den <= 0 {
 			den = 1
 		}
-		// "Where den <alt> = conv <base units>": one alt holds conv/den of the item's
+		// "Where den <base units> = conv <alt>": one alt holds den/conv of the item's
 		// base unit, which may itself be compound (its top unit's factor applies).
 		topFactor := chain[0].Factor
 		altChain, _ := expand(alt, masters, 0)
-		perAlt := item.Conversion / den * topFactor
+		perAlt := den / item.Conversion * topFactor
 		others = append(others, Unit{Name: altChain[0].Name, Factor: perAlt})
 		// a compound alternate unit also brings its inner units
 		for _, u := range altChain[1:] {

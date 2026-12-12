@@ -1,6 +1,7 @@
 package units
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -50,8 +51,8 @@ func TestCompoundAndNestedTallyUnits(t *testing.T) {
 }
 
 func TestAlternateUnit(t *testing.T) {
-	// Base Pcs, alternate Box where 1 Box = 24 Pcs.
-	l := FromTally(TallyItemUnits{BaseUnits: "Pcs", AltUnits: "Box", Denominator: 1, Conversion: 24}, nil)
+	// Base Pcs, alternate Box where 1 Box = 24 Pcs: Tally keeps "24 Pcs = 1 Box".
+	l := FromTally(TallyItemUnits{BaseUnits: "Pcs", AltUnits: "Box", Denominator: 24, Conversion: 1}, nil)
 	if b, _ := l.Find("Box"); b.Factor != 24 {
 		t.Fatalf("Box factor = %v", b.Factor)
 	}
@@ -59,10 +60,22 @@ func TestAlternateUnit(t *testing.T) {
 		t.Fatalf("tally qty = %q", got)
 	}
 	// Weight: base Kg, alternate Bag where 1 Bag = 25 Kg; half bag allowed.
-	w := FromTally(TallyItemUnits{BaseUnits: "Kg", AltUnits: "Bag", Denominator: 1, Conversion: 25}, nil)
+	w := FromTally(TallyItemUnits{BaseUnits: "Kg", AltUnits: "Bag", Denominator: 25, Conversion: 1}, nil)
 	base, _ := w.ToBase([]Qty{{Unit: "Bag", Qty: 1.5}})
 	if base != 37.5 || w.Format(base) != "1 Bag 12.5 Kg" {
 		t.Fatalf("weight base=%v format=%q", base, w.Format(base))
+	}
+	// As a real TallyPrime keeps them: Box of 12 pkt is 12 = 1; a quintal of
+	// 200 pkt is 1 = 0.005.
+	for _, c := range []struct {
+		alt       string
+		den, conv float64
+		want      float64
+	}{{"Box", 12, 1, 12}, {"qtl", 1, 0.005, 200}} {
+		r := FromTally(TallyItemUnits{BaseUnits: "pkt", AltUnits: c.alt, Denominator: c.den, Conversion: c.conv}, nil)
+		if u, _ := r.Find(c.alt); math.Abs(u.Factor-c.want) > 1e-9 {
+			t.Errorf("%s: %v pkt, want %v", c.alt, u.Factor, c.want)
+		}
 	}
 }
 

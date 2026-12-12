@@ -11,7 +11,7 @@ func TestBuildMastersAndUnits(t *testing.T) {
 		{Kind: "STOCK_ITEM", ID: "i1", Action: "Create", Name: "Soap", Parent: "Personal Care", BaseUnit: "Case of 12 Box of 12 Pcs",
 			Units: []string{"Pcs", "Box", "Case"}, CompoundUnits: []CompoundUnit{{Name: "Box of 12 Pcs", First: "Box", Second: "Pcs", Conversion: 12},
 				{Name: "Case of 12 Box of 12 Pcs", First: "Case", Second: "Box of 12 Pcs", Conversion: 12}}, GSTRate: 18, Rate: 50, RateUnit: "Box"},
-		{Kind: "STOCK_ITEM", ID: "i2", Action: "Create", Name: "Oil", Parent: "Personal Care", BaseUnit: "Pcs", AltUnit: "Box", Conversion: 12, Units: []string{"Pcs", "Box"}},
+		{Kind: "STOCK_ITEM", ID: "i2", Action: "Create", Name: "Oil", Parent: "Personal Care", BaseUnit: "Pcs", AltUnit: "Box", Denominator: 12, Conversion: 1, Units: []string{"Pcs", "Box"}},
 		{Kind: "STOCK_ITEM", ID: "i3", Action: "Alter", TallyName: "Old Name", Name: "New Name", BaseUnit: "Pcs", Units: []string{"Nos"}},
 	}}
 	p := Build(o, Settings{}, time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC))
@@ -29,7 +29,7 @@ func TestBuildMastersAndUnits(t *testing.T) {
 	if soap.AltUnit != "" || soap.BaseUnit != "Case of 12 Box of 12 Pcs" || soap.RateText != "50.00/Box" || soap.HalfRate != 9 {
 		t.Fatalf("soap: %+v", soap)
 	}
-	if oil := p.Masters[2]; oil.Denominator != 1 || oil.Conversion != 12 {
+	if oil := p.Masters[2]; oil.Denominator != 12 || oil.Conversion != 1 {
 		t.Fatalf("oil: %+v", oil)
 	}
 	alt := p.Masters[3]
