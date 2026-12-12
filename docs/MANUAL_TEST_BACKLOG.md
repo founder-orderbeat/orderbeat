@@ -328,5 +328,6 @@ Web
 - [x] Customer and item names read (Tally puts them in the NAME attribute; fixed)
 - [x] Stock by batch and godown (Tally lists batches only per item; fixed), expiry read as text
 - [x] Find fields no longer offers Tally's own flags, tax settings and IDs
-- [ ] Orders, invoices, receipts and credit notes: the test company has none yet
-- [ ] Anything written to Tally
+- [x] A sales order sent to Tally (Test Company, order 1, reference OB-TEST-1, safe to delete) and read back. Tally needed the order's number and due date (as a day number) on each line, and reports a refusal only as "exceptions"; both fixed
+- [ ] A sales order with GST ledgers (the test company has none)
+- [ ] Invoices, receipts and credit notes sent to Tally

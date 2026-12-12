@@ -7,6 +7,7 @@ import (
 	"html"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type TallyResponse struct {
@@ -20,6 +21,15 @@ type TallyResponse struct {
 	Status      int    `xml:"HEADER>STATUS"`
 	CompanyName string `xml:"BODY>DATA>COMPANY>NAME"`
 	CompanyGUID string `xml:"BODY>DATA>COMPANY>GUID"`
+	// A real TallyPrime answers an import with a bare RESPONSE of counts.
+	FlatCreated    *int  `xml:"CREATED"`
+	FlatAltered    *int  `xml:"ALTERED"`
+	FlatCombined   *int  `xml:"COMBINED"`
+	FlatErrors     int   `xml:"ERRORS"`
+	FlatExceptions int   `xml:"EXCEPTIONS"`
+	FlatLastVchID  int64 `xml:"LASTVCHID"`
+	Errors         int   `xml:"BODY>DATA>IMPORTRESULT>ERRORS"`
+	Exceptions     int   `xml:"BODY>DATA>IMPORTRESULT>EXCEPTIONS"`
 }
 
 func CheckTallyExportError(raw []byte) string {
@@ -258,7 +268,7 @@ func BuildImportVoucherXML(v OutboxVoucher, companyName string, mappings ...map[
 	if len(mappings) > 0 {
 		lm = mappings[0]
 	}
-	if v.VoucherType == "SALES_INVOICE" || v.VoucherType == "CREDIT_NOTE" {
+	if v.VoucherType == "SALES_INVOICE" || v.VoucherType == "CREDIT_NOTE" || v.VoucherType == "SALES_ORDER" {
 		return BuildSalesVoucherXML(v, companyName, lm)
 	}
 	vDate := strings.ReplaceAll(v.VoucherDate, "-", "")
@@ -425,15 +435,48 @@ func ParseTallyImportResponse(raw []byte, fallbackTxnID string, fallbackAlterID 
 	if parsed.FlatErr != "" {
 		return "", 0, strings.TrimSpace(parsed.FlatErr), nil
 	}
+	// Tally reports a refused voucher as an exception, often with no reason.
+	if n := parsed.FlatErrors + parsed.FlatExceptions + parsed.Errors + parsed.Exceptions; n > 0 {
+		return "", 0, fmt.Sprintf("Tally did not accept it (%d error(s)) and gave no reason; check its party, items, godowns, batches and ledgers in Tally", n), nil
+	}
+	if parsed.FlatCreated != nil && parsed.Created+parsed.Altered+*parsed.FlatCreated+deref(parsed.FlatAltered)+deref(parsed.FlatCombined) == 0 {
+		return "", 0, "Tally did not save it and gave no reason", nil
+	}
 	remoteID = strings.TrimSpace(parsed.RemoteID)
 	if remoteID == "" {
 		remoteID = "TALLY-REM-" + fallbackTxnID
 	}
 	alterID = parsed.LastVchID
 	if alterID <= 0 {
+		alterID = parsed.FlatLastVchID
+	}
+	if alterID <= 0 {
 		alterID = fallbackAlterID
 	}
 	return remoteID, alterID, "", nil
+}
+
+func deref(p *int) int {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
+// tallyDueDate is an ORDERDUEDATE element as TallyPrime writes it, with its
+// day number (days since 31 Dec 1899): given as plain text, Tally refuses the
+// voucher with "Bad Order Number".
+func tallyDueDate(day string) string {
+	d, err := time.Parse("2006-01-02", strings.TrimSpace(day))
+	if err != nil {
+		d, err = time.Parse("20060102", strings.TrimSpace(day))
+	}
+	if err != nil {
+		return ""
+	}
+	jd := int(d.Sub(time.Date(1899, 12, 31, 0, 0, 0, 0, time.UTC)).Hours() / 24)
+	p := d.Format("2-Jan-2006")
+	return fmt.Sprintf(`<ORDERDUEDATE JD="%d" P="%s">%s</ORDERDUEDATE>`, jd, p, p)
 }
 
 // narrationXML is the voucher's NARRATION element, or nothing when there is no note.

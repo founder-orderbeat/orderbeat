@@ -14,8 +14,19 @@ import (
 // to companies that bill in OrderBeat, and batches only to those that asked.
 func batchesXML(v OutboxVoucher, l OutboxLine, actualQty, billedQty string, sign, amount float64) string {
 	list := l.Batches
+	orderNo, due := v.OrderNumber, v.DueDate
+	if due == "" {
+		due = v.OrderDate
+	}
+	if v.VoucherType == "SALES_ORDER" {
+		// An order's lines carry its own number and due date: Tally needs them.
+		orderNo, due = firstText(v.OrderNumber, v.VoucherNumber), v.DueDate
+		if due == "" {
+			due = v.VoucherDate
+		}
+	}
 	if len(list) == 0 {
-		if v.OrderNumber == "" && (v.Godown == "" || v.VoucherType == "SALES_ORDER") {
+		if orderNo == "" && v.Godown == "" {
 			return ""
 		}
 		godown := v.Godown
@@ -25,14 +36,10 @@ func batchesXML(v OutboxVoucher, l OutboxLine, actualQty, billedQty string, sign
 		list = []OutboxBatch{{Godown: godown, Batch: "Primary Batch", TallyQty: actualQty, TallyBilled: billedQty, Amount: amount}}
 	}
 	order := ""
-	if v.OrderNumber != "" {
-		due := v.DueDate
-		if due == "" {
-			due = v.OrderDate
-		}
+	if orderNo != "" {
 		order = fmt.Sprintf(`
                 <ORDERNO>%s</ORDERNO>
-                <ORDERDUEDATE>%s</ORDERDUEDATE>`, html.EscapeString(v.OrderNumber), strings.ReplaceAll(due, "-", ""))
+                %s`, html.EscapeString(orderNo), tallyDueDate(due))
 	}
 	out := ""
 	for _, b := range list {
@@ -52,12 +59,30 @@ func batchesXML(v OutboxVoucher, l OutboxLine, actualQty, billedQty string, sign
 
 // BuildSalesVoucherXML is an item invoice: each line carries its sales ledger,
 // then the customer and the taxes. A credit note is the same with the signs
-// turned round.
+// turned round. A sales order is laid out the same way, as a real TallyPrime
+// accepts it, without a bill.
+// billXML is the customer's bill; an order makes none.
+func billXML(order bool, name, kind string, amount float64) string {
+	if order {
+		return ""
+	}
+	return fmt.Sprintf(`
+              <BILLALLOCATIONS.LIST>
+                <NAME>%s</NAME>
+                <BILLTYPE>%s</BILLTYPE>
+                <AMOUNT>%.2f</AMOUNT>
+              </BILLALLOCATIONS.LIST>`, html.EscapeString(name), kind, amount)
+}
+
 func BuildSalesVoucherXML(v OutboxVoucher, companyName string, lm map[string]string) string {
 	esc := html.EscapeString
 	var b strings.Builder
 	w := func(format string, a ...any) { fmt.Fprintf(&b, format, a...) }
+	order := v.VoucherType == "SALES_ORDER"
 	tallyType := v.TallyType
+	if order {
+		tallyType = "Sales Order"
+	}
 	if tallyType == "" {
 		tallyType = "Sales"
 	}
@@ -111,6 +136,11 @@ func BuildSalesVoucherXML(v OutboxVoucher, companyName string, lm map[string]str
 		w(`
             <REFERENCE>%s</REFERENCE>`, esc(v.InvoiceNumber))
 	}
+	if order {
+		// Tally may number the order itself; the reference keeps OrderBeat's.
+		w(`
+            <REFERENCE>%s</REFERENCE>`, esc(v.VoucherNumber))
+	}
 	b.WriteString(udfXML(v.Fields))
 	sales := resolveLedgerMapping(lm, "sales_ledger", "Sales - GST")
 	for _, l := range v.Lines {
@@ -137,13 +167,8 @@ func BuildSalesVoucherXML(v OutboxVoucher, companyName string, lm map[string]str
               <LEDGERNAME>%s</LEDGERNAME>
               <ISDEEMEDPOSITIVE>%s</ISDEEMEDPOSITIVE>
               <ISPARTYLEDGER>Yes</ISPARTYLEDGER>
-              <AMOUNT>%.2f</AMOUNT>
-              <BILLALLOCATIONS.LIST>
-                <NAME>%s</NAME>
-                <BILLTYPE>%s</BILLTYPE>
-                <AMOUNT>%.2f</AMOUNT>
-              </BILLALLOCATIONS.LIST>
-            </LEDGERENTRIES.LIST>`, esc(v.PartyName), partyIn, -sign*v.NetAmount, esc(billName), billType, -sign*v.NetAmount)
+              <AMOUNT>%.2f</AMOUNT>%s
+            </LEDGERENTRIES.LIST>`, esc(v.PartyName), partyIn, -sign*v.NetAmount, billXML(order, billName, billType, -sign*v.NetAmount))
 	for _, t := range []struct {
 		key, ledger string
 		amount      float64

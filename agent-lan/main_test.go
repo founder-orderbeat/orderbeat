@@ -295,3 +295,26 @@ func TestHaltOnTallyErrorAndCompanyMismatch(t *testing.T) {
 		t.Fatalf("expected COMPANY_GUID_MISMATCH halt report, got %+v", haltCodes)
 	}
 }
+
+// A real TallyPrime answers with bare counts, and reports a refusal as an
+// exception with no reason.
+func TestParseRealTallyImportResponse(t *testing.T) {
+	_, _, lerr, err := ParseTallyImportResponse([]byte(`<RESPONSE><CREATED>0</CREATED><ALTERED>0</ALTERED><LASTVCHID>0</LASTVCHID><ERRORS>0</ERRORS><EXCEPTIONS>1</EXCEPTIONS></RESPONSE>`), "t", 0)
+	if err != nil || lerr == "" {
+		t.Errorf("an exception was taken as saved: %q %v", lerr, err)
+	}
+	_, _, lerr, _ = ParseTallyImportResponse([]byte(`<RESPONSE><LINEERROR>Bad Order Number in Voucher!</LINEERROR><EXCEPTIONS>1</EXCEPTIONS></RESPONSE>`), "t", 0)
+	if lerr != "Bad Order Number in Voucher!" {
+		t.Errorf("reason: %q", lerr)
+	}
+	rem, alt, lerr, err := ParseTallyImportResponse([]byte(`<RESPONSE><CREATED>0</CREATED><ALTERED>1</ALTERED><LASTVCHID>7</LASTVCHID><ERRORS>0</ERRORS><EXCEPTIONS>0</EXCEPTIONS></RESPONSE>`), "t", 0)
+	if err != nil || lerr != "" || alt != 7 || rem != "TALLY-REM-t" {
+		t.Errorf("saved: %q %d %q %v", rem, alt, lerr, err)
+	}
+	if _, _, lerr, _ = ParseTallyImportResponse([]byte(`<RESPONSE><CREATED>0</CREATED><ALTERED>0</ALTERED><IGNORED>1</IGNORED></RESPONSE>`), "t", 0); lerr == "" {
+		t.Error("nothing saved was taken as saved")
+	}
+	if got := tallyDueDate("2026-12-13"); got != `<ORDERDUEDATE JD="46368" P="13-Dec-2026">13-Dec-2026</ORDERDUEDATE>` {
+		t.Errorf("due date: %s", got)
+	}
+}

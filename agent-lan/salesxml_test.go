@@ -18,7 +18,7 @@ func TestSalesInvoiceXML(t *testing.T) {
 	if err := xml.Unmarshal([]byte(x), new(struct{})); err != nil {
 		t.Fatalf("not XML: %v", err)
 	}
-	for _, want := range []string{`VCHTYPE="OrderBeat Sales"`, "<VOUCHERNUMBER>OB/26-27/00001<", "<ORDERNO>SO/26-27/00009<", "<ORDERDUEDATE>20261210<",
+	for _, want := range []string{`VCHTYPE="OrderBeat Sales"`, "<VOUCHERNUMBER>OB/26-27/00001<", "<ORDERNO>SO/26-27/00009<", `<ORDERDUEDATE JD="46365" P="10-Dec-2026">`,
 		"<ISINVOICE>Yes<", "<LEDGERNAME>GST Sales<", "Rao &amp; Sons", "<AMOUNT>-5040.00<", "<BILLTYPE>New Ref<"} {
 		if !strings.Contains(x, want) {
 			t.Errorf("missing %s", want)
@@ -31,15 +31,22 @@ func TestSalesInvoiceXML(t *testing.T) {
 	}
 }
 
-func TestOrderNamesItselfOnlyWhenAsked(t *testing.T) {
+// A real TallyPrime refuses an order whose lines lack its number and due date.
+func TestOrderNamesItself(t *testing.T) {
 	v := testInvoice()
 	v.VoucherType, v.VoucherNumber = "SALES_ORDER", "SO/26-27/00009"
 	if x := BuildImportVoucherXML(v, "Acme"); !strings.Contains(x, "<ORDERNO>SO/26-27/00009<") || !strings.Contains(x, `VCHTYPE="Sales Order"`) {
 		t.Error("the order must carry its number on its lines")
 	}
 	v.OrderNumber = ""
-	if strings.Contains(BuildImportVoucherXML(v, "Acme"), "BATCHALLOCATIONS") {
-		t.Error("companies billing in Tally must get the same order as before")
+	x := BuildImportVoucherXML(v, "Acme")
+	for _, want := range []string{"<ORDERNO>SO/26-27/00009<", `<ORDERDUEDATE JD="46366" P="11-Dec-2026">`, "<GODOWNNAME>Main Location<", "<REFERENCE>SO/26-27/00009<", `OBJVIEW="Invoice Voucher View"`} {
+		if !strings.Contains(x, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	if strings.Contains(x, "BILLALLOCATIONS") {
+		t.Error("an order makes no bill")
 	}
 }
 
