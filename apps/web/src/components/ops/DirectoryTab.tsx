@@ -622,7 +622,7 @@ export function DirectoryTab({
                             <Field
                               key={f.key}
                               label={f.label}
-                              type={f.type === "tel" || f.type === "email" ? f.type : "text"}
+                              type={f.type === "tel" || f.type === "email" || f.type === "date" ? f.type : "text"}
                               inputMode={f.inputMode}
                               value={val}
                               onChange={setVal}
@@ -674,7 +674,7 @@ interface EditField {
   numeric?: boolean;
   /** Heading the field is shown under. */
   group?: string;
-  type?: "text" | "tel" | "email" | "select";
+  type?: "text" | "tel" | "email" | "date" | "select";
   options?: [string, string][];
   inputMode?: React.HTMLAttributes<HTMLInputElement>["inputMode"];
   /** Tidies what is typed (upper case, digits only). */
@@ -698,7 +698,33 @@ function extraRows(extra: Party["extra_fields"], editable: boolean): [string, st
 }
 
 function extraEditFields(extra: Party["extra_fields"]): EditField[] {
-  return (extra || []).map((x) => ({ group: "From your Tally", key: "extra." + x.id, label: x.label, value: x.value }));
+  return (extra || []).map((x) => {
+    const f: EditField = { group: "From your Tally", key: "extra." + x.id, label: x.label, value: x.value };
+    const blank: [string, string][] = x.required ? [] : [["", "—"]];
+    switch (x.kind) {
+      case "LIST":
+        f.type = "select";
+        f.options = [...blank, ...x.options.map((o): [string, string] => [o, o])];
+        if (x.value && !x.options.includes(x.value)) f.options.push([x.value, x.value]);
+        break;
+      case "YESNO":
+        f.type = "select";
+        f.options = [...blank, ["Yes", "Yes"], ["No", "No"]];
+        break;
+      case "DATE":
+        f.type = "date";
+        break;
+      case "NUMBER":
+        f.inputMode = "decimal";
+        f.check = (v) => (v.trim() && !Number.isFinite(Number(v)) ? `${x.label} must be a number` : "");
+        break;
+    }
+    if (x.required) {
+      const inner = f.check;
+      f.check = (v, all) => (v.trim() ? (inner ? inner(v, all) : "") : `Enter ${x.label}`);
+    }
+    return f;
+  });
 }
 
 /** Edit fields for a customer; office-only ones are left out for others. */

@@ -160,6 +160,9 @@ func (s *Server) handleUpdateParty(w http.ResponseWriter, r *http.Request, claim
 		if _, err := s.ensureWritableCompany(r, tx, claims.CompanyID); err != nil {
 			return err
 		}
+		if err := checkExtraChanges(r.Context(), tx, "parties", changes); err != nil {
+			return err
+		}
 		if _, err := editMaster(r.Context(), tx, "parties", id, changes); err != nil {
 			return err
 		}
@@ -238,6 +241,9 @@ func (s *Server) handleUpdateItem(w http.ResponseWriter, r *http.Request, claims
 	var status string
 	err := s.Store.WithTenantTx(r.Context(), claims.CompanyID, func(tx pgx.Tx) error {
 		if _, err := s.ensureWritableCompany(r, tx, claims.CompanyID); err != nil {
+			return err
+		}
+		if err := checkExtraChanges(r.Context(), tx, "stock_items", changes); err != nil {
 			return err
 		}
 		if _, err := editMaster(r.Context(), tx, "stock_items", id, changes); err != nil {

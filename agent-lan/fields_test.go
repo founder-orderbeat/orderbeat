@@ -10,7 +10,7 @@ import (
 
 // As Tally exports custom fields, with the &#4; it puts in "Not Applicable".
 const fieldsXML = `<ENVELOPE><BODY><DATA><COLLECTION>
-<STOCKITEM NAME="Tea"><GUID>g1</GUID><ALTERID> 12</ALTERID><NAME>Tea</NAME><CATEGORY>&#4; Not Applicable</CATEGORY>
+<STOCKITEM NAME="Tea"><GUID>g1</GUID><ALTERID> 12</ALTERID><NAME>Tea</NAME><DESCRIPTION>Assam leaf</DESCRIPTION><CATEGORY>&#4; Not Applicable</CATEGORY>
  <MRPDETAILS.LIST><FROMDATE>20240401</FROMDATE><MRPRATEDETAILS.LIST><STATENAME>Any</STATENAME><MRPRATE>120.00/Pcs</MRPRATE></MRPRATEDETAILS.LIST></MRPDETAILS.LIST>
  <UDF:PRINTEDPRICE.LIST DESC="` + "`Printed Price`" + `" ISLIST="YES" TYPE="Amount" INDEX="7001"><UDF:PRINTEDPRICE DESC="` + "`Printed Price`" + `">125.00</UDF:PRINTEDPRICE></UDF:PRINTEDPRICE.LIST>
  <UDF:CATEGORY.LIST DESC="` + "`Category`" + `" ISLIST="YES" TYPE="String" INDEX="7002"><UDF:CATEGORY>House</UDF:CATEGORY></UDF:CATEGORY.LIST>
@@ -61,8 +61,12 @@ func TestExtraFetch(t *testing.T) {
 
 func TestParseDiscovered(t *testing.T) {
 	f, err := ParseDiscovered(cleanTallyXML([]byte(fieldsXML)), "ITEM")
-	if err != nil || len(f) != 2 {
+	if err != nil || len(f) != 3 {
 		t.Fatalf("%v %+v", err, f)
+	}
+	// Tally's own: Category says nothing; MRP holds several values; GUID and Name are read anyway.
+	if f[2].Name != "DESCRIPTION" || !f[2].Standard || f[2].Samples[0] != "Assam leaf" {
+		t.Errorf("%+v", f[2])
 	}
 	if f[0].Name != "Printed Price" || f[0].UDFIndex != 7001 || f[0].UDFType != "Amount" || f[0].Samples[0] != "125.00" {
 		t.Errorf("%+v", f[0])

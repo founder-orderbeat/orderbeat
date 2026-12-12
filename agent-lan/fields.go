@@ -243,6 +243,33 @@ type foundField struct {
 	UDFType  string   `json:"udf_type"`
 	UDFIndex int      `json:"udf_index"`
 	Samples  []string `json:"samples"`
+	Standard bool     `json:"standard,omitempty"` // one of Tally's own fields
+}
+
+// maxStandardFound caps Tally's own fields listed per kind of record.
+const maxStandardFound = 60
+
+// skipStandard are Tally's own fields that are never worth offering: what
+// OrderBeat reads anyway, and Tally's bookkeeping.
+var skipStandard = map[string]bool{}
+
+func init() {
+	for _, t := range strings.Fields(`GUID ALTERID MASTERID NAME PARENT LANGUAGENAME OLDAUDITENTRYIDS ALTEREDON ENTEREDBY ALTEREDBY
+		RESERVEDNAME VOUCHERKEY VCHKEY PERSISTEDVIEW OBJVIEW CREATEDDATE ALTEREDDATE UPDATEDDATETIME
+		LEDGERMOBILE PARTYGSTIN LEDSTATENAME STATENAME CREDITLIMIT CLOSINGBALANCE BASEUNITS ADDITIONALUNITS DENOMINATOR CONVERSION
+		HSNCODE GSTDETAILS GSTAPPLICABLE GSTREGISTRATIONTYPE OPENINGVALUE CLOSINGVALUE CLOSINGRATE CLOSINGQTY
+		DATE VOUCHERNUMBER VOUCHERTYPENAME PARTYLEDGERNAME AMOUNT ORDERBEATSYNCTXNID ORDERBEATORIGIN`) {
+		skipStandard[t] = true
+	}
+}
+
+// emptyValue is a value that says nothing about a field.
+func emptyValue(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", "no", "0", "0.00", "not applicable", "?":
+		return true
+	}
+	return false
 }
 
 // discoverSample is how many of the newest records to look at: enough to meet
@@ -266,7 +293,8 @@ func BuildDiscoverXML(tallyType string, fromAlterID int64, companyName string, o
 </ENVELOPE>`, tallyType, esc(companyName), tallyType, tallyType, kind, fromAlterID, kindFormula)
 }
 
-// ParseDiscovered lists the custom fields on the records in Tally's answer.
+// ParseDiscovered lists the custom fields on the records in Tally's answer,
+// then Tally's own single-value fields that have a value somewhere.
 func ParseDiscovered(raw []byte, entity string) ([]foundField, error) {
 	var env struct {
 		Coll xmlNode `xml:"BODY>DATA>COLLECTION"`
@@ -276,9 +304,38 @@ func ParseDiscovered(raw []byte, entity string) ([]foundField, error) {
 	}
 	var out []foundField
 	at := map[string]int{}
+	type std struct {
+		name    string
+		samples []string
+	}
+	var stds []*std
+	stdAt := map[string]*std{}
 	for _, rec := range env.Coll.Nodes {
 		for _, n := range rec.Nodes {
 			if !n.isUDF() {
+				// A field with one value: plain text, or a list holding just that.
+				key := tagKey(n.XMLName.Local)
+				v := n.leaf()
+				single := len(n.Nodes) == 0 || (len(n.Nodes) == 1 && len(n.Nodes[0].Nodes) == 0 && !n.Nodes[0].isUDF())
+				if !single || emptyValue(v) || skipStandard[key] || !reMethod.MatchString(key) {
+					continue
+				}
+				s := stdAt[key]
+				if s == nil {
+					if len(stds) >= maxStandardFound {
+						continue
+					}
+					s = &std{name: key}
+					stdAt[key] = s
+					stds = append(stds, s)
+				}
+				dup := false
+				for _, x := range s.samples {
+					dup = dup || x == v
+				}
+				if !dup && len(s.samples) < 3 {
+					s.samples = append(s.samples, v)
+				}
 				continue
 			}
 			key, v := tagKey(n.XMLName.Local), n.leaf()
@@ -302,6 +359,11 @@ func ParseDiscovered(raw []byte, entity string) ([]foundField, error) {
 			}
 		}
 	}
+	for _, s := range stds {
+		if _, clash := at[s.name]; !clash { // a custom field of the same name wins
+			out = append(out, foundField{Entity: entity, Name: s.name, Samples: s.samples, Standard: true})
+		}
+	}
 	return out, nil
 }
 
@@ -312,6 +374,7 @@ func discoverFields(cfg Config, token string, watermarks map[string]int64) {
 		{"CUSTOMER", "Ledger", "LEDGER_PARTY", ""}, {"ITEM", "StockItem", "STOCK_ITEM", ""},
 		{"ORDER", "Voucher", "VCH_SALES_ORDER", voucherKinds[0].filter}, {"ORDER", "Voucher", "VCH_SALES", voucherKinds[1].filter},
 	} {
+		// Orders: only custom fields, which are what order fields use.
 		var only []string
 		if k.only != "" {
 			only = []string{k.only}
@@ -326,7 +389,11 @@ func discoverFields(cfg Config, token string, watermarks map[string]int64) {
 			log.Printf("[AGENT_LAN] looking for custom fields: %v", err)
 			continue
 		}
-		found = append(found, f...)
+		for _, x := range f {
+			if !x.Standard || k.entity != "ORDER" {
+				found = append(found, x)
+			}
+		}
 	}
 	log.Printf("[AGENT_LAN] custom Tally fields found: %d", len(found))
 	reportFields(cfg, map[string]any{"discover": token, "found": found})

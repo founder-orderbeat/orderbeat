@@ -24,7 +24,13 @@ type TallyField = {
   modes: Mode[];
   samples: string[];
   found_in_tally: boolean;
+  native: boolean;
+  kind: Kind;
+  options: string[];
+  required: boolean;
 };
+type Kind = "TEXT" | "NUMBER" | "DATE" | "YESNO" | "LIST";
+const KIND_LABEL: Record<Kind, string> = { TEXT: "Text", NUMBER: "Number", DATE: "Date", YESNO: "Yes or no", LIST: "A list" };
 type PageData = {
   core: Record<Entity, string[]>;
   fields: TallyField[];
@@ -180,7 +186,8 @@ export default function TallyFieldsPage() {
                       <div className="min-w-0 flex-1 basis-48">
                         <div className="text-sm font-semibold text-slate-900">
                           {f.label}
-                          {f.custom && <span className="ml-2 rounded-full bg-violet-50 px-2 py-0.5 text-xs font-semibold text-violet-700">Custom</span>}
+                          {f.custom && !f.native && <span className="ml-2 rounded-full bg-violet-50 px-2 py-0.5 text-xs font-semibold text-violet-700">Custom</span>}
+                          {f.native && <span className="ml-2 rounded-full bg-sky-50 px-2 py-0.5 text-xs font-semibold text-sky-800">Tally&apos;s own, read only</span>}
                         </div>
                         <div className="break-words text-xs text-slate-500">
                           In Tally: {f.tally_name}
@@ -211,7 +218,11 @@ export default function TallyFieldsPage() {
                       </select>
                     </div>
                     {f.custom && f.target === "" && f.mode !== "OFF" && (
-                      <RenameField key={f.label} label={f.label} onSave={(label) => send(f.id, `/v1/tally/fields/${f.id}`, "PUT", { label }, `Renamed to ${label}.`)} />
+                      <>
+                        <RenameField key={f.label} label={f.label} onSave={(label) => send(f.id, `/v1/tally/fields/${f.id}`, "PUT", { label }, `Renamed to ${label}.`)} />
+                        <FieldType key={`${f.kind}|${f.options.join("|")}|${f.required}`} field={f} busy={busy !== ""}
+                          onSave={(change) => send(f.id, `/v1/tally/fields/${f.id}`, "PUT", change, `${f.label} saved.`)} />
+                      </>
                     )}
                     {confirm?.field.id === f.id && (
                       <div role="alertdialog" aria-label={`Let OrderBeat change ${f.label} in Tally`} className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
@@ -252,6 +263,47 @@ export default function TallyFieldsPage() {
         </div>
       )}
     </AppShell>
+  );
+}
+
+/** Type, choices and "required" of a field kept in OrderBeat. */
+function FieldType({ field, busy, onSave }: { field: TallyField; busy: boolean; onSave: (change: Record<string, unknown>) => Promise<boolean> }) {
+  const [kind, setKind] = useState<Kind>(field.kind);
+  const [options, setOptions] = useState(field.options.join(", "));
+  const list = () => options.split(",").map((o) => o.trim()).filter(Boolean);
+  return (
+    <div className="mt-2 flex flex-wrap items-end gap-3 text-xs">
+      <label className="flex flex-col gap-1 font-semibold text-slate-700">
+        Type
+        <select
+          className={`${input} w-36`}
+          value={kind}
+          disabled={busy}
+          onChange={(e) => {
+            const k = e.target.value as Kind;
+            setKind(k);
+            if (k !== "LIST") void onSave({ kind: k });
+          }}
+        >
+          {(Object.keys(KIND_LABEL) as Kind[]).map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
+        </select>
+      </label>
+      {kind === "LIST" && (
+        <>
+          <label className="flex min-w-48 flex-1 flex-col gap-1 font-semibold text-slate-700">
+            Choices, separated by commas
+            <input className={input} value={options} maxLength={1000} onChange={(e) => setOptions(e.target.value)} />
+          </label>
+          <button type="button" className={btnOutline} disabled={busy || list().length === 0} onClick={() => void onSave({ kind, options: list() })}>
+            Save choices
+          </button>
+        </>
+      )}
+      <label className="flex items-center gap-2 pb-2 font-semibold text-slate-700">
+        <input type="checkbox" checked={field.required} disabled={busy} onChange={(e) => void onSave({ required: e.target.checked })} />
+        Required when editing in OrderBeat
+      </label>
+    </div>
   );
 }
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -123,6 +124,10 @@ type tallyField struct {
 	Modes    []string `json:"modes"`
 	Samples  []string `json:"samples"`
 	Found    bool     `json:"found_in_tally"`
+	Native   bool     `json:"native"` // one of Tally's own fields: read only
+	Kind     string   `json:"kind"`   // custom fields kept here: TEXT | NUMBER | DATE | YESNO | LIST
+	Options  []string `json:"options"`
+	Required bool     `json:"required"`
 	UDFType  string   `json:"-"`
 	UDFIndex int      `json:"-"`
 	std      stdTallyField
@@ -160,7 +165,7 @@ func tableOf(entity string) string {
 // loadTallyFields returns every field of the company (the tenant of tx).
 func loadTallyFields(ctx context.Context, tx pgx.Tx) ([]tallyField, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT id::text, entity, std_key, tally_name, label, target, mode, udf_type, udf_index, samples, found_in_tally
+		SELECT id::text, entity, std_key, tally_name, label, target, mode, udf_type, udf_index, samples, found_in_tally, native, kind, options, required
 		FROM tally_fields WHERE entity <> 'ORDER' ORDER BY created_at, tally_name`)
 	if err != nil {
 		return nil, err
@@ -171,8 +176,8 @@ func loadTallyFields(ctx context.Context, tx pgx.Tx) ([]tallyField, error) {
 	for rows.Next() {
 		var f tallyField
 		var key string
-		var samples []byte
-		if err := rows.Scan(&f.ID, &f.Entity, &key, &f.Tally, &f.Label, &f.Target, &f.Mode, &f.UDFType, &f.UDFIndex, &samples, &f.Found); err != nil {
+		var samples, options []byte
+		if err := rows.Scan(&f.ID, &f.Entity, &key, &f.Tally, &f.Label, &f.Target, &f.Mode, &f.UDFType, &f.UDFIndex, &samples, &f.Found, &f.Native, &f.Kind, &options, &f.Required); err != nil {
 			return nil, err
 		}
 		if key != "" {
@@ -181,8 +186,12 @@ func loadTallyFields(ctx context.Context, tx pgx.Tx) ([]tallyField, error) {
 		}
 		f.Custom = true
 		f.Modes = []string{modeOff, modeFrom, modeTo, modeBoth}
-		f.Samples = []string{}
+		if f.Native {
+			f.Modes = []string{modeOff, modeFrom}
+		}
+		f.Samples, f.Options = []string{}, []string{}
 		_ = json.Unmarshal(samples, &f.Samples)
+		_ = json.Unmarshal(options, &f.Options)
 		if f.Label == "" {
 			f.Label = f.Tally
 		}
@@ -198,7 +207,7 @@ func loadTallyFields(ctx context.Context, tx pgx.Tx) ([]tallyField, error) {
 			m = d.Default
 		}
 		out = append(out, tallyField{ID: "std." + d.Entity + "." + d.Key, Entity: d.Entity, Label: d.Label, Tally: d.Tally,
-			Mode: m, Modes: d.Modes, Samples: []string{}, Found: true, std: d})
+			Mode: m, Modes: d.Modes, Samples: []string{}, Options: []string{}, Kind: "TEXT", Found: true, std: d})
 	}
 	return append(out, custom...), nil
 }
@@ -465,9 +474,12 @@ func addOutgoingFields(ctx context.Context, tx pgx.Tx, out []outboxMaster) error
 
 // extraFieldView is an extra field's value on a customer or item screen.
 type extraFieldView struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
-	Value string `json:"value"`
+	ID       string   `json:"id"`
+	Label    string   `json:"label"`
+	Value    string   `json:"value"`
+	Kind     string   `json:"kind"`
+	Options  []string `json:"options"`
+	Required bool     `json:"required"`
 }
 
 // extraFieldViewer returns a function that turns stored extra_fields into what
@@ -491,7 +503,7 @@ func extraFieldViewer(ctx context.Context, tx pgx.Tx, table string) (func([]byte
 		_ = json.Unmarshal(raw, &vals)
 		out := make([]extraFieldView, 0, len(on))
 		for _, f := range on {
-			out = append(out, extraFieldView{ID: f.ID, Label: f.Label, Value: vals[f.ID]})
+			out = append(out, extraFieldView{ID: f.ID, Label: f.Label, Value: vals[f.ID], Kind: f.Kind, Options: f.Options, Required: f.Required})
 		}
 		return out
 	}, nil
@@ -512,6 +524,44 @@ func extraFieldChanges(in map[string]json.RawMessage, changes map[string]string)
 		changes["extra."+id] = clip(strings.TrimSpace(v), 500)
 	}
 	return nil
+}
+
+// checkExtraChanges checks values typed into a company's own fields against
+// their type. A required one cannot be emptied. Values read from Tally are
+// not checked: Tally is the record of what was entered there.
+func checkExtraChanges(ctx context.Context, tx pgx.Tx, table string, changes map[string]string) error {
+	var all []tallyField
+	for k, v := range changes {
+		id, ok := strings.CutPrefix(k, "extra.")
+		if !ok {
+			continue
+		}
+		if all == nil {
+			var err error
+			if all, err = loadTallyFields(ctx, tx); err != nil {
+				return err
+			}
+		}
+		for _, f := range all {
+			if f.ID != id || f.Entity != entityOf(table) {
+				continue
+			}
+			clean, err := f.asOrderField().clean(v)
+			if err != nil {
+				return err
+			}
+			if f.Required && clean == "" {
+				return inputError{f.Label + " is required"}
+			}
+			changes[k] = clean
+		}
+	}
+	return nil
+}
+
+// asOrderField lends a field the order fields' checks of a value.
+func (f tallyField) asOrderField() orderField {
+	return orderField{Label: f.Label, Kind: f.Kind, Options: f.Options}
 }
 
 // ---------------------------------------------------------------- connector --
@@ -550,7 +600,7 @@ func agentFieldConfig(ctx context.Context, tx pgx.Tx, companyID string, reads in
 		if !f.reads() {
 			continue
 		}
-		a := agentTallyField{ID: f.ID, Entity: f.Entity, Custom: f.Custom, Fetch: f.std.Fetch, Tag: f.std.Tag}
+		a := agentTallyField{ID: f.ID, Entity: f.Entity, Custom: f.Custom && !f.Native, Fetch: f.std.Fetch, Tag: f.std.Tag}
 		if f.Custom {
 			a.Fetch = f.Tally
 		}
@@ -590,6 +640,7 @@ func (s *Server) handleAgentFields(w http.ResponseWriter, r *http.Request) {
 			UDFType  string   `json:"udf_type"`
 			UDFIndex int      `json:"udf_index"`
 			Samples  []string `json:"samples"`
+			Standard bool     `json:"standard"`
 		} `json:"found"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
@@ -617,6 +668,9 @@ func (s *Server) handleAgentFields(w http.ResponseWriter, r *http.Request) {
 			if (f.Entity != "CUSTOMER" && f.Entity != "ITEM" && f.Entity != "ORDER") || !reTallyName.MatchString(f.Name) || n >= 200 || strings.HasPrefix(strings.ToUpper(f.Name), "ORDERBEAT") {
 				continue
 			}
+			if f.Standard && (f.Entity == "ORDER" || offeredAlready(f.Entity, f.Name)) {
+				continue
+			}
 			if len(f.Samples) > 3 {
 				f.Samples = f.Samples[:3]
 			}
@@ -631,11 +685,12 @@ func (s *Server) handleAgentFields(w http.ResponseWriter, r *http.Request) {
 			}
 			raw, _ := json.Marshal(f.Samples)
 			if _, err := tx.Exec(r.Context(), `
-				INSERT INTO tally_fields (company_id, entity, tally_name, label, udf_type, udf_index, samples, found_in_tally)
-				VALUES ($1,$2,$3,$3,$4,$5,$6::jsonb,TRUE)
+				INSERT INTO tally_fields (company_id, entity, tally_name, label, udf_type, udf_index, samples, found_in_tally, native)
+				VALUES ($1,$2,$3,$3,$4,$5,$6::jsonb,TRUE,$7)
 				ON CONFLICT (company_id, entity, upper(tally_name)) WHERE tally_name <> '' DO UPDATE SET
-					udf_type = EXCLUDED.udf_type, udf_index = EXCLUDED.udf_index, samples = EXCLUDED.samples, found_in_tally = TRUE
-			`, companyID, f.Entity, f.Name, clip(f.UDFType, 20), f.UDFIndex, string(raw)); err != nil {
+					udf_type = EXCLUDED.udf_type, udf_index = EXCLUDED.udf_index, samples = EXCLUDED.samples, found_in_tally = TRUE,
+					native = EXCLUDED.native, mode = CASE WHEN EXCLUDED.native AND tally_fields.mode IN ('TO_TALLY','BOTH') THEN 'FROM_TALLY' ELSE tally_fields.mode END
+			`, companyID, f.Entity, f.Name, clip(f.UDFType, 20), f.UDFIndex, string(raw), f.Standard); err != nil {
 				return err
 			}
 			n++
@@ -654,6 +709,17 @@ func (s *Server) handleAgentFields(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// offeredAlready: Tally's own fields the page lists anyway, or reads always.
+func offeredAlready(entity, name string) bool {
+	key := strings.ToUpper(strings.ReplaceAll(name, " ", ""))
+	for _, d := range stdTallyFields {
+		if d.Entity == entity && (key == d.Fetch || key == d.Tag) {
+			return true
+		}
+	}
+	return false
 }
 
 // requestResync makes the next sync read every customer (or item) again.
@@ -795,9 +861,12 @@ func (s *Server) handleTallyFieldAdd(w http.ResponseWriter, r *http.Request, cla
 func (s *Server) handleTallyFieldPut(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
 	id := r.PathValue("id")
 	var in struct {
-		Mode   *string `json:"mode"`
-		Label  *string `json:"label"`
-		Target *string `json:"target"`
+		Mode     *string   `json:"mode"`
+		Label    *string   `json:"label"`
+		Target   *string   `json:"target"`
+		Kind     *string   `json:"kind"`
+		Options  *[]string `json:"options"`
+		Required *bool     `json:"required"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -832,6 +901,23 @@ func (s *Server) handleTallyFieldPut(w http.ResponseWriter, r *http.Request, cla
 		if f.Custom && in.Target != nil {
 			f.Target = *in.Target
 		}
+		if f.Custom && in.Kind != nil {
+			f.Kind = *in.Kind
+		}
+		if f.Custom && in.Options != nil {
+			f.Options = []string{}
+			for _, o := range *in.Options {
+				if o = clip(strings.TrimSpace(o), 60); o != "" && !slices.Contains(f.Options, o) {
+					f.Options = append(f.Options, o)
+				}
+			}
+		}
+		if f.Custom && in.Required != nil {
+			f.Required = *in.Required
+		}
+		if err := checkFieldKind(f); err != nil {
+			return err
+		}
 		addon, err := usesAddon(ctx, tx)
 		if err != nil {
 			return err
@@ -840,7 +926,9 @@ func (s *Server) handleTallyFieldPut(w http.ResponseWriter, r *http.Request, cla
 			return err
 		}
 		if f.Custom {
-			_, err = tx.Exec(ctx, `UPDATE tally_fields SET mode = $2, label = $3, target = $4, updated_at = NOW() WHERE id = $1`, f.ID, f.Mode, f.Label, f.Target)
+			opts, _ := json.Marshal(f.Options)
+			_, err = tx.Exec(ctx, `UPDATE tally_fields SET mode = $2, label = $3, target = $4, kind = $5, options = $6::jsonb, required = $7, updated_at = NOW() WHERE id = $1`,
+				f.ID, f.Mode, f.Label, f.Target, f.Kind, string(opts), f.Required)
 		} else {
 			_, err = tx.Exec(ctx, `
 				INSERT INTO tally_fields (company_id, entity, std_key, label, mode) VALUES ($1,$2,$3,$4,$5)
@@ -858,6 +946,24 @@ func (s *Server) handleTallyFieldPut(w http.ResponseWriter, r *http.Request, cla
 		return db.LogAudit(ctx, tx, claims.CompanyID, claims.UserID, "TALLY_FIELD_CHANGED", "TALLY_FIELD", "", map[string]any{
 			"field": f.Label, "entity": f.Entity, "from": old.Mode, "to": f.Mode, "target": f.Target})
 	})
+}
+
+// checkFieldKind checks a custom field's type. Types and "required" are for
+// fields kept here; one that fills an OrderBeat field has that field's rules.
+func checkFieldKind(f tallyField) error {
+	switch f.Kind {
+	case "TEXT", "NUMBER", "DATE", "YESNO":
+	case "LIST":
+		if len(f.Options) == 0 || len(f.Options) > 50 {
+			return inputError{f.Label + ": enter between 1 and 50 choices"}
+		}
+	default:
+		return inputError{"choose a type for " + f.Label}
+	}
+	if f.Target != "" && (f.Kind != "TEXT" || f.Required) {
+		return inputError{f.Label + " fills " + f.Target + ", which has its own rules: set its type back to text"}
+	}
+	return nil
 }
 
 // checkTallyField says why a change cannot be made, in words for the person making it.

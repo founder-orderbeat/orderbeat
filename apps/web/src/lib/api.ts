@@ -49,7 +49,17 @@ export interface Party {
   tally_status?: TallyStatus;
   tally_error?: string;
   /** The company's own Tally fields that are switched on. */
-  extra_fields?: { id: string; label: string; value: string }[];
+  extra_fields?: ExtraField[];
+}
+
+/** One of the company's own fields on a customer or item. */
+export interface ExtraField {
+  id: string;
+  label: string;
+  value: string;
+  kind: "TEXT" | "NUMBER" | "DATE" | "YESNO" | "LIST";
+  options: string[];
+  required: boolean;
 }
 
 /** Where a customer or item stands with Tally. */
@@ -80,7 +90,7 @@ export interface StockItem {
   tally_status?: TallyStatus;
   tally_error?: string;
   /** The company's own Tally fields that are switched on. */
-  extra_fields?: { id: string; label: string; value: string }[];
+  extra_fields?: ExtraField[];
 }
 
 export interface StockBatch {
