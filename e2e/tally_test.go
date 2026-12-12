@@ -511,4 +511,31 @@ func TestTallyAddonFields(t *testing.T) {
 	}
 	_, _ = call("POST", "/v1/tdl/sync/runs/"+run+"/finish", key, map[string]any{"alter_id": "600001"}, newer...)
 	_, _ = call("POST", "/v1/sync/outbox/"+invTxn+"/ack", key, map[string]any{"company_id": tn.CompanyID, "status": "SYNCED", "remote_id": "y", "alter_id": 1}, "X-Company-ID", tn.CompanyID)
+
+	// Order fields: read through the fields file; the add-on cannot write them.
+	putFields := func(want int, f ...map[string]any) []map[string]any {
+		t.Helper()
+		return listOf(tn.admin().must(t, []int{want}, "PUT", "/v1/order-fields", map[string]any{"fields": f}).m(t)["fields"])
+	}
+	t.Cleanup(func() { putFields(200) })
+	putFields(400, map[string]any{"label": "Truck", "kind": "TEXT", "tally_name": "Truck No", "tally_mode": "BOTH"})
+	truck := str(putFields(200, map[string]any{"label": "Truck", "kind": "TEXT", "tally_name": "Truck No", "tally_mode": "FROM_TALLY"})[0], "id")
+	if f := string(ok(t, tn.admin(), "GET", "/v1/tally/fields/addon-file", nil).Body); !strings.Contains(f, "[#Collection: OBTallyOrders]") || !strings.Contains(f, `"o_`+truck+`=" + $$String:$TruckNo`) {
+		t.Errorf("fields file: %s", f)
+	}
+	no := "ADF" + w.Run
+	st, _ = call("GET", "/v1/tdl/sync/start?trigger=E2E", key, nil, newer...)
+	run = str(st.m(t), "run_id")
+	r, err = call("POST", "/v1/tdl/sync/runs/"+run+"/inbound", key, map[string]any{"kind": "VOUCHER", "guid": "ADDON-SO-" + w.Run, "alter_id": "600003",
+		"voucher_type": "Sales Order", "voucher_number": no, "net_amount": "100", "date": "20260401", "party_name": name, "extras": "o_" + truck + "=KA09 T 1|~|o_nonsense=x|~|"}, newer...)
+	if err != nil || r.Status != 200 || str(r.m(t), "ok") != "Yes" {
+		t.Fatalf("order from the add-on: %v %s", err, r)
+	}
+	v := findBy(items(t, ok(t, tn.admin(), "GET", "/v1/vouchers?q="+no, nil)), "voucher_number", no)
+	if v == nil {
+		t.Fatal("order from the add-on missing")
+	}
+	if got := vFields(t, tn.admin(), str(v, "id")); got != "Truck=KA09 T 1;" {
+		t.Errorf("order field from the add-on: %q", got)
+	}
 }

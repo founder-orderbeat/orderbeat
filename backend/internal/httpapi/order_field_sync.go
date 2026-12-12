@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/orderbeat/backend-api/backend/internal/tdlplan"
 )
 
 // Order fields kept in step with custom fields on Tally's vouchers. The field
@@ -55,6 +57,10 @@ func checkOrderFieldSync(ctx context.Context, tx pgx.Tx, fields []orderField) er
 	if err != nil {
 		return err
 	}
+	old, err := oldAddon(ctx, tx, tdlplan.InvoiceVersion)
+	if err != nil {
+		return err
+	}
 	used := map[string]string{}
 	for i := range fields {
 		f := &fields[i]
@@ -70,14 +76,17 @@ func checkOrderFieldSync(ctx context.Context, tx pgx.Tx, fields []orderField) er
 		if !reTallyName.MatchString(f.TallyName) {
 			return inputError{f.Label + ": enter the field's name in Tally: letters, numbers, spaces and _ only"}
 		}
-		if addon {
-			return inputError{"the Tally add-on cannot keep " + f.Label + " in Tally; this needs the LAN connector"}
+		if addon && f.writes() {
+			return inputError{"the Tally add-on can only read " + f.Label + " from Tally: choose From Tally, or use the LAN connector"}
 		}
 		key := strings.ToUpper(f.TallyName)
 		if other := used[key]; other != "" {
 			return inputError{f.Label + " and " + other + " use the same Tally field"}
 		}
 		used[key] = f.Label
+		if old {
+			return inputError{"your Tally add-on is too old to read order fields. Install version " + tdlplan.InvoiceVersion + " or later"}
+		}
 		if f.writes() {
 			known := false
 			for _, t := range found {

@@ -579,6 +579,14 @@ func (s *Server) handleTDLInbound(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// Order fields, through the same file: o_<id>=value|~|...
+	if kind == "VOUCHER" {
+		for _, part := range strings.Split(str("extras"), "|~|") {
+			if k, v, ok := strings.Cut(part, "="); ok && strings.HasPrefix(k, "o_") && strings.TrimSpace(v) != "" {
+				fields[strings.TrimPrefix(k, "o_")] = strings.TrimSpace(v)
+			}
+		}
+	}
 	if len(fields) > 0 {
 		snap["fields"] = fields
 	}

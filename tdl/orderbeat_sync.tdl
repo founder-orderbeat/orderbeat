@@ -334,6 +334,10 @@
     Type : String
 [Variable: OBInTxn]
     Type : String
+;; Values of the company's own order fields, "o_<id>=value|~|...", filled in by
+;; its fields file (orderbeat_fields.tdl), which redefines OBExtras below.
+[Variable: OBInExtras]
+    Type : String
 
 [System: Variable]
     OrderBeatMinAlterID          : 0
@@ -443,6 +447,7 @@
     OBInDate          : ""
     OBInParty         : ""
     OBInTxn           : ""
+    OBInExtras        : ""
 
 ;; ----------------------------------------------------------------------------
 ;; Connection formulas
@@ -1200,7 +1205,7 @@
     Line : OBInboundPayloadLine
 
 [Line: OBInboundPayloadLine]
-    Fields : OBIP Kind, OBIP GUID, OBIP Alter, OBIP Name, OBIP Parent, OBIP Phone, OBIP GSTIN, OBIP State, OBIP Credit, OBIP Closing, OBIP HSN, OBIP Base, OBIP Alt, OBIP Den, OBIP Conv, OBIP VType, OBIP VNum, OBIP Amount, OBIP Date, OBIP Party, OBIP Txn, OBIP FContact, OBIP FEmail, OBIP FPincode, OBIP FPAN, OBIP FCreditDays, OBIP FBrand
+    Fields : OBIP Kind, OBIP GUID, OBIP Alter, OBIP Name, OBIP Parent, OBIP Phone, OBIP GSTIN, OBIP State, OBIP Credit, OBIP Closing, OBIP HSN, OBIP Base, OBIP Alt, OBIP Den, OBIP Conv, OBIP VType, OBIP VNum, OBIP Amount, OBIP Date, OBIP Party, OBIP Txn, OBIP FContact, OBIP FEmail, OBIP FPincode, OBIP FPAN, OBIP FCreditDays, OBIP FBrand, OBIP Extras
 
 [Field: OBIP Kind]
     Set as  : ##OBInKind
@@ -1285,6 +1290,9 @@
 [Field: OBIP FBrand]
     Set as  : ##OBInFBrand
     JSONTag : "f_brand"
+[Field: OBIP Extras]
+    Set as  : ##OBInExtras
+    JSONTag : "extras"
 
 [Function: OBClearInbound]
     Parameter : pKind : String
@@ -1315,6 +1323,7 @@
     25 : Set : OBInFPAN        : ""
     26 : Set : OBInFCreditDays : ""
     27 : Set : OBInFBrand      : ""
+    28 : Set : OBInExtras      : ""
 
 ;; Sends the current OBIn* record; stops the pull if OrderBeat halts.
 [Function: OBPostInbound]
@@ -1390,6 +1399,7 @@
 [Collection: OBTallyOrders]
     Type   : Voucher
     Fetch  : GUID, AlterID, VoucherNumber, VoucherTypeName, Date, PartyLedgerName, Amount, OrderBeatSyncTxnID
+    Compute : OBExtras : ""
     Filter : OBVoucherAfter, OBIsOrderVch
     Sort   : Default : $AlterID
 
@@ -1407,9 +1417,10 @@
     11 :       Set  : OBInDate      : $$String:$Date
     12 :       Set  : OBInParty     : $PartyLedgerName
     13 :       Set  : OBInTxn       : $OrderBeatSyncTxnID
-    14 :       Call : OBPostInbound
-    15 :    End If
-    16 : End Walk
+    14 :       Set  : OBInExtras    : $OBExtras
+    15 :       Call : OBPostInbound
+    16 :    End If
+    17 : End Walk
 
 ;; ----------------------------------------------------------------------------
 ;; 6. Run summary
