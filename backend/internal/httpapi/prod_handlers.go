@@ -131,6 +131,9 @@ func (s *Server) handleGetVoucherDetail(w http.ResponseWriter, r *http.Request, 
 			// Invoices: the godowns and batches the goods are from.
 			Batches   []lineBatch `json:"batches"`
 			BatchText string      `json:"batch_text"`
+			// The line's own fields (036).
+			Fields    []map[string]any `json:"fields"`
+			rawFields []byte
 			itemID    string
 			lineID    string
 			free      float64
@@ -141,7 +144,8 @@ func (s *Server) handleGetVoucherDetail(w http.ResponseWriter, r *http.Request, 
 			       vl.unit_rate, vl.gst_rate, vl.cgst_amount, vl.sgst_amount, vl.igst_amount,
 			       COALESCE(vl.scheme_hint,''), vl.line_total, `+lineQtySQL+`::float8, `+billedQtySQL+`::float8,
 			       COALESCE(vl.rate_unit,''), si.id::text, vl.id::text,
-			       (CASE WHEN vl.free_qty_base > 0 THEN vl.free_qty_base ELSE vl.free_boxes * GREATEST(si.box_qty,1) END)::float8
+			       (CASE WHEN vl.free_qty_base > 0 THEN vl.free_qty_base ELSE vl.free_boxes * GREATEST(si.box_qty,1) END)::float8,
+			       vl.extra_fields
 			FROM voucher_lines vl
 			JOIN stock_items si ON si.id = vl.item_id
 			WHERE vl.voucher_id = $1
@@ -152,7 +156,7 @@ func (s *Server) handleGetVoucherDetail(w http.ResponseWriter, r *http.Request, 
 				var l lineDTO
 				if lRows.Scan(&l.LineNo, &l.SKU, &l.ItemName, &l.HSNCode, &l.Boxes, &l.LoosePcs, &l.FreeBoxes,
 					&l.UnitRate, &l.GSTRate, &l.CGST, &l.SGST, &l.IGST, &l.Scheme, &l.LineTotal,
-					&l.Qty, &l.BilledQty, &l.RateUnit, &l.itemID, &l.lineID, &l.free) == nil {
+					&l.Qty, &l.BilledQty, &l.RateUnit, &l.itemID, &l.lineID, &l.free, &l.rawFields) == nil {
 					lines = append(lines, l)
 				}
 			}
@@ -169,6 +173,9 @@ func (s *Server) handleGetVoucherDetail(w http.ResponseWriter, r *http.Request, 
 				return err
 			}
 			l.BatchText = batchText(l.Batches)
+			if l.Fields, err = viewOrderFields(r.Context(), tx, claims.Role, l.rawFields); err != nil {
+				return err
+			}
 			l.BaseUnit, l.QtyText = info.Ladder.Base, info.Ladder.Format(l.Qty)
 			if l.RateUnit == "" {
 				l.RateUnit = info.RateUnit
@@ -513,7 +520,7 @@ func (s *Server) handleSyncBootstrap(w http.ResponseWriter, r *http.Request, cla
 		}
 
 		payload = map[string]any{
-			"order_fields":              orderFieldsFor(allFields, claims.Role),
+			"order_fields":              orderFieldsOf(allFields, claims.Role, "ORDER"),
 			"can_bill":                  inv.mayBill(claims.Role),
 			"company_state_code":        compState,
 			"geofence_radius_m":         geofenceM,

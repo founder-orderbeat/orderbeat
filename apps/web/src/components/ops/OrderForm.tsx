@@ -9,6 +9,7 @@ import { useSearch } from "@/lib/use-search";
 import { CustomerPicker } from "@/components/ops/CustomerPicker";
 import { Field, SelectField } from "@/components/ui/Field";
 import type { OrderField } from "@/lib/orderFields";
+import { OrderFieldInput, fieldsOn } from "@/components/ops/OrderFieldInput";
 
 // New order: find the customer, add as many items as needed (quantity in any of
 // the item's units), see an estimate with GST, then confirm. The server prices
@@ -94,9 +95,16 @@ export function OrderForm({
   const [customerPO, setCustomerPO] = useState("");
   const [note, setNote] = useState("");
   const [extra, setExtra] = useState<OrderField[]>([]);
+  const [lineFields, setLineFields] = useState<OrderField[]>([]);
   const [values, setValues] = useState<Record<string, string>>({});
+  const [lineValues, setLineValues] = useState<Record<number, Record<string, string>>>({});
   useEffect(() => {
-    apiFetch<{ fields: OrderField[] }>("/v1/order-fields", {}, token).then((r) => setExtra(r.fields)).catch(() => undefined);
+    apiFetch<{ fields: OrderField[] }>("/v1/order-fields", {}, token)
+      .then((r) => {
+        setExtra(fieldsOn(r.fields, "ORDER"));
+        setLineFields(fieldsOn(r.fields, "LINE"));
+      })
+      .catch(() => undefined);
   }, [token]);
   const [canBill, setCanBill] = useState(false);
   useEffect(() => {
@@ -134,7 +142,7 @@ export function OrderForm({
       party_id: party.id,
       lines: lines
         .filter((l) => l.item && toQuantities(l.qty).length > 0)
-        .map((l) => ({ sku: l.item!.sku, quantities: toQuantities(l.qty) })),
+        .map((l) => ({ sku: l.item!.sku, quantities: toQuantities(l.qty), fields: lineFields.length ? lineValues[l.key] || {} : undefined })),
       delivery_date: deliveryDate || undefined,
       customer_po: customerPO.trim() || undefined,
       delivery_note: note.trim() || undefined,
@@ -207,6 +215,19 @@ export function OrderForm({
                   <Trash2 className="h-4 w-4" />
                 </button>
               </div>
+              {l.item && lineFields.length > 0 && (
+                <div className="col-span-12 grid gap-2 sm:grid-cols-3">
+                  {lineFields.map((f) => (
+                    <OrderFieldInput
+                      key={f.id}
+                      f={f}
+                      label={`${f.label}, ${l.item!.name}`}
+                      value={lineValues[l.key]?.[f.id] || ""}
+                      onChange={(v) => setLineValues((x) => ({ ...x, [l.key]: { ...x[l.key], [f.id]: v } }))}
+                    />
+                  ))}
+                </div>
+              )}
             </div>
           );
         })}
@@ -219,15 +240,9 @@ export function OrderForm({
         <Field label="Deliver by" type="date" min={today} value={deliveryDate} onChange={setDeliveryDate} hint="Optional" />
         <Field label="Customer's PO no." value={customerPO} onChange={setCustomerPO} maxLength={40} spellCheck={false} hint="If the shop gave one" />
         <Field label="Note for delivery" value={note} onChange={setNote} maxLength={300} hint="e.g. Call before coming, back gate" />
-        {extra.map((f) => {
-          const value = values[f.id] || "";
-          const onChange = (v: string) => setValues((x) => ({ ...x, [f.id]: v }));
-          if (f.kind === "YESNO" || f.kind === "LIST") {
-            const choices = f.kind === "YESNO" ? ["Yes", "No"] : f.options;
-            return <SelectField key={f.id} label={f.label} required={f.required} value={value} onChange={onChange} options={[["", "Choose…"], ...choices.map((c): [string, string] => [c, c])]} />;
-          }
-          return <Field key={f.id} label={f.label} required={f.required} type={f.kind === "NUMBER" ? "number" : f.kind === "DATE" ? "date" : "text"} step="any" maxLength={200} value={value} onChange={onChange} />;
-        })}
+        {extra.map((f) => (
+          <OrderFieldInput key={f.id} f={f} value={values[f.id] || ""} onChange={(v) => setValues((x) => ({ ...x, [f.id]: v }))} />
+        ))}
       </div>
       </div>
 

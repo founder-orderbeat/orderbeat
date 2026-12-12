@@ -77,11 +77,11 @@ export default function OrderFieldsPage() {
   const add = () =>
     setFields((fs) => [
       ...(fs || []),
-      { key: Date.now(), id: "", label: "", kind: "TEXT", options: [], optionText: "", required: false, office_only: false, on_print: true, rule_op: "", rule_value: "", rule_action: "APPROVAL", tally_name: "", tally_mode: "OFF" },
+      { key: Date.now(), id: "", label: "", kind: "TEXT", options: [], optionText: "", required: false, office_only: false, on_print: true, rule_op: "", rule_value: "", rule_action: "APPROVAL", tally_name: "", tally_mode: "OFF", applies_to: "ORDER" },
     ]);
 
   return (
-    <AppShell title="Order fields" subtitle="Extra details to fill in on every order">
+    <AppShell title="Order fields" subtitle="Extra details to fill in on orders, their items, and payments">
       <LoadErrorBanner message={loadError} onRetry={() => void load()} />
       <div aria-live="polite">
         {message && (
@@ -96,6 +96,14 @@ export default function OrderFieldsPage() {
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Name" value={f.label} maxLength={60} required onChange={(v) => set(f.key, { label: v })} />
                 <SelectField label="Type" value={f.kind} disabled={Boolean(f.id)} options={KINDS} onChange={(v) => set(f.key, { kind: v, rule_op: "" })} />
+                <SelectField
+                  label="Filled in on"
+                  value={f.applies_to || "ORDER"}
+                  disabled={Boolean(f.id)}
+                  options={[["ORDER", "The whole order"], ["LINE", "Each item in the order"], ["PAYMENT", "Payments"]]}
+                  onChange={(v) => set(f.key, { applies_to: v as Draft["applies_to"], ...(v === "PAYMENT" ? { rule_op: "" } : {}), ...(v !== "ORDER" ? { tally_mode: "OFF" } : {}) })}
+                  hint={f.id ? "Fixed once saved" : undefined}
+                />
                 {f.kind === "LIST" && <Field label="Choices" className="sm:col-span-2" value={f.optionText} onChange={(v) => set(f.key, { optionText: v })} hint="Separate them with commas" />}
               </div>
               <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm text-slate-800">
@@ -103,7 +111,7 @@ export default function OrderFieldsPage() {
                 <label className="flex items-center gap-2"><input type="checkbox" checked={f.office_only} onChange={(e) => set(f.key, { office_only: e.target.checked })} /> Hide from salespeople</label>
                 <label className="flex items-center gap-2"><input type="checkbox" checked={f.on_print} onChange={(e) => set(f.key, { on_print: e.target.checked })} /> Print it</label>
               </div>
-              <div className="grid items-end gap-4 sm:grid-cols-3">
+              {f.applies_to !== "PAYMENT" && <div className="grid items-end gap-4 sm:grid-cols-3">
                 <SelectField
                   label="Hold the order back?"
                   value={f.rule_op}
@@ -112,8 +120,8 @@ export default function OrderFieldsPage() {
                 />
                 {f.rule_op && <Field label="Value" value={f.rule_value} maxLength={60} required onChange={(v) => set(f.key, { rule_value: v })} hint={f.kind === "YESNO" ? "Yes or No" : f.kind === "DATE" ? "Like 2026-12-31" : undefined} />}
                 {f.rule_op && <SelectField label="Then" value={f.rule_action} options={[["APPROVAL", "Send for approval"], ["BLOCK", "Do not allow it"]]} onChange={(v) => set(f.key, { rule_action: v })} />}
-              </div>
-              <div className="grid items-end gap-4 sm:grid-cols-3">
+              </div>}
+              {(f.applies_to || "ORDER") === "ORDER" && <div className="grid items-end gap-4 sm:grid-cols-3">
                 <SelectField
                   label="Keep in Tally too?"
                   value={f.tally_mode}
@@ -122,7 +130,7 @@ export default function OrderFieldsPage() {
                 />
                 {f.tally_mode !== "OFF" && <Field label="Field name in Tally" value={f.tally_name} maxLength={60} required list="tally-order-fields" onChange={(v) => set(f.key, { tally_name: v })} />}
                 {f.tally_mode !== "OFF" && <button type="button" onClick={() => void findInTally()} className="btn-secondary h-10 rounded-lg px-4 text-sm">Find fields in Tally</button>}
-              </div>
+              </div>}
               <button type="button" onClick={() => setFields(fields.filter((x) => x.key !== f.key))} className="inline-flex items-center gap-1 text-sm font-medium text-rose-700">
                 <Trash2 className="h-4 w-4" /> Remove field
               </button>

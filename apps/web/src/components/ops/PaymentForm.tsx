@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import type { OrderField } from "@/lib/orderFields";
+import { OrderFieldInput, fieldsOn } from "@/components/ops/OrderFieldInput";
 import { apiFetch, Party } from "@/lib/api";
 import { CustomerPicker } from "@/components/ops/CustomerPicker";
 import { Field, FieldSection, SelectField } from "@/components/ui/Field";
@@ -39,6 +41,11 @@ export function PaymentForm({
   const [busy, setBusy] = useState(false);
   const [touched, setTouched] = useState(false);
   const [error, setError] = useState("");
+  const [extra, setExtra] = useState<OrderField[]>([]);
+  const [values, setValues] = useState<Record<string, string>>({});
+  useEffect(() => {
+    apiFetch<{ fields: OrderField[] }>("/v1/order-fields", {}, token).then((r) => setExtra(fieldsOn(r.fields, "PAYMENT"))).catch(() => undefined);
+  }, [token]);
 
   const errors = {
     party: party ? "" : "Choose the customer",
@@ -66,6 +73,7 @@ export function PaymentForm({
             instrument_date: mode === "CHEQUE" ? chequeDate : "",
             bank_name: mode === "CHEQUE" ? bank : "",
             payment_ref: mode === "UPI" || mode === "NEFT" ? ref : "",
+            fields: extra.length ? values : undefined,
           }),
         },
         token
@@ -125,6 +133,9 @@ export function PaymentForm({
             className="sm:col-span-2"
           />
         )}
+        {extra.map((f) => (
+          <OrderFieldInput key={f.id} f={f} value={values[f.id] || ""} onChange={(v) => setValues((x) => ({ ...x, [f.id]: v }))} />
+        ))}
       </FieldSection>
     </PanelForm>
     </SidePanel>

@@ -199,6 +199,8 @@ export interface VoucherDetail extends Voucher {
     free_text: string;
     batches?: LineBatch[];
     batch_text?: string;
+    /** The line's own fields. */
+    fields?: { label: string; value: string; on_print: boolean }[];
   }[];
   allocations: {
     agst_ref_number: string;

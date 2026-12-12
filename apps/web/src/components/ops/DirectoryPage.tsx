@@ -332,6 +332,7 @@ function Directory({ title, subtitle, tabs, extras }: DirectoryPageProps) {
                       <div className="tabular-nums mt-1 text-xs text-slate-500">
                         {l.batches?.length ? `${l.batches.map((b) => [b.godown, b.batch].filter(Boolean).join(" / ")).join(", ")} · ` : ""}{l.qty_text}{l.free_text ? ` (+${l.free_text} free)` : ""}{l.hsn_code ? ` · HSN ${l.hsn_code}` : ""} · {l.igst_amount > 0 ? `IGST ${fmtINR(l.igst_amount)}` : `CGST ${fmtINR(l.cgst_amount)} · SGST ${fmtINR(l.sgst_amount)}`}
                       </div>
+                      {l.fields?.length ? <div className="mt-1 text-xs text-slate-700">{l.fields.map((f) => `${f.label}: ${f.value}`).join(" · ")}</div> : null}
                     </div>
                   ))}
                 </div>
@@ -535,6 +536,7 @@ function Directory({ title, subtitle, tabs, extras }: DirectoryPageProps) {
                           <div className="font-semibold">{l.item_name}</div>
                           <div className="font-mono text-[12px] text-slate-500">{l.sku}</div>
                           {l.batch_text && <div className="text-[12px] text-slate-600">Batch: {l.batch_text}</div>}
+                          {l.fields?.some((f) => f.on_print) && <div className="text-[12px] text-slate-600">{l.fields.filter((f) => f.on_print).map((f) => `${f.label}: ${f.value}`).join(" · ")}</div>}
                         </td>
                         <td className="border border-slate-300 px-2.5 py-2 font-mono">{l.hsn_code || "—"}</td>
                         <td className="tabular-nums border border-slate-300 px-2.5 py-2 text-right">

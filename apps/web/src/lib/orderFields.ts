@@ -13,4 +13,6 @@ export interface OrderField {
   /** Its name in Tally, and OFF | FROM_TALLY | TO_TALLY | BOTH. */
   tally_name: string;
   tally_mode: string;
+  /** Where it is filled in: ORDER, LINE (each line) or PAYMENT. Fixed once made. */
+  applies_to: "ORDER" | "LINE" | "PAYMENT";
 }

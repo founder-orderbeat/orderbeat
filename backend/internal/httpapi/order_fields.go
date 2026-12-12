@@ -36,7 +36,11 @@ type orderField struct {
 	RuleAction string   `json:"rule_action"` // APPROVAL | BLOCK
 	TallyName  string   `json:"tally_name"`
 	TallyMode  string   `json:"tally_mode"` // OFF | FROM_TALLY | TO_TALLY | BOTH
-	archived   bool
+	// Where it is filled in: ORDER (default), LINE (each order line) or
+	// PAYMENT. Fixed once made. Only order fields sync with Tally, and only
+	// order and line fields have rules.
+	AppliesTo string `json:"applies_to"`
+	archived  bool
 }
 
 // orderFieldsTrusted marks an order OrderBeat places itself (a shop's reorder
@@ -49,7 +53,7 @@ func trustOrderFields(ctx context.Context) context.Context {
 
 // loadOrderFields returns every field, removed ones included.
 func loadOrderFields(ctx context.Context, tx pgx.Tx) ([]orderField, error) {
-	rows, err := tx.Query(ctx, `SELECT id::text, label, kind, options, required, office_only, on_print, rule_op, rule_value, rule_action, archived, tally_name, tally_mode
+	rows, err := tx.Query(ctx, `SELECT id::text, label, kind, options, required, office_only, on_print, rule_op, rule_value, rule_action, archived, tally_name, tally_mode, applies_to
 		FROM order_fields ORDER BY sort_order, created_at`)
 	if err != nil {
 		return nil, err
@@ -59,7 +63,7 @@ func loadOrderFields(ctx context.Context, tx pgx.Tx) ([]orderField, error) {
 	for rows.Next() {
 		f := orderField{}
 		var opts []byte
-		if err := rows.Scan(&f.ID, &f.Label, &f.Kind, &opts, &f.Required, &f.OfficeOnly, &f.OnPrint, &f.RuleOp, &f.RuleValue, &f.RuleAction, &f.archived, &f.TallyName, &f.TallyMode); err != nil {
+		if err := rows.Scan(&f.ID, &f.Label, &f.Kind, &opts, &f.Required, &f.OfficeOnly, &f.OnPrint, &f.RuleOp, &f.RuleValue, &f.RuleAction, &f.archived, &f.TallyName, &f.TallyMode, &f.AppliesTo); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal(opts, &f.Options)
@@ -71,7 +75,23 @@ func loadOrderFields(ctx context.Context, tx pgx.Tx) ([]orderField, error) {
 	return out, rows.Err()
 }
 
-// orderFieldsFor is the list a person fills in.
+// on reports whether the field is filled in on kind (ORDER, LINE or PAYMENT).
+func (f orderField) on(kind string) bool {
+	return f.AppliesTo == kind || (f.AppliesTo == "" && kind == "ORDER")
+}
+
+// orderFieldsOf is the list a person fills in on kind.
+func orderFieldsOf(all []orderField, role, kind string) []orderField {
+	out := []orderField{}
+	for _, f := range orderFieldsFor(all, role) {
+		if f.on(kind) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// orderFieldsFor is the list a person fills in, of every kind.
 func orderFieldsFor(all []orderField, role string) []orderField {
 	out := []orderField{}
 	for _, f := range all {
@@ -125,6 +145,12 @@ func (f orderField) held(v string) bool {
 // orderFieldValues checks the values sent with an order. heldBy names the
 // fields that send it for approval.
 func orderFieldValues(ctx context.Context, tx pgx.Tx, role string, sent map[string]string) (values []byte, heldBy []string, err error) {
+	return checkFieldValues(ctx, tx, role, "ORDER", sent, true)
+}
+
+// checkFieldValues checks the values sent for one kind of field. Required ones are
+// only insisted on when asked: an app too old to show line fields sends none.
+func checkFieldValues(ctx context.Context, tx pgx.Tx, role, kind string, sent map[string]string, insist bool) (values []byte, heldBy []string, err error) {
 	all, err := loadOrderFields(ctx, tx)
 	if err != nil {
 		return nil, nil, err
@@ -136,6 +162,9 @@ func orderFieldValues(ctx context.Context, tx pgx.Tx, role string, sent map[stri
 	}
 	keep := map[string]string{}
 	for _, f := range fields {
+		if !f.on(kind) {
+			continue
+		}
 		v, err := f.clean(sent[f.ID])
 		if err != nil {
 			if trusted {
@@ -144,7 +173,7 @@ func orderFieldValues(ctx context.Context, tx pgx.Tx, role string, sent map[stri
 			return nil, nil, err
 		}
 		if v == "" {
-			if f.Required && !trusted {
+			if f.Required && !trusted && insist {
 				return nil, nil, inputError{f.Label + " is required"}
 			}
 			continue
@@ -221,13 +250,13 @@ func (s *Server) handleOrderFields(w http.ResponseWriter, r *http.Request, claim
 				}
 				// The kind is fixed once made: orders already hold values of it.
 				if _, err := tx.Exec(ctx, `
-					INSERT INTO order_fields (id, company_id, label, kind, options, required, office_only, on_print, rule_op, rule_value, rule_action, sort_order, tally_name, tally_mode)
-					VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+					INSERT INTO order_fields (id, company_id, label, kind, options, required, office_only, on_print, rule_op, rule_value, rule_action, sort_order, tally_name, tally_mode, applies_to)
+					VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
 					ON CONFLICT (id) DO UPDATE SET label = EXCLUDED.label, options = EXCLUDED.options, required = EXCLUDED.required,
 						office_only = EXCLUDED.office_only, on_print = EXCLUDED.on_print, rule_op = EXCLUDED.rule_op, rule_value = EXCLUDED.rule_value,
 						rule_action = EXCLUDED.rule_action, sort_order = EXCLUDED.sort_order, tally_name = EXCLUDED.tally_name, tally_mode = EXCLUDED.tally_mode, archived = FALSE
 					WHERE order_fields.company_id = EXCLUDED.company_id
-				`, id, claims.CompanyID, f.Label, f.Kind, string(opts), f.Required, f.OfficeOnly, f.OnPrint, f.RuleOp, f.RuleValue, f.RuleAction, i, f.TallyName, f.TallyMode); err != nil {
+				`, id, claims.CompanyID, f.Label, f.Kind, string(opts), f.Required, f.OfficeOnly, f.OnPrint, f.RuleOp, f.RuleValue, f.RuleAction, i, f.TallyName, f.TallyMode, f.AppliesTo); err != nil {
 					return err
 				}
 			}
@@ -299,6 +328,19 @@ func checkOrderFields(fields []orderField) string {
 			f.RuleValue = v
 		default:
 			return f.Label + ": the rule is not complete"
+		}
+		switch f.AppliesTo {
+		case "":
+			f.AppliesTo = "ORDER"
+		case "ORDER", "LINE", "PAYMENT":
+		default:
+			return f.Label + ": choose where it is filled in"
+		}
+		if f.AppliesTo == "PAYMENT" && f.RuleOp != "" {
+			return f.Label + ": payments have no rules"
+		}
+		if f.AppliesTo != "ORDER" && f.TallyMode != "" && f.TallyMode != "OFF" {
+			return f.Label + ": only fields on the whole order are kept in Tally"
 		}
 		if f.RuleAction == "" {
 			f.RuleAction = "APPROVAL"

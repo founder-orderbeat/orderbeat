@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -419,6 +420,8 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 			Quantities []units.Qty `json:"quantities,omitempty"`
 			// Extra discount the rep gives on this line, after the price list (item 30).
 			DiscountPct float64 `json:"discount_pct,omitempty"`
+			// Line fields (036): field id -> value. Sent (even empty) by apps that show them.
+			Fields map[string]string `json:"fields,omitempty"`
 		} `json:"lines"`
 		// Optional (027). omitempty keeps the replay fingerprint of older clients unchanged.
 		DeliveryDate string `json:"delivery_date,omitempty"`
@@ -573,6 +576,7 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 				PriceList   string
 				DiscountPct float64
 				RepDiscount float64
+				Fields      []byte
 			}
 			var prepLines []preparedLine
 			discountFlag, allCosted := false, true
@@ -583,6 +587,18 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 			}
 
 			for _, ln := range in.Lines {
+				lineValues, lineHeld, err := checkFieldValues(r.Context(), tx, claims.Role, "LINE", ln.Fields, ln.Fields != nil)
+				if err != nil {
+					if st := orderFieldError(err); st != 0 {
+						httpStatus = st
+					}
+					return err
+				}
+				for _, h := range lineHeld {
+					if !slices.Contains(heldBy, h) {
+						heldBy = append(heldBy, h)
+					}
+				}
 				var itemID string
 				var rate, gstRate float64
 				var boxQty int
@@ -743,6 +759,7 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 					QtyEntered:  mustJSON(entered),
 					RateUnit:    uinfo.RateUnit,
 					PriceList:   price.PriceList,
+					Fields:      lineValues,
 					DiscountPct: price.DiscountPct,
 					RepDiscount: ln.DiscountPct,
 				})
@@ -808,11 +825,11 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 				INSERT INTO voucher_lines (
 					company_id, voucher_id, line_no, item_id, batch_id, boxes, loose_pcs, free_boxes,
 					unit_rate, gst_rate, cgst_amount, sgst_amount, igst_amount, scheme_hint, line_total,
-					qty_base, free_qty_base, qty_entered, rate_unit, price_list, discount_pct, rep_discount_pct
-				) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19,NULLIF($20,''),$21,$22)
+					qty_base, free_qty_base, qty_entered, rate_unit, price_list, discount_pct, rep_discount_pct, extra_fields
+				) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19,NULLIF($20,''),$21,$22,$23::jsonb)
 			`, claims.CompanyID, voucherID, i+1, pl.ItemID, pl.BatchID, pl.Boxes, pl.LoosePcs, pl.FreeBoxes,
 					pl.UnitRate, pl.GSTRate, pl.GST.CGST, pl.GST.SGST, pl.GST.IGST, pl.Hint, pl.GST.GrossTotal,
-					pl.QtyBase, pl.FreeQtyBase, string(pl.QtyEntered), pl.RateUnit, pl.PriceList, pl.DiscountPct, pl.RepDiscount)
+					pl.QtyBase, pl.FreeQtyBase, string(pl.QtyEntered), pl.RateUnit, pl.PriceList, pl.DiscountPct, pl.RepDiscount, string(pl.Fields))
 				if err != nil {
 					return err
 				}
@@ -973,6 +990,8 @@ func (s *Server) handleCreateReceipt(w http.ResponseWriter, r *http.Request, cla
 		InstrumentDate string `json:"instrument_date"`
 		BankName       string `json:"bank_name"`
 		PaymentRef     string `json:"payment_ref"`
+		// Payment fields (036): field id -> value. Sent (even empty) by apps that show them.
+		Fields map[string]string `json:"fields,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.PartyID == "" || in.Amount <= 0 {
 		writeError(w, http.StatusBadRequest, "party_id and positive amount required")
@@ -1008,16 +1027,20 @@ func (s *Server) handleCreateReceipt(w http.ResponseWriter, r *http.Request, cla
 			return err
 		}
 		var err error
+		values, _, err := checkFieldValues(r.Context(), tx, claims.Role, "PAYMENT", in.Fields, in.Fields != nil)
+		if err != nil {
+			return err
+		}
 		if voucherNum, err = db.NextVoucherNumber(r.Context(), tx, claims.CompanyID, "RCT", time.Now()); err != nil {
 			return err
 		}
 		_, err = tx.Exec(r.Context(), `
 			INSERT INTO vouchers (id, company_id, app_sync_txn_id, voucher_type, voucher_number, voucher_date, party_id, workflow_state, sync_status, origin_mode, net_amount, created_by,
-			                      instrument_no, instrument_date, bank_name, payment_ref)
+			                      instrument_no, instrument_date, bank_name, payment_ref, extra_fields)
 			VALUES ($1,$2,$3,'RECEIPT',$4,CURRENT_DATE,$5,'COMMITTED','QUEUED_OUTBOX','MANUAL',$6,$7,
-			        NULLIF($8,''), NULLIF($9,'')::date, NULLIF($10,''), NULLIF($11,''))
+			        NULLIF($8,''), NULLIF($9,'')::date, NULLIF($10,''), NULLIF($11,''), $12::jsonb)
 		`, voucherID, claims.CompanyID, in.AppSyncTxnID, voucherNum, in.PartyID, in.Amount, claims.UserID,
-			in.InstrumentNo, in.InstrumentDate, in.BankName, in.PaymentRef)
+			in.InstrumentNo, in.InstrumentDate, in.BankName, in.PaymentRef, string(values))
 		if err != nil {
 			return err
 		}
