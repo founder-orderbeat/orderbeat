@@ -152,24 +152,44 @@ func debtorsOnly(groups []string) string {
 	return ""
 }
 
+// maxBatchItems caps how many items' batches are read in one cycle: Tally
+// answers batches one item at a time.
+const maxBatchItems = 2000
+
 // pullBatches sends each item's stock by godown and batch, when it changed.
+// Tally lists batches only for one named item, so it asks for the items kept
+// by batch first, then for each one's batches.
 func pullBatches(cfg Config, st *figures) {
-	raw, err := queryTallyXML(cfg, buildBatchesXML(cfg.CompanyName))
+	raw, err := queryTallyXML(cfg, buildBatchItemsXML(cfg.CompanyName))
 	if err != nil || CheckTallyExportError(raw) != "" {
 		log.Printf("[AGENT_LAN] reading batches: %v %s", err, CheckTallyExportError(raw))
 		return
 	}
-	items, err := parseBatches(raw)
+	names, err := parseNames(raw)
 	if err != nil {
 		log.Printf("[AGENT_LAN] reading batches: %v", err)
 		return
 	}
-	if len(items) == 0 {
-		return // none, or this Tally does not give them: leave what OrderBeat has
+	if len(names) == 0 {
+		return // no item is kept by batch: leave what OrderBeat has
 	}
-	names := make([]string, 0, len(items))
-	for n := range items {
-		names = append(names, n)
+	if len(names) > maxBatchItems {
+		log.Printf("[AGENT_LAN] %d items are kept by batch; reading the first %d", len(names), maxBatchItems)
+		names = names[:maxBatchItems]
+	}
+	items := map[string][]map[string]string{}
+	for _, n := range names {
+		raw, err := queryTallyXML(cfg, buildBatchesXML(cfg.CompanyName, n))
+		if err != nil || CheckTallyExportError(raw) != "" {
+			log.Printf("[AGENT_LAN] reading batches of %s: %v %s", n, err, CheckTallyExportError(raw))
+			return // try again next cycle rather than send a part as the whole
+		}
+		b, err := parseBatches(raw, n)
+		if err != nil {
+			log.Printf("[AGENT_LAN] reading batches of %s: %v", n, err)
+			return
+		}
+		items[n] = b[n]
 	}
 	sort.Strings(names)
 	var batch []map[string]any
@@ -206,21 +226,55 @@ func pullBatches(cfg Config, st *figures) {
 	flush()
 }
 
-func buildBatchesXML(companyName string) string {
+// buildBatchItemsXML lists the items kept by batch.
+func buildBatchItemsXML(companyName string) string {
 	return fmt.Sprintf(`<ENVELOPE>
-  <HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>OrderBeatBatches</ID></HEADER>
+  <HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>OrderBeatBatchItems</ID></HEADER>
   <BODY>
     <DESC>
       <STATICVARIABLES><SVCURRENTCOMPANY>%s</SVCURRENTCOMPANY><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT></STATICVARIABLES>
-      <TDL><TDLMESSAGE><COLLECTION NAME="OrderBeatBatches"><TYPE>Batch</TYPE><FETCH>NAME,PARENT,GODOWNNAME,EXPIRYPERIOD,CLOSINGBALANCE</FETCH></COLLECTION></TDLMESSAGE></TDL>
+      <TDL><TDLMESSAGE><COLLECTION NAME="OrderBeatBatchItems"><TYPE>StockItem</TYPE><FETCH>NAME</FETCH><FILTER>OBBatchWise</FILTER></COLLECTION><SYSTEM TYPE="Formula" NAME="OBBatchWise">$IsBatchWiseOn</SYSTEM></TDLMESSAGE></TDL>
     </DESC>
   </BODY>
 </ENVELOPE>`, esc(companyName))
 }
 
+// parseNames reads the names of the records in an answer.
+func parseNames(raw []byte) ([]string, error) {
+	var env struct {
+		Coll struct {
+			Nodes []xmlNode `xml:",any"`
+		} `xml:"BODY>DATA>COLLECTION"`
+	}
+	if err := xml.Unmarshal(bytes.TrimSpace(cleanTallyXML(raw)), &env); err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, n := range env.Coll.Nodes {
+		if name := firstText(n.attr("NAME"), child(n.Nodes, "NAME")); name != "" {
+			out = append(out, name)
+		}
+	}
+	return out, nil
+}
+
+// buildBatchesXML asks for one item's stock by batch and godown. The expiry
+// is asked for as text: as a date, Tally sends only a day number.
+func buildBatchesXML(companyName, item string) string {
+	return fmt.Sprintf(`<ENVELOPE>
+  <HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>OrderBeatBatches</ID></HEADER>
+  <BODY>
+    <DESC>
+      <STATICVARIABLES><SVCURRENTCOMPANY>%s</SVCURRENTCOMPANY><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT></STATICVARIABLES>
+      <TDL><TDLMESSAGE><COLLECTION NAME="OrderBeatBatches"><TYPE>Batch</TYPE><CHILDOF>%s</CHILDOF><FETCH>NAME,GODOWNNAME,CLOSINGBALANCE</FETCH><COMPUTE>OBEXPIRY:$$String:$ExpiryPeriod</COMPUTE></COLLECTION></TDLMESSAGE></TDL>
+    </DESC>
+  </BODY>
+</ENVELOPE>`, esc(companyName), esc(item))
+}
+
 // parseBatches reads stock by item, godown and batch. Tally names the record
 // and its parts differently by version, so it accepts each.
-func parseBatches(raw []byte) (map[string][]map[string]string, error) {
+func parseBatches(raw []byte, item string) (map[string][]map[string]string, error) {
 	var env struct {
 		Coll struct {
 			Nodes []xmlNode `xml:",any"`
@@ -231,14 +285,14 @@ func parseBatches(raw []byte) (map[string][]map[string]string, error) {
 	}
 	out := map[string][]map[string]string{}
 	for _, n := range env.Coll.Nodes {
-		item := firstText(child(n.Nodes, "STOCKITEMNAME"), child(n.Nodes, "PARENT"))
+		item := firstText(child(n.Nodes, "STOCKITEMNAME"), child(n.Nodes, "PARENT"), item)
 		closing := child(n.Nodes, "CLOSINGBALANCE")
 		if item == "" || closing == "" {
 			continue
 		}
 		expiry := ""
 		for _, layout := range []string{"20060102", "2-Jan-2006", "2-Jan-06"} {
-			if d, err := time.Parse(layout, child(n.Nodes, "EXPIRYPERIOD")); err == nil {
+			if d, err := time.Parse(layout, firstText(child(n.Nodes, "OBEXPIRY"), child(n.Nodes, "EXPIRYPERIOD"))); err == nil {
 				expiry = d.Format("2006-01-02")
 			}
 		}

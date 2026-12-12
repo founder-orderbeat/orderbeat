@@ -266,8 +266,26 @@ func init() {
 // emptyValue is a value that says nothing about a field.
 func emptyValue(v string) bool {
 	switch strings.ToLower(strings.TrimSpace(v)) {
-	case "", "no", "0", "0.00", "not applicable", "?":
+	case "", "no", "yes", "0", "0.00", "not applicable", "applicable", "?", "000000000":
 		return true
+	}
+	return reGUID.MatchString(strings.TrimSpace(v))
+}
+
+var reGUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+
+// housekeeping: Tally's own settings, flags and tax set-up, seen on a real
+// TallyPrime, which nobody wants as a field.
+func housekeeping(key string) bool {
+	for _, p := range []string{"IS", "VAT", "EXCISE", "SALESTAX", "SERVICETAX", "TDS", "TCS", "FBT", "BANK", "REMOTE", "GST", "AFFECTS", "TAXTYPE", "SORTPOSITION", "COSTING", "VALUATION"} {
+		if strings.HasPrefix(key, p) {
+			return true
+		}
+	}
+	for _, p := range []string{"GUID", "DATETIME", "ISDCODE", "APPLICAB", "METHOD"} {
+		if strings.Contains(key, p) {
+			return true
+		}
 	}
 	return false
 }
@@ -317,7 +335,7 @@ func ParseDiscovered(raw []byte, entity string) ([]foundField, error) {
 				key := tagKey(n.XMLName.Local)
 				v := n.leaf()
 				single := len(n.Nodes) == 0 || (len(n.Nodes) == 1 && len(n.Nodes[0].Nodes) == 0 && !n.Nodes[0].isUDF())
-				if !single || emptyValue(v) || skipStandard[key] || !reMethod.MatchString(key) {
+				if !single || emptyValue(v) || skipStandard[key] || housekeeping(key) || !reMethod.MatchString(key) {
 					continue
 				}
 				s := stdAt[key]

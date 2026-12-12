@@ -323,3 +323,10 @@ Web
 ## Invoice fields: check in a real Tally (migration 037)
 - [ ] An invoice field set to Read it from Tally: an invoice entered in Tally with it filled in shows the value on that invoice, not on its order
 - [ ] Set to Send it to Tally: an OrderBeat invoice arrives in Tally with it filled in
+
+## Checked on a real TallyPrime (13 Dec 2026, read only)
+- [x] Customer and item names read (Tally puts them in the NAME attribute; fixed)
+- [x] Stock by batch and godown (Tally lists batches only per item; fixed), expiry read as text
+- [x] Find fields no longer offers Tally's own flags, tax settings and IDs
+- [ ] Orders, invoices, receipts and credit notes: the test company has none yet
+- [ ] Anything written to Tally

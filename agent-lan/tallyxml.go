@@ -65,6 +65,7 @@ type TallyDeltaLedger struct {
 	GUID           string    `xml:"GUID"`
 	AlterID        int64     `xml:"ALTERID"`
 	Name           string    `xml:"NAME"`
+	NameAttr       string    `xml:"NAME,attr"` // where Tally actually puts it
 	Parent         string    `xml:"PARENT"`
 	Phone          string    `xml:"LEDGERPHONE"`
 	GSTIN          string    `xml:"PARTYGSTIN"`
@@ -79,6 +80,7 @@ type TallyDeltaItem struct {
 	GUID          string `xml:"GUID"`
 	AlterID       int64  `xml:"ALTERID"`
 	Name          string `xml:"NAME"`
+	NameAttr      string `xml:"NAME,attr"` // where Tally actually puts it
 	Parent        string `xml:"PARENT"`
 	HSNCode       string `xml:"HSNCODE"`
 	GSTRate       string `xml:"GSTRATE"`
@@ -98,6 +100,7 @@ type TallyDeltaUnit struct {
 	GUID            string `xml:"GUID"`
 	AlterID         int64  `xml:"ALTERID"`
 	Name            string `xml:"NAME"`
+	NameAttr        string `xml:"NAME,attr"`
 	IsSimpleUnit    string `xml:"ISSIMPLEUNIT"`
 	BaseUnits       string `xml:"BASEUNITS"`
 	AdditionalUnits string `xml:"ADDITIONALUNITS"`
@@ -147,6 +150,10 @@ func ParseTallyLedgerExportResponse(raw []byte) ([]TallyDeltaLedger, error) {
 	if err := xml.Unmarshal(bytes.TrimSpace(raw), &env); err != nil {
 		return nil, err
 	}
+	// A real Tally names the record in its NAME attribute, with no NAME element.
+	for i := range env.Ledgers {
+		env.Ledgers[i].Name = firstText(env.Ledgers[i].Name, env.Ledgers[i].NameAttr)
+	}
 	return env.Ledgers, nil
 }
 
@@ -189,6 +196,9 @@ func ParseTallyUnitExportResponse(raw []byte) ([]TallyDeltaUnit, error) {
 	if err := xml.Unmarshal(bytes.TrimSpace(raw), &env); err != nil {
 		return nil, err
 	}
+	for i := range env.Units {
+		env.Units[i].Name = firstText(env.Units[i].Name, env.Units[i].NameAttr)
+	}
 	return env.Units, nil
 }
 
@@ -224,6 +234,9 @@ func ParseTallyItemExportResponse(raw []byte) ([]TallyDeltaItem, error) {
 	}
 	if err := xml.Unmarshal(bytes.TrimSpace(raw), &env); err != nil {
 		return nil, err
+	}
+	for i := range env.Items {
+		env.Items[i].Name = firstText(env.Items[i].Name, env.Items[i].NameAttr)
 	}
 	return env.Items, nil
 }

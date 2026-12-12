@@ -55,7 +55,8 @@ func TestInvoiceBatches(t *testing.T) {
 	if x := BuildImportVoucherXML(v, "Acme"); !strings.Contains(x, "<GODOWNNAME>Shop<") || strings.Contains(x, "<ORDERNO>") {
 		t.Errorf("usual godown:\n%s", x)
 	}
-	items, err := parseBatches([]byte(`<ENVELOPE><BODY><DATA><COLLECTION><BATCH NAME="B1"><PARENT>Tea</PARENT><GODOWNNAME>Shop</GODOWNNAME><EXPIRYPERIOD>1-Jan-27</EXPIRYPERIOD><CLOSINGBALANCE> 12 Box</CLOSINGBALANCE></BATCH><BATCH NAME="B2"><PARENT>Tea</PARENT></BATCH></COLLECTION></DATA></BODY></ENVELOPE>`))
+	// As a real TallyPrime answers for one item: no item name, expiry as text.
+	items, err := parseBatches([]byte(`<ENVELOPE><BODY><DATA><COLLECTION><BATCH NAME="B1" RESERVEDNAME=""><NAME TYPE="String">B1</NAME><GODOWNNAME>Shop</GODOWNNAME><CLOSINGBALANCE TYPE="Quantity"> 12 Box</CLOSINGBALANCE><OBEXPIRY TYPE="String">1-Jan-27</OBEXPIRY></BATCH><BATCH NAME="B2"></BATCH></COLLECTION></DATA></BODY></ENVELOPE>`), "Tea")
 	if err != nil || len(items["Tea"]) != 1 || items["Tea"][0]["expiry"] != "2027-01-01" || items["Tea"][0]["batch"] != "B1" {
 		t.Errorf("%v %v", err, items)
 	}
