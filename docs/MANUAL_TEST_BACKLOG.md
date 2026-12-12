@@ -363,5 +363,5 @@ Local OrderBeat, the real connector and the real Tally, all made in OrderBeat:
 - [x] Invoice OBT/26-27/00002 for testing enterprises (Karnataka): IGST 18% on "IGST 18.00%", place of supply Karnataka
 - [x] Order SO/26-27/00003 for a customer missing in Tally: refused, sync stopped, shown with Tally's reason; went through (as 44) after the fix, Retry and Resume
 - [x] Bhavya keeps tax ledgers per rate (2.5% and 9%). Ledgers can now be set per GST rate (Invoices, Ledgers in Tally); the connector reported Bhavya's 24 sales and tax ledgers and Fill in from Tally chose Sales @5%, OUTPUT CGST 2.5%, OUTPUT SGST 2.5%, IGST 5.00% for 5% and Sales Exempt for 0%
-- [ ] An invoice with a 5% and an 18% item in a real Tally: each tax on its own rate's ledger
+- [x] An invoice with a 5% and an 18% item in Bhavya Enterprises (OBT/26-27/00003 for test limited, from order SO/26-27/00004, Tally no. 45; safe to delete): accepted first time; Testing Purpose Item on Sales @18% with OUTPUT CGST/SGST 9%, REAL APPLE DRINK 1 LTR (batch 2026/108) on Sales @5% with OUTPUT CGST/SGST 2.5%; read back correctly
 - [ ] Three purchase ledgers in Bhavya sit under Sundry Debtors and show up as customers
