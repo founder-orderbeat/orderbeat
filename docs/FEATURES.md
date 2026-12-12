@@ -60,6 +60,12 @@ TallyPrime yet; see [MANUAL_TEST_BACKLOG.md](MANUAL_TEST_BACKLOG.md).
 ### Reports
 - [x] Credit notes are taken off sales
 
+### More fields (migration 036)
+- [x] Order fields read from Tally through the add-on's fields file (add-on 13.31.0)
+- [x] Find fields also lists Tally's own fields (connector); they are read only
+- [x] Types (text, number, date, yes/no, list) and required for a company's own customer and item fields
+- [x] Order fields on each line of an order, and on payments; a line's value can send the order for approval
+
 ### Order fields
 - [x] A company's own fields on orders: text, number, date, yes/no or a list; required; hidden from salespeople; printed
 - [x] Rules without code: send for approval, or refuse the order, when a field has a value or is above a number
@@ -80,8 +86,7 @@ TallyPrime yet; see [MANUAL_TEST_BACKLOG.md](MANUAL_TEST_BACKLOG.md).
 - [ ] Send the IRN to Tally with the invoice; cancel an e-way bill from OrderBeat
 
 ### Fields
-- [ ] "Find fields" also lists Tally's standard fields, to pick from
-- [ ] Fields on order lines and payments; order fields through the add-on
-- [ ] Types and required for customer and item fields
 - [ ] Use a field as a discount, or to fill in another
-- [ ] Changing a custom field in Tally through the add-on (it only reads them)
+- [ ] Changing a custom field in Tally through the add-on (it only reads them). Needs a real Tally: whether a second TDL file can add steps to the add-on's own
+- [ ] Line and payment fields on the phone app (the web has them; phones send none, so required ones are not asked for there)
+- [ ] Find fields for the add-on (today it is the connector that looks)

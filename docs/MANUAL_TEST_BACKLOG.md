@@ -306,3 +306,16 @@ Add-on 13.31.0
 - [ ] E-way bill; cancelling an IRN; a refusal shows the portal's reason
 - [ ] The downloaded file uploads to the portal
 - [ ] An invoice with an IRN made here does not get a second one from Tally: turn e-invoicing off for that voucher type
+
+## More fields: check in a real Tally (migration 036)
+Connector
+- [ ] Find fields lists Tally's own fields with a value (such as a fax number or a description); one switched to From Tally arrives
+- [ ] It does not list fields that are lists of several values, or Tally's bookkeeping
+
+Add-on 13.31.0 with `orderbeat_fields.tdl`
+- [ ] The file loads with an order field in it. If Tally refuses `Delete : Compute : OBExtras`, note what it says
+- [ ] An order entered in Tally with that field filled in shows the value in OrderBeat
+
+Web
+- [ ] A required list field on customers shows as a list in the edit panel and cannot be left empty
+- [ ] Line fields on the order form, the order panel and the print; payment fields on Record payment

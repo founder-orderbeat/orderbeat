@@ -74,6 +74,10 @@ under **Tally fields**, add each field by its TDL name, set it to From Tally, an
 download it again when those fields change. It only reads. A wrong name makes Tally show
 an error when it loads the file. MRP and part numbers need the LAN connector.
 
+The same file reads order fields set to Read it from Tally on the Order fields page: it
+gives the add-on's list of Tally orders a value to send (`OBExtras`, empty in the add-on
+itself). Writing any of these into Tally still needs the LAN connector.
+
 `tests/custom_field_test.tdl` is an experiment that could one day do without the second file.
 
 ## Invoices
