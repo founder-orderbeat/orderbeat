@@ -454,7 +454,7 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request, claim
 		return
 	}
 	if in.VoucherDate == "" {
-		in.VoucherDate = time.Now().UTC().Format("2006-01-02")
+		in.VoucherDate = db.Today()
 	}
 	if in.OriginMode == "" {
 		in.OriginMode = "MANUAL"

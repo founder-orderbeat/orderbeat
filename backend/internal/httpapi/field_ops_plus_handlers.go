@@ -190,7 +190,7 @@ func (s *Server) handlePJPRequests(w http.ResponseWriter, r *http.Request, claim
 		}
 		in.JourneyDate = strings.TrimSpace(in.JourneyDate)
 		if in.JourneyDate == "" {
-			in.JourneyDate = time.Now().UTC().Format("2006-01-02")
+			in.JourneyDate = db.Today()
 		}
 		in.PlannedArea = strings.TrimSpace(in.PlannedArea)
 		in.Reason = strings.TrimSpace(in.Reason)
@@ -739,7 +739,7 @@ func (s *Server) handleExpenses(w http.ResponseWriter, r *http.Request, claims *
 		}
 		in.ExpenseDate = strings.TrimSpace(in.ExpenseDate)
 		if in.ExpenseDate == "" {
-			in.ExpenseDate = time.Now().UTC().Format("2006-01-02")
+			in.ExpenseDate = db.Today()
 		}
 		in.Category = strings.ToUpper(strings.TrimSpace(in.Category))
 		if in.Category == "" {

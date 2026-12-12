@@ -90,3 +90,22 @@ func TestSavedVoucher(t *testing.T) {
 		t.Error("none found")
 	}
 }
+
+// As a real TallyPrime keeps them: address, state and GST registration in
+// dated lists; GST rates under CGST, SGST/UTGST and IGST; HSN in its own list.
+func TestMastersAsTallyPrimeKeepsThem(t *testing.T) {
+	l := BuildLedgerMasterXML(OutboxMaster{Name: "Shop", StateName: "Bihar", Address: []string{"Road 1"}, Pincode: "800001", GSTIN: "10ABCDE1234F1Z5"}, "Acme")
+	for _, want := range []string{"<LEDMAILINGDETAILS.LIST><APPLICABLEFROM>", "<STATE>Bihar</STATE>", "<PINCODE>800001</PINCODE>", "<ADDRESS>Road 1</ADDRESS>",
+		"<LEDGSTREGDETAILS.LIST>", "<PLACEOFSUPPLY>Bihar</PLACEOFSUPPLY>", "<GSTIN>10ABCDE1234F1Z5</GSTIN>", "<GSTREGISTRATIONTYPE>Regular</GSTREGISTRATIONTYPE>"} {
+		if !strings.Contains(l, want) {
+			t.Errorf("customer missing %s", want)
+		}
+	}
+	i := BuildStockItemMasterXML(OutboxMaster{Name: "Tea", BaseUnit: "pcs", HSNCode: "0902", GSTRate: 18}, "Acme")
+	for _, want := range []string{"<GSTRATEDUTYHEAD>CGST</GSTRATEDUTYHEAD>", "<GSTRATEDUTYHEAD>SGST/UTGST</GSTRATEDUTYHEAD>", "<GSTRATEDUTYHEAD>IGST</GSTRATEDUTYHEAD><GSTRATEVALUATIONTYPE>Based on Value</GSTRATEVALUATIONTYPE><GSTRATE>18</GSTRATE>",
+		"<HSNDETAILS.LIST>", "Specify Details Here"} {
+		if !strings.Contains(i, want) {
+			t.Errorf("item missing %s", want)
+		}
+	}
+}

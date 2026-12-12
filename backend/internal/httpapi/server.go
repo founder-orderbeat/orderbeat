@@ -1114,7 +1114,7 @@ func (s *Server) handleIdempotentVoucherSync(w http.ResponseWriter, r *http.Requ
 		v.VoucherNumber = "SO/" + txnID
 	}
 	if v.VoucherDate == "" {
-		v.VoucherDate = time.Now().UTC().Format("2006-01-02")
+		v.VoucherDate = db.Today()
 	}
 	if v.OriginMode == "" {
 		v.OriginMode = "MANUAL"

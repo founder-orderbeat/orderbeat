@@ -133,8 +133,9 @@ func BuildLedgerMasterXML(m OutboxMaster, companyName string) string {
 	if m.Phone != "" {
 		fmt.Fprintf(&b, "\n            <LEDGERMOBILE>%s</LEDGERMOBILE>", esc(m.Phone))
 	}
+	regType := "Unregistered/Consumer"
 	if m.GSTIN != "" {
-		regType := "Regular"
+		regType = "Regular"
 		if m.RegType == "COMPOSITION" {
 			regType = "Composition"
 		}
@@ -142,6 +143,33 @@ func BuildLedgerMasterXML(m OutboxMaster, companyName string) string {
 	} else {
 		b.WriteString("\n            <GSTREGISTRATIONTYPE>Unregistered/Consumer</GSTREGISTRATIONTYPE>")
 	}
+	// TallyPrime 4 and later keep the address, state and GST registration in
+	// dated lists and ignore the fields above; older versions ignore these.
+	if len(m.Address) > 0 || m.StateName != "" || m.Pincode != "" {
+		fmt.Fprintf(&b, "\n            <LEDMAILINGDETAILS.LIST><APPLICABLEFROM>%s</APPLICABLEFROM><MAILINGNAME>%s</MAILINGNAME>", gstFrom(m), esc(m.Name))
+		if len(m.Address) > 0 {
+			b.WriteString("<ADDRESS.LIST>")
+			for _, a := range m.Address {
+				fmt.Fprintf(&b, "<ADDRESS>%s</ADDRESS>", esc(a))
+			}
+			b.WriteString("</ADDRESS.LIST>")
+		}
+		if m.StateName != "" {
+			fmt.Fprintf(&b, "<STATE>%s</STATE>", esc(m.StateName))
+		}
+		if m.Pincode != "" {
+			fmt.Fprintf(&b, "<PINCODE>%s</PINCODE>", esc(m.Pincode))
+		}
+		b.WriteString("<COUNTRY>India</COUNTRY></LEDMAILINGDETAILS.LIST>")
+	}
+	fmt.Fprintf(&b, "\n            <LEDGSTREGDETAILS.LIST><APPLICABLEFROM>%s</APPLICABLEFROM><GSTREGISTRATIONTYPE>%s</GSTREGISTRATIONTYPE>", gstFrom(m), regType)
+	if m.StateName != "" {
+		fmt.Fprintf(&b, "<PLACEOFSUPPLY>%s</PLACEOFSUPPLY>", esc(m.StateName))
+	}
+	if m.GSTIN != "" {
+		fmt.Fprintf(&b, "<GSTIN>%s</GSTIN>", esc(m.GSTIN))
+	}
+	b.WriteString("</LEDGSTREGDETAILS.LIST>")
 	if m.CreditLimit > 0 {
 		// Tally stores a debtor's credit limit as a negative (debit) amount.
 		fmt.Fprintf(&b, "\n            <CREDITLIMIT>-%s</CREDITLIMIT>", num(m.CreditLimit))
@@ -218,13 +246,19 @@ func BuildStockItemMasterXML(m OutboxMaster, companyName string) string {
               <APPLICABLEFROM>%s</APPLICABLEFROM>
               <HSNCODE>%s</HSNCODE>
               <TAXABILITY>%s</TAXABILITY>
+              <SRCOFGSTDETAILS>Specify Details Here</SRCOFGSTDETAILS>
               <STATEWISEDETAILS.LIST>
                 <STATENAME>&#4; Any</STATENAME>
-                <RATEDETAILS.LIST><GSTRATEDUTYHEAD>Central Tax</GSTRATEDUTYHEAD><GSTRATEVALUATIONTYPE>Based on Value</GSTRATEVALUATIONTYPE><GSTRATE>%s</GSTRATE></RATEDETAILS.LIST>
-                <RATEDETAILS.LIST><GSTRATEDUTYHEAD>State Tax</GSTRATEDUTYHEAD><GSTRATEVALUATIONTYPE>Based on Value</GSTRATEVALUATIONTYPE><GSTRATE>%s</GSTRATE></RATEDETAILS.LIST>
-                <RATEDETAILS.LIST><GSTRATEDUTYHEAD>Integrated Tax</GSTRATEDUTYHEAD><GSTRATEVALUATIONTYPE>Based on Value</GSTRATEVALUATIONTYPE><GSTRATE>%s</GSTRATE></RATEDETAILS.LIST>
+                <RATEDETAILS.LIST><GSTRATEDUTYHEAD>CGST</GSTRATEDUTYHEAD><GSTRATEVALUATIONTYPE>Based on Value</GSTRATEVALUATIONTYPE><GSTRATE>%s</GSTRATE></RATEDETAILS.LIST>
+                <RATEDETAILS.LIST><GSTRATEDUTYHEAD>SGST/UTGST</GSTRATEDUTYHEAD><GSTRATEVALUATIONTYPE>Based on Value</GSTRATEVALUATIONTYPE><GSTRATE>%s</GSTRATE></RATEDETAILS.LIST>
+                <RATEDETAILS.LIST><GSTRATEDUTYHEAD>IGST</GSTRATEDUTYHEAD><GSTRATEVALUATIONTYPE>Based on Value</GSTRATEVALUATIONTYPE><GSTRATE>%s</GSTRATE></RATEDETAILS.LIST>
               </STATEWISEDETAILS.LIST>
             </GSTDETAILS.LIST>`, gstFrom(m), esc(m.HSNCode), taxability, num(half), num(half), num(m.GSTRate))
+		// TallyPrime 4 and later keep the HSN code in a list of its own.
+		if m.HSNCode != "" {
+			fmt.Fprintf(&b, `
+            <HSNDETAILS.LIST><APPLICABLEFROM>%s</APPLICABLEFROM><HSNCODE>%s</HSNCODE><SRCOFHSNDETAILS>Specify Details Here</SRCOFHSNDETAILS></HSNDETAILS.LIST>`, gstFrom(m), esc(m.HSNCode))
+		}
 	}
 	if m.Rate > 0 && m.RateUnit != "" {
 		fmt.Fprintf(&b, `

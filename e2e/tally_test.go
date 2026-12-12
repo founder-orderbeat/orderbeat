@@ -225,11 +225,33 @@ func TestConnectorProtocol(t *testing.T) {
 	if !near(num(it, "net_amount"), num(o, "net_amount")) {
 		t.Errorf("outbox amount %v differs from the order %v", it["net_amount"], o["net_amount"])
 	}
+	// A refusal is listed for people to fix; once Tally takes the voucher on a
+	// retry, it no longer counts as needing attention.
+	if r := agentDo("POST", "/v1/sync/outbox/"+txn+"/ack", map[string]any{"company_id": tn.CompanyID, "status": "FAILED", "error_detail": "Ledger 'Nobody' does not exist!"}); r.Status != 200 {
+		t.Fatalf("failed ack: %s", r)
+	}
+	dlqEntry := func() map[string]any {
+		for _, d := range items(t, ok(t, admin, "GET", "/v1/sync/dlq", nil)) {
+			if str(d, "app_sync_txn_id") == txn {
+				return d
+			}
+		}
+		return map[string]any{}
+	}
+	dlqStatus := func() string { return str(dlqEntry(), "status") }
+	if s := dlqStatus(); s != "FAILED_DLQ" {
+		t.Errorf("refused order listed as %q, want FAILED_DLQ", s)
+	}
+	admin.must(t, []int{200}, "POST", "/v1/sync/dlq/"+str(dlqEntry(), "id")+"/retry", map[string]any{})
+	admin.must(t, []int{200}, "POST", "/v1/sync/resume", map[string]any{})
 	if r := agentDo("POST", "/v1/sync/outbox/"+txn+"/ack", map[string]any{"company_id": tn.CompanyID, "status": "SYNCED", "remote_id": "T-ORDER-1", "alter_id": 101}); r.Status != 200 {
 		t.Fatalf("ack: %s", r)
 	}
 	if _, s := voucherState(t, admin, vid); s != "SYNCED" {
 		t.Errorf("order not SYNCED after the connector's ack: %s", s)
+	}
+	if s := dlqStatus(); s != "RESOLVED" {
+		t.Errorf("refusal still listed as %q after Tally took the order", s)
 	}
 	// Customers marked as in Tally now.
 	pa := findBy(items(t, ok(t, admin, "GET", "/v1/parties?q="+tn.PartyCode, nil)), "id", tn.PartyID)

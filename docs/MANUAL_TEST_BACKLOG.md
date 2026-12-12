@@ -29,12 +29,16 @@ an item with an alternate unit, a weight-based item, and at least two customers.
 - [ ] Rate in a smaller unit (e.g. 118.3333/Pcs) does not change the line amount.
 
 ### Masters from OrderBeat (roadmap 3)
-- [ ] New customer created in OrderBeat appears in Tally under Sundry Debtors with
-      GSTIN, state, address, mobile.
-- [ ] Credit limit sign is right (we send a negative CREDITLIMIT for debtors).
-- [ ] New item appears with base + alternate unit, HSN, GST rate (CGST/SGST/IGST)
-      and the standard selling price.
-- [ ] Stock group that does not exist in Tally is created first.
+- [x] New customer created in OrderBeat appears in Tally under Sundry Debtors with
+      state, address, PIN and mobile (Bhavya Enterprises, 13 Dec 2026). TallyPrime
+      keeps the state and address in dated lists and ignored the old fields; fixed.
+- [ ] The same for a customer with a GSTIN (sent the same way, not yet seen in Tally).
+- [x] Credit limit sign is right (we send a negative CREDITLIMIT for debtors).
+- [x] New item appears with base + alternate unit, HSN and GST rate 9 + 9 / 18.
+      TallyPrime names the tax heads CGST, SGST/UTGST, IGST and ignored the old
+      names; fixed.
+- [ ] The item's standard selling price in Tally.
+- [x] Stock group that does not exist in Tally is created first.
 - [ ] Item with three units (e.g. Pcs, Box = 12 Pcs, Case = 12 Box) created from
       OrderBeat: Tally gets "Box of 12 Pcs" and "Case of 12 Box of 12 Pcs" as
       compound units and the item's base unit is the Case compound. An order for
@@ -45,8 +49,9 @@ an item with an alternate unit, a weight-based item, and at least two customers.
       duplicate, status turns "In Tally").
 - [ ] Order for a new customer waits in the outbox, then posts after the customer
       is created.
-- [ ] After a MISSING_MASTER halt, creating the master and resuming from Sync
-      Center clears it.
+- [x] After a MISSING_MASTER halt, fixing the customer in Tally, Retry and Resume
+      sends the order (Bhavya Enterprises, 13 Dec 2026). The refusal used to stay
+      listed after the order went through; it now closes.
 
 ## Needs a phone (mobile app)
 - [ ] Cart steppers per unit (Case / Box / Pcs), totals match the server's order
@@ -339,7 +344,7 @@ Web
 - [x] A credit note sent into Bhavya Enterprises ("Sales Return" type, safe to delete) taking back 1 Box of OB-TEST-INV-1: accepted first time, 1 Box back into batch Aug2/26, ₹118 credited against the invoice's bill, sales and both taxes reversed; read back correctly
 - [ ] Tally gave the credit note its own number (6) instead of OB-TEST-CN-1, although "Sales Return" is set to no numbering, the same as "Sales Invoice", which kept ours. Find out why in Tally (Alter Voucher Type, Sales Return, numbering) before credit notes go live: the number is the legal one
 - [x] After saving, the connector asks Tally for the voucher (by the id in Tally's answer) and reports Tally's id and number: checked on the real Tally, the invoice came back as OB-TEST-INV-1 and the credit note as 6
-- [ ] With the new connector, a credit note into "Sales Return" shows the warning on the credit note and on the sync screen, and reading it back from Tally does not add a second credit note
+- [x] With the new connector, a credit note into "Sales Return" shows the warning on the credit note and on the sync screen, and reading it back from Tally does not add a second credit note (CN/26-27/00001 saved as 7; listed once)
 
 ## Checked on a real TallyPrime with a full company (13 Dec 2026, read only)
 - [x] 129 ledgers (83 customers, 37 with GSTIN), 1,728 items, 13 units, 24 orders, 80 sales, 248 receipts, 2 sales returns: all read without errors
@@ -347,3 +352,15 @@ Web
 - [x] Find fields looks at customers only, and skips opening balances, tax rates and other set-up
 - [x] Batches: 1,711 items kept by batch take about a minute to read in full, so each cycle reads only items whose stock changed plus 60 others in turn (at most 400)
 - [x] An order with GST sent into Bhavya Enterprises (order 41, reference OB-TEST-GST-1, safe to delete): accepted first time, with CGST and SGST on their ledgers, place of supply, godown and order number; read back correctly
+
+## Full run through OrderBeat into Bhavya Enterprises (13 Dec 2026)
+Local OrderBeat, the real connector and the real Tally, all made in OrderBeat:
+- [x] Whole company read in: 85 customers, 1,728 items, orders, invoices, receipts and credit notes matching Tally's counts. Two items whose long names start alike (APTAMIL ... BIB and TIN) used to become one item and 13 items were lost; fixed
+- [x] Batches: the first read now takes every item (about 5 minutes for this company) so invoices can be billed from any batch; afterwards only changed items plus 60 others are read
+- [x] New customer "OrderBeat Live Test Shop" and item "OrderBeat Live Test Item" (group "OrderBeat Test") created in Tally from OrderBeat
+- [x] Order SO/26-27/00001 for test limited (Tally numbered it 42), invoice OBT/26-27/00001 from batch Aug2/26, cash receipt RCT/26-27/00001 against it, credit note CN/26-27/00001 for 1 Box (Tally numbered it 7): all saved, and reading Tally back added no duplicates
+- [x] Orders made between midnight and 5:30 am were dated the day before (server used UTC); now India's date
+- [x] Invoice OBT/26-27/00002 for testing enterprises (Karnataka): IGST 18% on "IGST 18.00%", place of supply Karnataka
+- [x] Order SO/26-27/00003 for a customer missing in Tally: refused, sync stopped, shown with Tally's reason; went through (as 44) after the fix, Retry and Resume
+- [ ] Bhavya keeps tax ledgers per rate (2.5% and 9%); OrderBeat maps one CGST and one SGST ledger, so a 5% item's tax would land on the 9% ledgers
+- [ ] Three purchase ledgers in Bhavya sit under Sundry Debtors and show up as customers

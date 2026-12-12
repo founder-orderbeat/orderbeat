@@ -189,7 +189,13 @@ func pullBatches(cfg Config, st *figures) {
 	for n := range stock {
 		names = append(names, n)
 	}
-	for _, n := range batchesToRead(st, stock, maxBatchItems, batchRefreshEach) {
+	// The first read takes every item, about a minute for a big company, once:
+	// until then invoices cannot be billed from a batch OrderBeat has not seen.
+	limit := maxBatchItems
+	if len(st.batches) == 0 {
+		limit = len(stock)
+	}
+	for _, n := range batchesToRead(st, stock, limit, batchRefreshEach) {
 		raw, err := queryTallyXML(cfg, buildBatchesXML(cfg.CompanyName, n))
 		if err != nil || CheckTallyExportError(raw) != "" {
 			log.Printf("[AGENT_LAN] reading batches of %s: %v %s", n, err, CheckTallyExportError(raw))
