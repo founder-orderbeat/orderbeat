@@ -330,7 +330,10 @@ Web
 - [x] Find fields no longer offers Tally's own flags, tax settings and IDs
 - [x] A sales order sent to Tally (Test Company, order 1, reference OB-TEST-1, safe to delete) and read back. Tally needed the order's number and due date (as a day number) on each line, and reports a refusal only as "exceptions"; both fixed
 - [ ] A sales order with GST ledgers (the test company has none)
-- [ ] Invoices, receipts and credit notes sent to Tally
+- [x] An invoice sent into Bhavya Enterprises ("Sales Invoice" type, OB-TEST-INV-1, safe to delete), billing order 41: accepted first time, our number kept, 2 Box taken from batch Aug2/26 (200 to 198), bill OB-TEST-INV-1 as New Ref, CGST and SGST on their ledgers, order number on the line; read back correctly
+- [ ] In Tally's Sales Order Outstanding report, order 41 shows as fully billed (not readable over XML)
+- [ ] An invoice into a voucher type that numbers itself ("Sales", Automatic): Tally may replace OrderBeat's number
+- [ ] Receipts and credit notes sent to Tally
 
 ## Checked on a real TallyPrime with a full company (13 Dec 2026, read only)
 - [x] 129 ledgers (83 customers, 37 with GSTIN), 1,728 items, 13 units, 24 orders, 80 sales, 248 receipts, 2 sales returns: all read without errors
@@ -338,4 +341,3 @@ Web
 - [x] Find fields looks at customers only, and skips opening balances, tax rates and other set-up
 - [x] Batches: 1,711 items kept by batch take about a minute to read in full, so each cycle reads only items whose stock changed plus 60 others in turn (at most 400)
 - [x] An order with GST sent into Bhavya Enterprises (order 41, reference OB-TEST-GST-1, safe to delete): accepted first time, with CGST and SGST on their ledgers, place of supply, godown and order number; read back correctly
-- [ ] Invoices, receipts and credit notes sent to Tally
