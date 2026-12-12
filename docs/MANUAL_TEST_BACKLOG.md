@@ -333,7 +333,10 @@ Web
 - [x] An invoice sent into Bhavya Enterprises ("Sales Invoice" type, OB-TEST-INV-1, safe to delete), billing order 41: accepted first time, our number kept, 2 Box taken from batch Aug2/26 (200 to 198), bill OB-TEST-INV-1 as New Ref, CGST and SGST on their ledgers, order number on the line; read back correctly
 - [ ] In Tally's Sales Order Outstanding report, order 41 shows as fully billed (not readable over XML)
 - [ ] An invoice into a voucher type that numbers itself ("Sales", Automatic): Tally may replace OrderBeat's number
-- [ ] Receipts and credit notes sent to Tally
+- [x] A cash receipt sent into Bhavya Enterprises (OB-TEST-RCPT-1, safe to delete) against bill OB-TEST-INV-1. It was first saved as a Sales voucher: Tally ignores the VCHTYPE attribute and needs VOUCHERTYPENAME, now sent. Re-sent with the same id, it became a Receipt; read back correctly
+- [ ] In Tally, test limited's bill OB-TEST-INV-1 shows as settled (not readable over XML)
+- [ ] A bank or UPI receipt (needs the bank ledger mapped; this company's is "Bank Account")
+- [ ] Credit notes sent to Tally
 
 ## Checked on a real TallyPrime with a full company (13 Dec 2026, read only)
 - [x] 129 ledgers (83 customers, 37 with GSTIN), 1,728 items, 13 units, 24 orders, 80 sales, 248 receipts, 2 sales returns: all read without errors

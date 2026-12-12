@@ -399,6 +399,7 @@ func BuildImportVoucherXML(v OutboxVoucher, companyName string, mappings ...map[
         <TALLYMESSAGE xmlns:UDF="TallyUDF">
           <VOUCHER REMOTEID="%s" VCHTYPE="%s" ACTION="Create">
             <DATE>%s</DATE>
+            <VOUCHERTYPENAME>%s</VOUCHERTYPENAME>
             <VOUCHERNUMBER>%s</VOUCHERNUMBER>
             <PARTYLEDGERNAME>%s</PARTYLEDGERNAME>%s
             <AMOUNT>%.2f</AMOUNT>%s
@@ -412,6 +413,7 @@ func BuildImportVoucherXML(v OutboxVoucher, companyName string, mappings ...map[
 		html.EscapeString(v.AppSyncTxnID),
 		html.EscapeString(tallyType),
 		html.EscapeString(vDate),
+		html.EscapeString(tallyType), // a real TallyPrime goes by this, not VCHTYPE
 		html.EscapeString(v.VoucherNumber),
 		html.EscapeString(v.PartyName),
 		narrationXML(v.Narration)+udfXML(v.Fields),

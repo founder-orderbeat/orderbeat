@@ -68,3 +68,11 @@ func TestInvoiceBatches(t *testing.T) {
 		t.Errorf("%v %v", err, items)
 	}
 }
+
+// A real TallyPrime saved a receipt named only in VCHTYPE as a Sales voucher.
+func TestReceiptNamesItsType(t *testing.T) {
+	x := BuildImportVoucherXML(OutboxVoucher{AppSyncTxnID: "r", VoucherType: "RECEIPT", VoucherNumber: "R1", VoucherDate: "2026-12-13", PartyName: "Rao", NetAmount: 10, AgstRefNumber: "INV1"}, "Acme")
+	if !strings.Contains(x, "<VOUCHERTYPENAME>Receipt</VOUCHERTYPENAME>") {
+		t.Errorf("no voucher type:\n%s", x)
+	}
+}
