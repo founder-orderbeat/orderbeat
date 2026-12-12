@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
 import { LoadErrorBanner } from "@/components/LoadErrorBanner";
@@ -166,6 +167,10 @@ export default function TallyFieldsPage() {
               </button>
             }
           >
+            <p className="text-xs text-slate-600">
+              This page is for customers and items. Fields on orders, and so on their invoices, are set up under{" "}
+              <Link href="/ops/order-fields" className="font-semibold text-brand-navy underline">Order fields</Link>, which can read them from Tally too.
+            </p>
             {data.found_at && !data.finding && (
               <p className="text-xs text-slate-600">
                 {data.found_count === 0 ? "Last search found no custom fields." : `Last search found ${data.found_count} custom field${data.found_count === 1 ? "" : "s"}.`}
