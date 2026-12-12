@@ -548,6 +548,13 @@ func (s *Server) handleOutboxAck(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return err
 			}
+			// Earlier failures of this voucher are settled once Tally has it.
+			if _, err := tx.Exec(r.Context(), `
+				UPDATE sync_dlq SET status = 'RESOLVED', updated_at = NOW()
+				WHERE company_id = $1 AND app_sync_txn_id = $2 AND status <> 'RESOLVED'
+			`, companyID, txnID); err != nil {
+				return err
+			}
 			if tallyNo != "" && tallyNo != vNum && numberMatters(vType) {
 				_ = db.LogAudit(r.Context(), tx, companyID, "", "TALLY_RENUMBERED", "VOUCHER", voucherID, map[string]any{"voucher_number": vNum, "tally_number": tallyNo})
 			}
@@ -755,6 +762,10 @@ func applySyncDeltaInner(ctx context.Context, tx pgx.Tx, companyID string, polic
 			if len(code) > 28 {
 				code = code[:28]
 			}
+			var err error
+			if code, err = freeTallyCode(ctx, tx, "parties", "party_code", companyID, code, 28, in.TallyRemoteID, name); err != nil {
+				return res, err
+			}
 		}
 		if name == "" || code == "" {
 			return res, nil
@@ -892,6 +903,10 @@ func applySyncDeltaInner(ctx context.Context, tx pgx.Tx, companyID string, polic
 			sku = strings.ToUpper(strings.ReplaceAll(name, " ", "-"))
 			if len(sku) > 32 {
 				sku = sku[:32]
+			}
+			var err error
+			if sku, err = freeTallyCode(ctx, tx, "stock_items", "sku", companyID, sku, 32, in.TallyRemoteID, name); err != nil {
+				return res, err
 			}
 		}
 		if sku == "" || name == "" {
