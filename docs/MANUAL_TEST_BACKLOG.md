@@ -329,7 +329,7 @@ Web
 - [x] Stock by batch and godown (Tally lists batches only per item; fixed), expiry read as text
 - [x] Find fields no longer offers Tally's own flags, tax settings and IDs
 - [x] A sales order sent to Tally (Test Company, order 1, reference OB-TEST-1, safe to delete) and read back. Tally needed the order's number and due date (as a day number) on each line, and reports a refusal only as "exceptions"; both fixed
-- [ ] A sales order with GST ledgers (the test company has none)
+- [x] A sales order with GST ledgers: done in Bhavya Enterprises, see below
 - [x] An invoice sent into Bhavya Enterprises ("Sales Invoice" type, OB-TEST-INV-1, safe to delete), billing order 41: accepted first time, our number kept, 2 Box taken from batch Aug2/26 (200 to 198), bill OB-TEST-INV-1 as New Ref, CGST and SGST on their ledgers, order number on the line; read back correctly
 - [ ] In Tally's Sales Order Outstanding report, order 41 shows as fully billed (not readable over XML)
 - [ ] An invoice into a voucher type that numbers itself ("Sales", Automatic): Tally may replace OrderBeat's number
