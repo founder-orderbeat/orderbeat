@@ -113,8 +113,8 @@ export default function InvoicingPage() {
               <div className="rounded-xl bg-sky-50 p-3 text-sm text-sky-950">
                 <p className="font-semibold">Before the first invoice, in Tally:</p>
                 <ol className="mt-1 list-decimal space-y-0.5 pl-5">
-                  <li>Create a voucher type named exactly “{data.tally_type}”, of type Sales.</li>
-                  <li>Set its numbering to Manual and prevent duplicates.</li>
+                  <li>Create a voucher type named exactly “{data.tally_type}”, of type Sales, and one named “{data.credit_note_type}”, of type Credit Note.</li>
+                  <li>Set the numbering of both to Manual and prevent duplicates. Otherwise Tally gives its own numbers, not the ones on your customers&apos; copies.</li>
                   <li>Stop billing OrderBeat&apos;s orders in Tally, so nothing is billed twice.</li>
                 </ol>
               </div>

@@ -453,7 +453,7 @@
 ;; Connection formulas
 ;; ----------------------------------------------------------------------------
 [System: Formula]
-    OBBaseURL        : If $$IsEmpty:$OrderBeatCloudURL:Company:##SVCurrentCompany Then "http://127.0.0.1:8080" Else $OrderBeatCloudURL:Company:##SVCurrentCompany
+    OBBaseURL        : If $$IsEmpty:$OrderBeatCloudURL:Company:##SVCurrentCompany Then "https://api.orderbeat.in" Else $OrderBeatCloudURL:Company:##SVCurrentCompany
     OBToken          : $OrderBeatAgentToken:Company:##SVCurrentCompany
     OBCompanyIDValue : $OrderBeatCompanyID:Company:##SVCurrentCompany
     OBAuthHeader     : "Authorization: Bearer " + @@OBToken
@@ -1711,6 +1711,6 @@
     Field : OB Cfg Hint Text
 
 [Field: OB Cfg Hint Text]
-    Set as : "The workspace code is the one used to sign in to OrderBeat. Create the agent token in OrderBeat: Admin > Companies & FY > Generate Agent Key. Everything else (how often to sync, voucher types, what to send) is set in OrderBeat."
+    Set as : "Leave the URL blank to use https://api.orderbeat.in. The workspace code is the one used to sign in to OrderBeat. Create the agent token in OrderBeat: Admin > Companies & FY > Generate Agent Key. Everything else (how often to sync, voucher types, what to send) is set in OrderBeat."
     Full Width : Yes
     Style : Small

@@ -46,6 +46,61 @@ Set `FIGURES_INTERVAL` (such as `15m`) if reading balances and stock slows Tally
 If the connector is on another computer, set `TALLY_HTTP_URL` to
 `http://<tally computer>:9000` and allow only that one address in the firewall.
 
+## B. Add-on
+
+For Tally on a cloud or remote-desktop server, where the connector cannot run
+next to it. The add-on is a file loaded inside Tally; it calls OrderBeat, so
+here too no IP address, port or router setting is needed on the Tally side.
+
+**Not yet tried in a real Tally.** See the add-on checks in
+[MANUAL_TEST_BACKLOG.md](MANUAL_TEST_BACKLOG.md) before offering it.
+
+1. Copy the add-on to the Tally computer. For testing, the source file
+   `tdl/orderbeat_sync.tdl` works as it is; customers get the built `.tcp`
+   ([tdl/README.md](../tdl/README.md) says how to build it).
+2. In Tally: F1 (Help) > TDLs & Add-ons > F4 (Manage Local TDLs). Set **Load
+   selected TDL files on startup** to Yes and give the file's full path, such
+   as `C:\OrderBeat\orderbeat_sync.tdl`. Tally shows whether it loaded; errors
+   are also written to `tdlerror.log` in Tally's folder.
+3. Open the company. Gateway of Tally > OrderBeat > OrderBeat Settings (Alt+S):
+
+   | Field | Value |
+   |---|---|
+   | OrderBeat URL | blank, which means `https://api.orderbeat.in`. Only for testing against another OrderBeat, such as `http://192.168.1.20:8080` |
+   | Workspace code | the one used to sign in to OrderBeat |
+   | Agent token | the connector key from OrderBeat. Keep it secret. |
+
+   These are kept per company, so each company in Tally is set up on its own.
+   A company left blank is not synced.
+4. Press Sync Now (Alt+O). After that it runs by itself every few minutes;
+   how often, and what it sends, is set in OrderBeat.
+
+## When something goes wrong
+
+Both show in OrderBeat under **Tally sync**.
+
+**Sync stopped: Tally refused a voucher.** Usually a customer, item or ledger
+the voucher names is not in Tally. OrderBeat stops sending rather than skip it,
+so later vouchers do not reach Tally ahead of it.
+1. Read Tally's reason in the red banner and the failed list, such as
+   "Ledger 'Sharma Stores' does not exist!".
+2. Fix the cause: create the missing customer, item or ledger in Tally, or
+   correct its name in Tally or in OrderBeat. A rename in Tally reaches
+   OrderBeat within a few minutes; retry after it has.
+3. Press **Mark Fixed / Retry** on each failed item, then **Verify Fixed &
+   Resume Sync**. The held vouchers go to Tally in their order. If the cause
+   is not fixed, the voucher fails again and sync stops again; nothing is lost.
+
+**An invoice or credit note has a different number in Tally.** Its voucher type
+in Tally numbers vouchers itself and replaced OrderBeat's number. The number
+OrderBeat gave is the one on the customer's copy and in GST returns.
+1. In Tally, alter the voucher type (the ones set on OrderBeat's Invoices page)
+   and set its numbering to Manual, preventing duplicates.
+2. Correct each voucher listed in the amber warning to OrderBeat's number.
+
+Orders that Tally numbers itself are fine: OrderBeat keeps its own number in
+the order's reference.
+
 ## C. Files
 
 Uses the same program and settings, without a port.
