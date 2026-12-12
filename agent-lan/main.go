@@ -568,8 +568,8 @@ func pullTallyDeltas(cfg Config, watermarks map[string]int64, alterID *int64, ma
 					"tally_snapshot": map[string]any{
 						"name":        strings.TrimSpace(u.Name),
 						"is_simple":   u.IsSimpleUnit == "" || TallyYes(u.IsSimpleUnit),
-						"first_unit":  strings.TrimSpace(u.BaseUnits),
-						"second_unit": strings.TrimSpace(u.AdditionalUnits),
+						"first_unit":  tallyUnit(u.BaseUnits),
+						"second_unit": tallyUnit(u.AdditionalUnits),
 						"conversion":  TallyNumber(u.Conversion),
 					},
 				})
@@ -599,8 +599,8 @@ func pullTallyDeltas(cfg Config, watermarks map[string]int64, alterID *int64, ma
 					"name":        it.Name,
 					"stock_group": it.Parent,
 					"cost_rate":   TallyNumber(it.cost()),
-					"base_units":  strings.TrimSpace(it.BaseUnits),
-					"alt_units":   strings.TrimSpace(it.AdditionalUnits),
+					"base_units":  tallyUnit(it.BaseUnits),
+					"alt_units":   tallyUnit(it.AdditionalUnits),
 					"denominator": TallyNumber(it.Denominator),
 					"conversion":  TallyNumber(it.Conversion),
 					"fields":      extraValues(tf.Fields, "ITEM", it.Rest),

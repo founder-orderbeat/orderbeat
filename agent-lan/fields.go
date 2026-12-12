@@ -277,7 +277,8 @@ var reGUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4
 // housekeeping: Tally's own settings, flags and tax set-up, seen on a real
 // TallyPrime, which nobody wants as a field.
 func housekeeping(key string) bool {
-	for _, p := range []string{"IS", "VAT", "EXCISE", "SALESTAX", "SERVICETAX", "TDS", "TCS", "FBT", "BANK", "REMOTE", "GST", "AFFECTS", "TAXTYPE", "SORTPOSITION", "COSTING", "VALUATION"} {
+	for _, p := range []string{"IS", "VAT", "EXCISE", "SALESTAX", "SERVICETAX", "TDS", "TCS", "FBT", "BANK", "REMOTE", "GST", "AFFECTS", "TAXTYPE", "SORTPOSITION", "COSTING", "VALUATION",
+		"OPENING", "CREATEDBY", "STARTINGFROM", "PRIOR", "OLD", "TAXCLASSIFICATION", "RATEOF", "ROUNDING", "BASICTYPEOFDUTY", "APPROPRIATEFOR", "IFSCODE", "LEDGERPHONE", "LEDGEREMAIL"} {
 		if strings.HasPrefix(key, p) {
 			return true
 		}
@@ -389,7 +390,8 @@ func ParseDiscovered(raw []byte, entity string) ([]foundField, error) {
 func discoverFields(cfg Config, token string, watermarks map[string]int64) {
 	found := []foundField{}
 	for _, k := range []struct{ entity, typ, stream, only string }{
-		{"CUSTOMER", "Ledger", "LEDGER_PARTY", ""}, {"ITEM", "StockItem", "STOCK_ITEM", ""},
+		// Customers only: tax, bank and sales ledgers have fields of their own.
+		{"CUSTOMER", "Ledger", "LEDGER_PARTY", "$$IsBelongsTo:$$GroupSundryDebtors"}, {"ITEM", "StockItem", "STOCK_ITEM", ""},
 		{"ORDER", "Voucher", "VCH_SALES_ORDER", voucherKinds[0].filter}, {"ORDER", "Voucher", "VCH_SALES", voucherKinds[1].filter},
 	} {
 		// Orders: only custom fields, which are what order fields use.

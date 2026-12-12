@@ -331,3 +331,10 @@ Web
 - [x] A sales order sent to Tally (Test Company, order 1, reference OB-TEST-1, safe to delete) and read back. Tally needed the order's number and due date (as a day number) on each line, and reports a refusal only as "exceptions"; both fixed
 - [ ] A sales order with GST ledgers (the test company has none)
 - [ ] Invoices, receipts and credit notes sent to Tally
+
+## Checked on a real TallyPrime with a full company (13 Dec 2026, read only)
+- [x] 129 ledgers (83 customers, 37 with GSTIN), 1,728 items, 13 units, 24 orders, 80 sales, 248 receipts, 2 sales returns: all read without errors
+- [x] Items kept without a unit ("Not Applicable") now sync with no unit
+- [x] Find fields looks at customers only, and skips opening balances, tax rates and other set-up
+- [x] Batches: 1,711 items kept by batch take about a minute to read in full, so each cycle reads only items whose stock changed plus 60 others in turn (at most 400)
+- [ ] An order with GST sent into a company that has tax ledgers

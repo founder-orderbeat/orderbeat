@@ -19,6 +19,11 @@ import (
 type figures struct {
 	last time.Time
 	sent map[string]string // stream + GUID -> figure last sent
+	// Batches, read one item at a time: each item's stock when last read,
+	// when, and what it had.
+	batchStock map[string]string
+	batchRead  map[string]time.Time
+	batches    map[string][]map[string]string
 }
 
 var figuresEvery = func() time.Duration {
@@ -152,9 +157,13 @@ func debtorsOnly(groups []string) string {
 	return ""
 }
 
-// maxBatchItems caps how many items' batches are read in one cycle: Tally
-// answers batches one item at a time.
-const maxBatchItems = 2000
+// Tally answers batches one item at a time, about 35 ms each, so a cycle reads
+// the items whose stock changed and a few others in turn (a move between
+// godowns leaves the total unchanged), at most maxBatchItems.
+const (
+	maxBatchItems    = 400
+	batchRefreshEach = 60
+)
 
 // pullBatches sends each item's stock by godown and batch, when it changed.
 // Tally lists batches only for one named item, so it asks for the items kept
@@ -165,31 +174,48 @@ func pullBatches(cfg Config, st *figures) {
 		log.Printf("[AGENT_LAN] reading batches: %v %s", err, CheckTallyExportError(raw))
 		return
 	}
-	names, err := parseNames(raw)
+	stock, err := parseItemStock(raw)
 	if err != nil {
 		log.Printf("[AGENT_LAN] reading batches: %v", err)
 		return
 	}
-	if len(names) == 0 {
+	if len(stock) == 0 {
 		return // no item is kept by batch: leave what OrderBeat has
 	}
-	if len(names) > maxBatchItems {
-		log.Printf("[AGENT_LAN] %d items are kept by batch; reading the first %d", len(names), maxBatchItems)
-		names = names[:maxBatchItems]
+	if st.batches == nil {
+		st.batchStock, st.batchRead, st.batches = map[string]string{}, map[string]time.Time{}, map[string][]map[string]string{}
 	}
-	items := map[string][]map[string]string{}
-	for _, n := range names {
+	names := make([]string, 0, len(stock))
+	for n := range stock {
+		names = append(names, n)
+	}
+	for _, n := range batchesToRead(st, stock, maxBatchItems, batchRefreshEach) {
 		raw, err := queryTallyXML(cfg, buildBatchesXML(cfg.CompanyName, n))
 		if err != nil || CheckTallyExportError(raw) != "" {
 			log.Printf("[AGENT_LAN] reading batches of %s: %v %s", n, err, CheckTallyExportError(raw))
-			return // try again next cycle rather than send a part as the whole
+			break // the rest next cycle
 		}
 		b, err := parseBatches(raw, n)
 		if err != nil {
 			log.Printf("[AGENT_LAN] reading batches of %s: %v", n, err)
-			return
+			break
 		}
-		items[n] = b[n]
+		st.batches[n], st.batchStock[n], st.batchRead[n] = b[n], stock[n], time.Now()
+	}
+	// Send only items read at least once: the list of all items waits until
+	// every one has been, or the others' batches would be taken as gone.
+	items := map[string][]map[string]string{}
+	all := true
+	for _, n := range names {
+		if b, ok := st.batches[n]; ok {
+			items[n] = b
+		} else {
+			all = false
+		}
+	}
+	names = names[:0]
+	for n := range items {
+		names = append(names, n)
 	}
 	sort.Strings(names)
 	var batch []map[string]any
@@ -222,8 +248,56 @@ func pullBatches(cfg Config, st *figures) {
 			return
 		}
 	}
-	add("*", map[string]any{"all_items": names})
+	if all {
+		add("*", map[string]any{"all_items": names})
+	}
 	flush()
+}
+
+// batchesToRead: items never read or whose stock changed, then the ones read
+// longest ago, refresh of them at most, max in all.
+func batchesToRead(st *figures, stock map[string]string, max, refresh int) []string {
+	var changed, rest []string
+	for n, s := range stock {
+		if _, ok := st.batches[n]; !ok || st.batchStock[n] != s {
+			changed = append(changed, n)
+		} else {
+			rest = append(rest, n)
+		}
+	}
+	sort.Strings(changed)
+	sort.Slice(rest, func(i, j int) bool {
+		if a, b := st.batchRead[rest[i]], st.batchRead[rest[j]]; !a.Equal(b) {
+			return a.Before(b)
+		}
+		return rest[i] < rest[j]
+	})
+	if len(changed) > max {
+		changed = changed[:max]
+	}
+	if n := min(refresh, max-len(changed), len(rest)); n > 0 {
+		changed = append(changed, rest[:n]...)
+	}
+	return changed
+}
+
+// parseItemStock reads each item's name and closing stock.
+func parseItemStock(raw []byte) (map[string]string, error) {
+	var env struct {
+		Coll struct {
+			Nodes []xmlNode `xml:",any"`
+		} `xml:"BODY>DATA>COLLECTION"`
+	}
+	if err := xml.Unmarshal(bytes.TrimSpace(cleanTallyXML(raw)), &env); err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, n := range env.Coll.Nodes {
+		if name := firstText(n.attr("NAME"), child(n.Nodes, "NAME")); name != "" {
+			out[name] = strings.TrimSpace(child(n.Nodes, "CLOSINGBALANCE"))
+		}
+	}
+	return out, nil
 }
 
 // buildBatchItemsXML lists the items kept by batch.
@@ -233,29 +307,10 @@ func buildBatchItemsXML(companyName string) string {
   <BODY>
     <DESC>
       <STATICVARIABLES><SVCURRENTCOMPANY>%s</SVCURRENTCOMPANY><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT></STATICVARIABLES>
-      <TDL><TDLMESSAGE><COLLECTION NAME="OrderBeatBatchItems"><TYPE>StockItem</TYPE><FETCH>NAME</FETCH><FILTER>OBBatchWise</FILTER></COLLECTION><SYSTEM TYPE="Formula" NAME="OBBatchWise">$IsBatchWiseOn</SYSTEM></TDLMESSAGE></TDL>
+      <TDL><TDLMESSAGE><COLLECTION NAME="OrderBeatBatchItems"><TYPE>StockItem</TYPE><FETCH>NAME,CLOSINGBALANCE</FETCH><FILTER>OBBatchWise</FILTER></COLLECTION><SYSTEM TYPE="Formula" NAME="OBBatchWise">$IsBatchWiseOn</SYSTEM></TDLMESSAGE></TDL>
     </DESC>
   </BODY>
 </ENVELOPE>`, esc(companyName))
-}
-
-// parseNames reads the names of the records in an answer.
-func parseNames(raw []byte) ([]string, error) {
-	var env struct {
-		Coll struct {
-			Nodes []xmlNode `xml:",any"`
-		} `xml:"BODY>DATA>COLLECTION"`
-	}
-	if err := xml.Unmarshal(bytes.TrimSpace(cleanTallyXML(raw)), &env); err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, n := range env.Coll.Nodes {
-		if name := firstText(n.attr("NAME"), child(n.Nodes, "NAME")); name != "" {
-			out = append(out, name)
-		}
-	}
-	return out, nil
 }
 
 // buildBatchesXML asks for one item's stock by batch and godown. The expiry
