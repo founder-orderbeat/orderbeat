@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -197,6 +198,19 @@ func tdlAgentCompany(s *Server, w http.ResponseWriter, r *http.Request) (string,
 // Headers: X-Company-ID, X-OrderBeat-TDL-Version, X-Tally-Company, X-Tally-Company-GUID.
 // check_only=1 refreshes the version gate and settings without opening a run;
 // the add-on calls it every minute so config changes apply promptly.
+// wrongTallyCompany says why a sync from this Tally company is refused, or "".
+// A workspace not yet linked to a Tally company accepts any.
+func wrongTallyCompany(boundGUID, boundName, gotGUID, gotName string) string {
+	boundGUID, gotGUID = strings.TrimSpace(boundGUID), strings.TrimSpace(gotGUID)
+	if boundGUID == "" || strings.EqualFold(boundGUID, gotGUID) {
+		return ""
+	}
+	if gotName == "" {
+		gotName = "this Tally company"
+	}
+	return fmt.Sprintf("OrderBeat is linked to the Tally company %q, not %q. Select %q in Tally (F3) and sync again, or change the link in OrderBeat: Settings > Companies & FY.", boundName, gotName, boundName)
+}
+
 func (s *Server) handleTDLSyncStart(w http.ResponseWriter, r *http.Request) {
 	companyID, ok := tdlAgentCompany(s, w, r)
 	if !ok {
@@ -256,6 +270,17 @@ func (s *Server) handleTDLSyncStart(w http.ResponseWriter, r *http.Request) {
 	_ = json.Unmarshal(cfgFlat, &cfgMap)
 	for k, v := range cfgMap {
 		resp["cfg_"+k] = v
+	}
+	// Only the linked Tally company may sync: Tally can have several open, and
+	// the add-on works in whichever one is selected.
+	if !blocked {
+		var boundGUID, boundName string
+		_ = s.Store.WithTenantTx(r.Context(), companyID, func(tx pgx.Tx) error {
+			return tx.QueryRow(r.Context(), `SELECT COALESCE(tally_company_guid,''), legal_name FROM companies WHERE id = $1`, companyID).Scan(&boundGUID, &boundName)
+		})
+		if reason = wrongTallyCompany(boundGUID, boundName, tallyGUID, tallyCompany); reason != "" {
+			blocked = true
+		}
 	}
 	if blocked {
 		resp["blocked"], resp["block_reason"] = "Yes", reason
