@@ -23,7 +23,7 @@
 ;; ============================================================================
 
 [System: Formula]
-    OBTDLVersion : "13.31.1"
+    OBTDLVersion : "13.31.2"
 
 ;; ----------------------------------------------------------------------------
 ;; Company-level settings stored in Tally (entered once per company)
@@ -59,6 +59,11 @@
 [Variable: OrderBeatIncludedStockGroups]
     Type       : String
     Persistent : Yes
+
+;; The company's last change number, read before each request: Tally cannot
+;; read it inside a request address.
+[Variable: OBAlterNow]
+    Type : String
 
 ;; Settings from OrderBeat (persistent)
 [Variable: OBCfgVersion]
@@ -340,6 +345,7 @@
     Type : String
 
 [System: Variable]
+    OBAlterNow                   : "0"
     OrderBeatMinAlterID          : 0
     OrderBeatIncludedVouchers    : ""
     OrderBeatIncludedLedgers     : ""
@@ -463,10 +469,12 @@
     OBVersionHeader  : "X-OrderBeat-TDL-Version: " + @@OBTDLVersion
     OBTallyCoHeader  : "X-Tally-Company: " + ##SVCurrentCompany
     OBTallyIDHeader  : "X-Tally-Company-GUID: " + $GUID:Company:##SVCurrentCompany
-    OBJSONHeader     : "Content-Type: application/json"
     OBRunURL         : @@OBBaseURL + "/v1/tdl/sync/runs/" + ##OBRunID
     OBIsConfigured   : NOT $$IsEmpty:@@OBToken AND (NOT $$IsEmpty:@@OBWSCodeValue OR NOT $$IsEmpty:@@OBCompanyIDValue)
     OBNowText        : $$String:$$MachineDate + " " + $$String:$$MachineTime
+    ;; The company's last change number. ($$AlterID is not a TallyPrime function:
+    ;; it left the start address unbuilt, so the add-on never reached OrderBeat.)
+    OBCompanyAlterID : $AlterID:Company:##SVCurrentCompany
 
     ;; Kept for the LAN agent's XML queries
     OB AlterID Filter      : $AlterID > ##OrderBeatMinAlterID
@@ -508,16 +516,17 @@
 ;; Start: version gate, settings, and a new run with its plan
 ;; ----------------------------------------------------------------------------
 [Collection: OBStartColl]
-    Data Source  : HTTP JSON : @@OBBaseURL + "/v1/tdl/sync/start?trigger=" + ##OBTrigger + "&check_only=" + ##OBCheckOnly + "&config_version=" + ##OBCfgVersion + "&alter_id=" + $$String:$$AlterID
-    ClientHeader : @@OBAuthHeader
-    ClientHeader : @@OBCompanyHeader
-    ClientHeader : @@OBCompanyIDHdr
-    ClientHeader : @@OBVersionHeader
-    ClientHeader : @@OBTallyCoHeader
-    ClientHeader : @@OBTallyIDHeader
+    Data Source  : HTTP JSON : @@OBBaseURL + "/v1/tdl/sync/start?trigger=" + ##OBTrigger + "&check_only=" + ##OBCheckOnly + "&config_version=" + ##OBCfgVersion + "&alter_id=" + ##OBAlterNow
+    Export Header : @@OBAuthHeader
+    Export Header : @@OBCompanyHeader
+    Export Header : @@OBCompanyIDHdr
+    Export Header : @@OBVersionHeader
+    Export Header : @@OBTallyCoHeader
+    Export Header : @@OBTallyIDHeader
 
 ;; Reads the start/check answer: gate, settings (applied when changed), run.
 [Function: OrderBeatStart]
+    00 : Set : OBAlterNow : $$String:@@OBCompanyAlterID
     01 : Set : OBReached : "No"
     02 : Set : OBRunID   : ""
     03 : Walk Collection : OBStartColl
@@ -630,11 +639,10 @@
 [Collection: OBResultColl]
     Data Source   : HTTP JSON : @@OBRunURL + "/result"
     RemoteRequest : OBResultPayload : UTF8
-    ClientHeader  : @@OBAuthHeader
-    ClientHeader  : @@OBCompanyHeader
-    ClientHeader  : @@OBCompanyIDHdr
-    ClientHeader  : @@OBVersionHeader
-    ClientHeader  : @@OBJSONHeader
+    Export Header : @@OBAuthHeader
+    Export Header : @@OBCompanyHeader
+    Export Header : @@OBCompanyIDHdr
+    Export Header : @@OBVersionHeader
 
 [Report: OBResultPayload]
     Form : OBResultPayloadForm
@@ -670,7 +678,7 @@
     Set as  : ##OBResRemoteID
     JSONTag : "remote_id"
 [Field: OBRP Alter]
-    Set as  : $$String:$$AlterID
+    Set as  : $$String:@@OBCompanyAlterID
     JSONTag : "alter_id"
 [Field: OBRP Changed]
     Set as  : ##OBResChangedAt
@@ -707,10 +715,10 @@
 ;; ----------------------------------------------------------------------------
 [Collection: OBUnitsColl]
     Data Source    : HTTP JSON : @@OBRunURL + "/units"
-    ClientHeader   : @@OBAuthHeader
-    ClientHeader   : @@OBCompanyHeader
-    ClientHeader   : @@OBCompanyIDHdr
-    ClientHeader   : @@OBVersionHeader
+    Export Header  : @@OBAuthHeader
+    Export Header  : @@OBCompanyHeader
+    Export Header  : @@OBCompanyIDHdr
+    Export Header  : @@OBVersionHeader
     JSONObjectPath : "items:1"
 
 [Function: OrderBeatPushUnits]
@@ -742,10 +750,10 @@
 ;; ----------------------------------------------------------------------------
 [Collection: OBGroupsColl]
     Data Source    : HTTP JSON : @@OBRunURL + "/groups"
-    ClientHeader   : @@OBAuthHeader
-    ClientHeader   : @@OBCompanyHeader
-    ClientHeader   : @@OBCompanyIDHdr
-    ClientHeader   : @@OBVersionHeader
+    Export Header  : @@OBAuthHeader
+    Export Header  : @@OBCompanyHeader
+    Export Header  : @@OBCompanyIDHdr
+    Export Header  : @@OBVersionHeader
     JSONObjectPath : "items:1"
 
 [Function: OrderBeatPushGroups]
@@ -771,10 +779,10 @@
 ;; ----------------------------------------------------------------------------
 [Collection: OBMastersColl]
     Data Source    : HTTP JSON : @@OBRunURL + "/masters"
-    ClientHeader   : @@OBAuthHeader
-    ClientHeader   : @@OBCompanyHeader
-    ClientHeader   : @@OBCompanyIDHdr
-    ClientHeader   : @@OBVersionHeader
+    Export Header  : @@OBAuthHeader
+    Export Header  : @@OBCompanyHeader
+    Export Header  : @@OBCompanyIDHdr
+    Export Header  : @@OBVersionHeader
     JSONObjectPath : "items:1"
 
 [Function: OrderBeatPushMasters]
@@ -992,26 +1000,26 @@
 ;; ----------------------------------------------------------------------------
 [Collection: OBVouchersColl]
     Data Source    : HTTP JSON : @@OBRunURL + "/vouchers"
-    ClientHeader   : @@OBAuthHeader
-    ClientHeader   : @@OBCompanyHeader
-    ClientHeader   : @@OBCompanyIDHdr
-    ClientHeader   : @@OBVersionHeader
+    Export Header  : @@OBAuthHeader
+    Export Header  : @@OBCompanyHeader
+    Export Header  : @@OBCompanyIDHdr
+    Export Header  : @@OBVersionHeader
     JSONObjectPath : "items:1"
 
 [Collection: OBLinesColl]
     Data Source    : HTTP JSON : @@OBRunURL + "/vouchers/" + ##OBCurTxn + "/lines"
-    ClientHeader   : @@OBAuthHeader
-    ClientHeader   : @@OBCompanyHeader
-    ClientHeader   : @@OBCompanyIDHdr
-    ClientHeader   : @@OBVersionHeader
+    Export Header  : @@OBAuthHeader
+    Export Header  : @@OBCompanyHeader
+    Export Header  : @@OBCompanyIDHdr
+    Export Header  : @@OBVersionHeader
     JSONObjectPath : "items:1"
 
 [Collection: OBLedgersColl]
     Data Source    : HTTP JSON : @@OBRunURL + "/vouchers/" + ##OBCurTxn + "/ledgers"
-    ClientHeader   : @@OBAuthHeader
-    ClientHeader   : @@OBCompanyHeader
-    ClientHeader   : @@OBCompanyIDHdr
-    ClientHeader   : @@OBVersionHeader
+    Export Header  : @@OBAuthHeader
+    Export Header  : @@OBCompanyHeader
+    Export Header  : @@OBCompanyIDHdr
+    Export Header  : @@OBVersionHeader
     JSONObjectPath : "items:1"
 
 ;; Vouchers of this type on this date already carrying this OrderBeat reference
@@ -1189,11 +1197,10 @@
 [Collection: OBInboundColl]
     Data Source   : HTTP JSON : @@OBRunURL + "/inbound"
     RemoteRequest : OBInboundPayload : UTF8
-    ClientHeader  : @@OBAuthHeader
-    ClientHeader  : @@OBCompanyHeader
-    ClientHeader  : @@OBCompanyIDHdr
-    ClientHeader  : @@OBVersionHeader
-    ClientHeader  : @@OBJSONHeader
+    Export Header : @@OBAuthHeader
+    Export Header : @@OBCompanyHeader
+    Export Header : @@OBCompanyIDHdr
+    Export Header : @@OBVersionHeader
 
 [Report: OBInboundPayload]
     Form : OBInboundPayloadForm
@@ -1428,11 +1435,10 @@
 [Collection: OBFinishColl]
     Data Source   : HTTP JSON : @@OBRunURL + "/finish"
     RemoteRequest : OBFinishPayload : UTF8
-    ClientHeader  : @@OBAuthHeader
-    ClientHeader  : @@OBCompanyHeader
-    ClientHeader  : @@OBCompanyIDHdr
-    ClientHeader  : @@OBVersionHeader
-    ClientHeader  : @@OBJSONHeader
+    Export Header : @@OBAuthHeader
+    Export Header : @@OBCompanyHeader
+    Export Header : @@OBCompanyIDHdr
+    Export Header : @@OBVersionHeader
 
 [Report: OBFinishPayload]
     Form : OBFinishPayloadForm
@@ -1451,7 +1457,7 @@
     JSONTag : "message"
 
 [Field: OBFP Alter]
-    Set as  : $$String:$$AlterID
+    Set as  : $$String:@@OBCompanyAlterID
     JSONTag : "alter_id"
 
 [Function: OrderBeatFinish]
@@ -1594,7 +1600,7 @@
     Local  : Field : Medium Prompt : Set as : "Current AlterID :"
 
 [Field: OB Val AlterID]
-    Set as : $$String:$$AlterID
+    Set as : $$String:@@OBCompanyAlterID
 
 [Line: OB Cloud URL]
     Fields : Medium Prompt, OB Val CloudURL
@@ -1654,7 +1660,7 @@
     XMLTag : "GUID"
 
 [Field: OB Info AlterID]
-    Set as : $$String:$$AlterID
+    Set as : $$String:@@OBCompanyAlterID
     XMLTag : "ALTERID"
 
 ;; Incremental AlterID collections used by the LAN agent's XML queries
