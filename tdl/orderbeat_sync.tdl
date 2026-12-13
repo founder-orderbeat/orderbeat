@@ -23,7 +23,7 @@
 ;; ============================================================================
 
 [System: Formula]
-    OBTDLVersion : "13.31.3"
+    OBTDLVersion : "13.32.0"
 
 ;; ----------------------------------------------------------------------------
 ;; Company-level settings stored in Tally (entered once per company)
@@ -478,9 +478,11 @@
 
     ;; Kept for the LAN agent's XML queries
     OB AlterID Filter      : $AlterID > ##OrderBeatMinAlterID
-    OB Ledger Group Filter : $$IsEmpty:##OrderBeatIncludedLedgers Or ($$StringFindAndReplace:##OrderBeatIncludedLedgers:$Parent:"" != ##OrderBeatIncludedLedgers)
-    OB Stock Group Filter  : $$IsEmpty:##OrderBeatIncludedStockGroups Or ($$StringFindAndReplace:##OrderBeatIncludedStockGroups:$Parent:"" != ##OrderBeatIncludedStockGroups)
-    OB Voucher Type Filter : $$IsEmpty:##OrderBeatIncludedVouchers Or ($$StringFindAndReplace:##OrderBeatIncludedVouchers:$VoucherTypeName:"" != ##OrderBeatIncludedVouchers)
+    ;; Exact names: OrderBeat sends each list comma-separated, a selected group
+    ;; already followed by every group under it.
+    OB Ledger Group Filter : $$IsEmpty:##OrderBeatIncludedLedgers Or ($$StringFindAndReplace:("," + ##OrderBeatIncludedLedgers + ","):("," + $Parent + ","):"" != ("," + ##OrderBeatIncludedLedgers + ","))
+    OB Stock Group Filter  : $$IsEmpty:##OrderBeatIncludedStockGroups Or ($$StringFindAndReplace:("," + ##OrderBeatIncludedStockGroups + ","):("," + $Parent + ","):"" != ("," + ##OrderBeatIncludedStockGroups + ","))
+    OB Voucher Type Filter : $$IsEmpty:##OrderBeatIncludedVouchers Or ($$StringFindAndReplace:("," + ##OrderBeatIncludedVouchers + ","):("," + $VoucherTypeName + ","):"" != ("," + ##OrderBeatIncludedVouchers + ","))
 
     ;; Tally -> OrderBeat filters
     OBLedgerAfter  : $AlterID > ##OBLedgerFrom
@@ -615,6 +617,7 @@
     42 :    Call : OrderBeatPushMasters
     43 :    Call : OrderBeatPushVouchers
     44 : End If
+    44a : Call : OrderBeatSendLists
     45 : If : ##OBPullFromTally = "Yes" And NOT ##OBStop
     46 :    Call : OrderBeatPullLedgers
     47 :    Call : OrderBeatPullItems
@@ -626,6 +629,130 @@
     53 :    Set : OBLastStatus : ##OBLastStatus + ". Orders paused in OrderBeat: " + ##OBHaltReason
     54 : End If
     55 : Call : OrderBeatEndRun
+
+;; ----------------------------------------------------------------------------
+;; Tally's ledger groups, stock groups and godowns, so OrderBeat can offer them
+;; in Settings > Tally Mapping and send a selected group back with every group
+;; under it. One call each: the whole list as one repeated line.
+;; ----------------------------------------------------------------------------
+[Collection: OBListLedgerGroups]
+    Type  : Group
+    Fetch : Name, Parent
+
+[Collection: OBSendLedgerGroups]
+    Data Source    : HTTP JSON : @@OBBaseURL + "/v1/tdl/sync/tally-list?kind=ledger_groups"
+    Remote Request : OBListLedgerGroupsBody : UTF8
+    Export Header  : @@OBAuthHeader
+    Export Header  : @@OBCompanyHeader
+    Export Header  : @@OBCompanyIDHdr
+    Export Header  : @@OBVersionHeader
+
+[Report: OBListLedgerGroupsBody]
+    Form       : OBListLedgerGroupsForm
+    Plain JSON : Yes
+
+[Form: OBListLedgerGroupsForm]
+    Part     : OBListLedgerGroupsPart
+    JSON Tag : "data"
+
+[Part: OBListLedgerGroupsPart]
+    Line     : OBListLedgerGroupsLine
+    Scrolled : Vertical
+    Repeat   : OBListLedgerGroupsLine : OBListLedgerGroups
+
+[Line: OBListLedgerGroupsLine]
+    Fields   : OBListLedgerGroupsName, OBListLedgerGroupsParent
+    JSON Tag : "rec"
+
+[Field: OBListLedgerGroupsName]
+    Set as   : $Name
+    JSON Tag : "name"
+
+[Field: OBListLedgerGroupsParent]
+    Set as   : $Parent
+    JSON Tag : "parent"
+
+[Collection: OBListStockGroups]
+    Type  : Stock Group
+    Fetch : Name, Parent
+
+[Collection: OBSendStockGroups]
+    Data Source    : HTTP JSON : @@OBBaseURL + "/v1/tdl/sync/tally-list?kind=stock_groups"
+    Remote Request : OBListStockGroupsBody : UTF8
+    Export Header  : @@OBAuthHeader
+    Export Header  : @@OBCompanyHeader
+    Export Header  : @@OBCompanyIDHdr
+    Export Header  : @@OBVersionHeader
+
+[Report: OBListStockGroupsBody]
+    Form       : OBListStockGroupsForm
+    Plain JSON : Yes
+
+[Form: OBListStockGroupsForm]
+    Part     : OBListStockGroupsPart
+    JSON Tag : "data"
+
+[Part: OBListStockGroupsPart]
+    Line     : OBListStockGroupsLine
+    Scrolled : Vertical
+    Repeat   : OBListStockGroupsLine : OBListStockGroups
+
+[Line: OBListStockGroupsLine]
+    Fields   : OBListStockGroupsName, OBListStockGroupsParent
+    JSON Tag : "rec"
+
+[Field: OBListStockGroupsName]
+    Set as   : $Name
+    JSON Tag : "name"
+
+[Field: OBListStockGroupsParent]
+    Set as   : $Parent
+    JSON Tag : "parent"
+
+[Collection: OBListGodowns]
+    Type  : Godown
+    Fetch : Name, Parent
+
+[Collection: OBSendGodowns]
+    Data Source    : HTTP JSON : @@OBBaseURL + "/v1/tdl/sync/tally-list?kind=godowns"
+    Remote Request : OBListGodownsBody : UTF8
+    Export Header  : @@OBAuthHeader
+    Export Header  : @@OBCompanyHeader
+    Export Header  : @@OBCompanyIDHdr
+    Export Header  : @@OBVersionHeader
+
+[Report: OBListGodownsBody]
+    Form       : OBListGodownsForm
+    Plain JSON : Yes
+
+[Form: OBListGodownsForm]
+    Part     : OBListGodownsPart
+    JSON Tag : "data"
+
+[Part: OBListGodownsPart]
+    Line     : OBListGodownsLine
+    Scrolled : Vertical
+    Repeat   : OBListGodownsLine : OBListGodowns
+
+[Line: OBListGodownsLine]
+    Fields   : OBListGodownsName, OBListGodownsParent
+    JSON Tag : "rec"
+
+[Field: OBListGodownsName]
+    Set as   : $Name
+    JSON Tag : "name"
+
+[Field: OBListGodownsParent]
+    Set as   : $Parent
+    JSON Tag : "parent"
+
+[Function: OrderBeatSendLists]
+    01 : Walk Collection : OBSendLedgerGroups
+    02 : End Walk
+    03 : Walk Collection : OBSendStockGroups
+    04 : End Walk
+    05 : Walk Collection : OBSendGodowns
+    06 : End Walk
 
 [Function: OrderBeatEndRun]
     01 : Set : OBRunning : No
@@ -1361,11 +1488,13 @@
     03 :       Set : OBStop : Yes
     04 :       Increment : OBFail
     05 :    Else
-    06 :       If : $ok = "Yes" And $skipped <> "Yes"
-    07 :          Increment : OBIn
-    08 :       End If
-    09 :    End If
-    10 : End Walk
+    06 :       If : $ok = "Yes"
+    07 :          If : NOT ($skipped = "Yes")
+    08 :             Increment : OBIn
+    09 :          End If
+    10 :       End If
+    11 :    End If
+    12 : End Walk
 
 [Collection: OBTallyLedgers]
     Type   : Ledger
@@ -1387,7 +1516,7 @@
     11 :       Set  : OBInGSTIN       : $PartyGSTIN
     12 :       Set  : OBInState       : $LedStateName
     13 :       Set  : OBInCreditLimit : $$String:$CreditLimit
-    14 :       Set  : OBInClosing     : $$String:$ClosingBalance
+    14 :       Set  : OBInClosing     : If $$IsEmpty:$ClosingBalance Then "0" Else If $$IsDebit:$ClosingBalance Then "-" + $$String:$ClosingBalance Else $$String:$ClosingBalance
     15 :       Set  : OBInFContact    : $LedgerContact
     16 :       Set  : OBInFEmail      : $Email
     17 :       Set  : OBInFPincode    : $Pincode

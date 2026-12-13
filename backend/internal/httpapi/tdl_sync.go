@@ -660,7 +660,8 @@ func (s *Server) handleTDLInbound(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.recordTDLEvent(r.Context(), companyID, runID, "INBOUND", remote, stream+": "+snapStr(snap, "name", "voucher_number"), status, errText)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": yesNo(status == "SYNCED"), "stop": yesNo(stop), "message": errText})
+	// Every key always: TallyPrime cannot test a key the answer leaves out.
+	writeJSON(w, http.StatusOK, map[string]any{"ok": yesNo(status == "SYNCED"), "stop": yesNo(stop), "skipped": "No", "message": errText})
 }
 
 // POST /v1/tdl/sync/runs/{run}/finish {message, alter_id}

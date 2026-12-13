@@ -191,10 +191,14 @@ func (s *Server) handleAgentSyncConfig(w http.ResponseWriter, r *http.Request) {
 	var historyImport map[string]string
 	var trackBatches bool
 	var fieldCfg map[string]any
+	var tallyLists map[string][]tallyListItem
 	reads, _ := strconv.Atoi(r.URL.Query().Get("reads"))
 	err := s.Store.WithTenantTx(r.Context(), companyID, func(tx pgx.Tx) error {
 		var fErr error
 		if fieldCfg, fErr = agentFieldConfig(r.Context(), tx, companyID, reads); fErr != nil {
+			return fErr
+		}
+		if tallyLists, fErr = loadTallyLists(r.Context(), tx, companyID); fErr != nil {
 			return fErr
 		}
 		historyImport = historyImportRequest(r.Context(), tx, companyID)
@@ -219,7 +223,7 @@ func (s *Server) handleAgentSyncConfig(w http.ResponseWriter, r *http.Request) {
 		"receiptVch": {"Receipt", "Bank Receipt", "UPI / NEFT Receipt", "Stock Journal"},
 		"ledger":     {"Sundry Debtors"},
 		"stock":      {}, // all
-		"godown":     {"Main Godown", "Delivery Van 01"},
+		"godown":     {}, // all
 	}
 	ledgerMap := map[string]any{}
 	if len(ledgerRaw) > 0 && json.Unmarshal(ledgerRaw, &ledgerMap) == nil {
@@ -239,6 +243,11 @@ func (s *Server) handleAgentSyncConfig(w http.ResponseWriter, r *http.Request) {
 			delete(ledgerMap, "_included_groups")
 		}
 	}
+
+	// A selected group stands for every group under it (tally_lists.go).
+	includedGroups["ledger"] = expandSelection(includedGroups["ledger"], tallyLists["ledger_groups"])
+	includedGroups["stock"] = expandSelection(includedGroups["stock"], tallyLists["stock_groups"])
+	includedGroups["godown"] = expandSelection(includedGroups["godown"], tallyLists["godowns"])
 
 	allVch := append([]string{}, includedGroups["salesVch"]...)
 	allVch = append(allVch, includedGroups["receiptVch"]...)

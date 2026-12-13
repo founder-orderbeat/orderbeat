@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { TallyGroupPicker } from "@/components/ops/TallyGroupPicker";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
@@ -220,7 +221,7 @@ const DEFAULT_INCLUDED_GROUPS: IncludedGroupsState = {
   receiptVch: ["Receipt", "Bank Receipt", "UPI / NEFT Receipt", "Stock Journal"],
   ledger: ["Sundry Debtors"],
   stock: [],
-  godown: ["Main Godown", "Delivery Van 01"],
+  godown: [],
 };
 
 const CONFLICT_SPEC_CARDS: { key: keyof ConflictPriorityRules; label: string; hint: string; locked?: boolean }[] = [
@@ -736,9 +737,6 @@ function AdminConsolePageInner() {
   const [includedGroups, setIncludedGroups] = useState<IncludedGroupsState>(DEFAULT_INCLUDED_GROUPS);
   const [selSalesVch, setSelSalesVch] = useState("GST Sales - B2B");
   const [selReceiptVch, setSelReceiptVch] = useState("Receipt");
-  const [selLedgerGrp, setSelLedgerGrp] = useState("Sundry Debtors");
-  const [selStockGrp, setSelStockGrp] = useState("Finished Goods");
-  const [selGodown, setSelGodown] = useState("Main Godown");
   const [license, setLicense] = useState<LicenseState | null>(null);
   const [licenseToken, setLicenseToken] = useState("");
   const [aliases, setAliases] = useState<AliasRow[]>([]);
@@ -2106,130 +2104,14 @@ function AdminConsolePageInner() {
                 <div className="mb-3 font-bold text-brand-navy">
                   5. Included Ledger Groups, Stock Groups &amp; Godowns / Vans (Selected Tray)
                 </div>
-                <div className="grid gap-4 md:grid-cols-3">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700">
-                      Add Tally Ledger Group
-                    </label>
-                    <div className="mt-1 flex gap-1.5">
-                      <select
-                        value={selLedgerGrp}
-                        onChange={(e) => setSelLedgerGrp(e.target.value)}
-                        className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
-                      >
-                        <option value="Sundry Debtors">Sundry Debtors (Primary)</option>
-                        <option value="Outstation Dealers">Outstation Dealers</option>
-                        <option value="Modern Trade Chains">Modern Trade Chains</option>
-                      </select>
-                      <button
-                        type="button"
-                        onClick={() => addGroupChip("ledger", selLedgerGrp)}
-                        className="btn-secondary rounded-lg px-3 py-1.5"
-                      >
-                        + Add
-                      </button>
-                    </div>
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {includedGroups.ledger.map((g, i) => (
-                        <span
-                          key={g}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-teal-700 bg-teal-50 px-2.5 py-1 text-xs font-bold text-teal-900"
-                        >
-                          {g}
-                          <button
-                            type="button"
-                            onClick={() => removeGroupChip("ledger", i)}
-                            className="font-extrabold hover:text-teal-700"
-                          >
-                            &times;
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700">
-                      Add Tally Stock Group
-                    </label>
-                    <div className="mt-1 flex gap-1.5">
-                      <select
-                        value={selStockGrp}
-                        onChange={(e) => setSelStockGrp(e.target.value)}
-                        className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
-                      >
-                        <option value="Finished Goods">Finished Goods</option>
-                        <option value="Beverages">Beverages</option>
-                        <option value="Edible Oils">Edible Oils</option>
-                      </select>
-                      <button
-                        type="button"
-                        onClick={() => addGroupChip("stock", selStockGrp)}
-                        className="btn-secondary rounded-lg px-3 py-1.5"
-                      >
-                        + Add
-                      </button>
-                    </div>
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {includedGroups.stock.map((g, i) => (
-                        <span
-                          key={g}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-teal-700 bg-teal-50 px-2.5 py-1 text-xs font-bold text-teal-900"
-                        >
-                          {g}
-                          <button
-                            type="button"
-                            onClick={() => removeGroupChip("stock", i)}
-                            className="font-extrabold hover:text-teal-700"
-                          >
-                            &times;
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700">
-                      Add Godown / Van
-                    </label>
-                    <div className="mt-1 flex gap-1.5">
-                      <select
-                        value={selGodown}
-                        onChange={(e) => setSelGodown(e.target.value)}
-                        className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
-                      >
-                        <option value="Main Godown">Main Godown (Warehouse)</option>
-                        <option value="Delivery Van 01">Delivery Van 01 (Van)</option>
-                        <option value="North Depot">North Depot (Warehouse)</option>
-                      </select>
-                      <button
-                        type="button"
-                        onClick={() => addGroupChip("godown", selGodown)}
-                        className="btn-secondary rounded-lg px-3 py-1.5"
-                      >
-                        + Add
-                      </button>
-                    </div>
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {includedGroups.godown.map((g, i) => (
-                        <span
-                          key={g}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-teal-700 bg-teal-50 px-2.5 py-1 text-xs font-bold text-teal-900"
-                        >
-                          {g}
-                          <button
-                            type="button"
-                            onClick={() => removeGroupChip("godown", i)}
-                            className="font-extrabold hover:text-teal-700"
-                          >
-                            &times;
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                </div>
+                {session && (
+                  <TallyGroupPicker
+                    token={session.access_token}
+                    selected={{ ledger: includedGroups.ledger, stock: includedGroups.stock, godown: includedGroups.godown }}
+                    onAdd={(kind, name) => addGroupChip(kind, name)}
+                    onRemove={(kind, i) => removeGroupChip(kind, i)}
+                  />
+                )}
               </div>
             </div>
 
