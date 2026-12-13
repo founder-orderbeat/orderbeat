@@ -257,6 +257,70 @@ func (s *Server) handleTDLTallyList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": "Yes", "count": len(in.Data.Rec)})
 }
 
+// POST /v1/tdl/sync/figures?kind=balances|stock (add-on)
+// What every customer owes and every item's stock, sent whole each run as
+// {"data":{"rec":[{guid,name,closing},...]}}: a new invoice changes a balance
+// without changing the ledger, so the ledger stream never carries it. Debits
+// come negative ("-2,756.80"), stock as Tally writes it ("50 bag").
+func (s *Server) handleTDLFigures(w http.ResponseWriter, r *http.Request) {
+	companyID, ok := tdlAgentCompany(s, w, r)
+	if !ok {
+		return
+	}
+	stream := map[string]string{"balances": "BALANCE", "stock": "STOCK"}[r.URL.Query().Get("kind")]
+	if stream == "" {
+		writeError(w, http.StatusBadRequest, "kind must be balances or stock")
+		return
+	}
+	var in struct {
+		Data struct {
+			Rec []struct {
+				GUID    string `json:"guid"`
+				Name    string `json:"name"`
+				Closing string `json:"closing"`
+			} `json:"rec"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if len(in.Data.Rec) > 20000 {
+		writeError(w, http.StatusBadRequest, "too many entries")
+		return
+	}
+	updated := 0
+	err := s.Store.WithTenantTx(r.Context(), companyID, func(tx pgx.Tx) error {
+		for _, rec := range in.Data.Rec {
+			name := strings.TrimSpace(rec.Name)
+			if name == "" && rec.GUID == "" {
+				continue
+			}
+			snap := map[string]any{"name": name, "closing": strings.TrimSpace(rec.Closing)}
+			if stream == "BALANCE" {
+				amount, ok := tdlNum(rec.Closing)
+				if !ok {
+					continue // not a figure we can read: keep the last one
+				}
+				snap["amount"] = amount
+			}
+			id, err := applyTallyFigure(r.Context(), tx, companyID, syncPullDelta{StreamName: stream, TallyRemoteID: strings.TrimSpace(rec.GUID)}, snap)
+			if err != nil {
+				return err
+			}
+			if id != "" {
+				updated++
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": "Yes", "count": len(in.Data.Rec), "updated": updated})
+}
+
 // GET /v1/tally/lists (admins): the three lists in tree order.
 func (s *Server) handleTallyListsGet(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
 	var out map[string][]tallyListItem

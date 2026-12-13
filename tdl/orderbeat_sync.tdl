@@ -23,7 +23,7 @@
 ;; ============================================================================
 
 [System: Formula]
-    OBTDLVersion : "13.32.0"
+    OBTDLVersion : "13.33.0"
 
 ;; ----------------------------------------------------------------------------
 ;; Company-level settings stored in Tally (entered once per company)
@@ -117,6 +117,19 @@
 
 ;; Run state
 [Variable: OBRunning]
+    Type       : Logical
+    Persistent : No
+
+;; The period the user had open, put back when a sync ends (OrderBeatEndRun).
+[Variable: OBSavedFrom]
+    Type       : Date
+    Persistent : No
+
+[Variable: OBSavedTo]
+    Type       : Date
+    Persistent : No
+
+[Variable: OBPeriodSet]
     Type       : Logical
     Persistent : No
 
@@ -307,6 +320,10 @@
     Type : String
 [Variable: OBInHSN]
     Type : String
+[Variable: OBInGSTRate]
+    Type : String
+[Variable: OBInPrice]
+    Type : String
 [Variable: OBInBaseUnits]
     Type : String
 [Variable: OBInAltUnits]
@@ -363,6 +380,7 @@
     OBBlockReason     : ""
     OBRequiredVersion : ""
     OBRunning         : No
+    OBPeriodSet       : No
     OBMinutesSinceRun : 0
     OBTrigger         : "TIMER"
     OBCheckOnly       : "0"
@@ -437,6 +455,8 @@
     OBInCreditLimit   : ""
     OBInClosing       : ""
     OBInHSN           : ""
+    OBInGSTRate       : ""
+    OBInPrice         : ""
     OBInBaseUnits     : ""
     OBInAltUnits      : ""
     OBInDenominator   : ""
@@ -480,6 +500,7 @@
     OB AlterID Filter      : $AlterID > ##OrderBeatMinAlterID
     ;; Exact names: OrderBeat sends each list comma-separated, a selected group
     ;; already followed by every group under it.
+    OBFigDebtor            : NOT $$IsEmpty:##OrderBeatIncludedLedgers Or $$IsBelongsTo:$$GroupSundryDebtors
     OB Ledger Group Filter : $$IsEmpty:##OrderBeatIncludedLedgers Or ($$StringFindAndReplace:("," + ##OrderBeatIncludedLedgers + ","):("," + $Parent + ","):"" != ("," + ##OrderBeatIncludedLedgers + ","))
     OB Stock Group Filter  : $$IsEmpty:##OrderBeatIncludedStockGroups Or ($$StringFindAndReplace:("," + ##OrderBeatIncludedStockGroups + ","):("," + $Parent + ","):"" != ("," + ##OrderBeatIncludedStockGroups + ","))
     OB Voucher Type Filter : $$IsEmpty:##OrderBeatIncludedVouchers Or ($$StringFindAndReplace:("," + ##OrderBeatIncludedVouchers + ","):("," + $VoucherTypeName + ","):"" != ("," + ##OrderBeatIncludedVouchers + ","))
@@ -611,6 +632,13 @@
     36 :    Call : OrderBeatEndRun
     37 :    Return
     38 : End If
+    ;; Read from when the books begin to today, whatever period is open:
+    ;; otherwise this year's invoices, receipts and orders can be missing.
+    38a : Set : OBSavedFrom : ##SVFromDate
+    38b : Set : OBSavedTo   : ##SVToDate
+    38c : Set : OBPeriodSet : Yes
+    38d : Set : SVFromDate  : $BooksFrom:Company:##SVCurrentCompany
+    38e : Set : SVToDate    : $$MachineDate
     39 : If : ##OBPushToTally = "Yes"
     40 :    Call : OrderBeatPushUnits
     41 :    Call : OrderBeatPushGroups
@@ -622,6 +650,7 @@
     46 :    Call : OrderBeatPullLedgers
     47 :    Call : OrderBeatPullItems
     48 :    Call : OrderBeatPullOrders
+    48a :   Call : OrderBeatSendFigures
     49 : End If
     50 : Call : OrderBeatFinish
     51 : Set : OBLastStatus : "Last sync " + @@OBNowText + ": " + $$String:##OBOk + " sent to Tally, " + $$String:##OBIn + " sent to OrderBeat, " + $$String:##OBFail + " failed"
@@ -746,6 +775,101 @@
     Set as   : $Parent
     JSON Tag : "parent"
 
+;; ----------------------------------------------------------------------------
+;; What each customer owes and each item's stock, every run: a new invoice
+;; changes a balance without changing the ledger, so these are sent whole.
+;; Debits go as negative amounts, as the connector sends them.
+;; ----------------------------------------------------------------------------
+[Collection: OBFigBalances]
+    Type   : Ledger
+    Fetch  : Name, GUID, Parent, ClosingBalance
+    Filter : OB Ledger Group Filter, OBFigDebtor
+
+[Collection: OBSendFigBalances]
+    Data Source    : HTTP JSON : @@OBBaseURL + "/v1/tdl/sync/figures?kind=balances"
+    Remote Request : OBFigBalancesBody : UTF8
+    Export Header  : @@OBAuthHeader
+    Export Header  : @@OBCompanyHeader
+    Export Header  : @@OBCompanyIDHdr
+    Export Header  : @@OBVersionHeader
+
+[Report: OBFigBalancesBody]
+    Form       : OBFigBalancesForm
+    Plain JSON : Yes
+
+[Form: OBFigBalancesForm]
+    Part     : OBFigBalancesPart
+    JSON Tag : "data"
+
+[Part: OBFigBalancesPart]
+    Line     : OBFigBalancesLine
+    Scrolled : Vertical
+    Repeat   : OBFigBalancesLine : OBFigBalances
+
+[Line: OBFigBalancesLine]
+    Fields   : OBFigBalancesGUID, OBFigBalancesName, OBFigBalancesClosing
+    JSON Tag : "rec"
+
+[Field: OBFigBalancesGUID]
+    Set as   : $GUID
+    JSON Tag : "guid"
+
+[Field: OBFigBalancesName]
+    Set as   : $Name
+    JSON Tag : "name"
+
+[Field: OBFigBalancesClosing]
+    Set as   : If $$IsEmpty:$ClosingBalance Then "0" Else If $$IsDebit:$ClosingBalance Then "-" + $$String:$ClosingBalance Else $$String:$ClosingBalance
+    JSON Tag : "closing"
+
+[Collection: OBFigStock]
+    Type   : Stock Item
+    Fetch  : Name, GUID, Parent, ClosingBalance
+    Filter : OB Stock Group Filter
+
+[Collection: OBSendFigStock]
+    Data Source    : HTTP JSON : @@OBBaseURL + "/v1/tdl/sync/figures?kind=stock"
+    Remote Request : OBFigStockBody : UTF8
+    Export Header  : @@OBAuthHeader
+    Export Header  : @@OBCompanyHeader
+    Export Header  : @@OBCompanyIDHdr
+    Export Header  : @@OBVersionHeader
+
+[Report: OBFigStockBody]
+    Form       : OBFigStockForm
+    Plain JSON : Yes
+
+[Form: OBFigStockForm]
+    Part     : OBFigStockPart
+    JSON Tag : "data"
+
+[Part: OBFigStockPart]
+    Line     : OBFigStockLine
+    Scrolled : Vertical
+    Repeat   : OBFigStockLine : OBFigStock
+
+[Line: OBFigStockLine]
+    Fields   : OBFigStockGUID, OBFigStockName, OBFigStockClosing
+    JSON Tag : "rec"
+
+[Field: OBFigStockGUID]
+    Set as   : $GUID
+    JSON Tag : "guid"
+
+[Field: OBFigStockName]
+    Set as   : $Name
+    JSON Tag : "name"
+
+[Field: OBFigStockClosing]
+    Set as   : $$String:$ClosingBalance
+    JSON Tag : "closing"
+
+[Function: OrderBeatSendFigures]
+    01 : Walk Collection : OBSendFigBalances
+    02 : End Walk
+    03 : Walk Collection : OBSendFigStock
+    04 : End Walk
+
 [Function: OrderBeatSendLists]
     01 : Walk Collection : OBSendLedgerGroups
     02 : End Walk
@@ -756,6 +880,11 @@
 
 [Function: OrderBeatEndRun]
     01 : Set : OBRunning : No
+    01a : If : ##OBPeriodSet
+    01b :    Set : SVFromDate  : ##OBSavedFrom
+    01c :    Set : SVToDate    : ##OBSavedTo
+    01d :    Set : OBPeriodSet : No
+    01e : End If
     02 : If : ##OBTrigger = "MANUAL"
     03 :    Msg Box : "OrderBeat Sync" : ##OBLastStatus
     04 : End If
@@ -1360,7 +1489,7 @@
     Repeat   : OBInboundPayloadLine : OBOneObjColl
 
 [Line: OBInboundPayloadLine]
-    Fields : OBIP Kind, OBIP GUID, OBIP Alter, OBIP Name, OBIP Parent, OBIP Phone, OBIP GSTIN, OBIP State, OBIP Credit, OBIP Closing, OBIP HSN, OBIP Base, OBIP Alt, OBIP Den, OBIP Conv, OBIP VType, OBIP VNum, OBIP Amount, OBIP Date, OBIP Party, OBIP Txn, OBIP FContact, OBIP FEmail, OBIP FPincode, OBIP FPAN, OBIP FCreditDays, OBIP FBrand, OBIP Extras
+    Fields : OBIP Kind, OBIP GUID, OBIP Alter, OBIP Name, OBIP Parent, OBIP Phone, OBIP GSTIN, OBIP State, OBIP Credit, OBIP Closing, OBIP HSN, OBIP GSTRate, OBIP Price, OBIP Base, OBIP Alt, OBIP Den, OBIP Conv, OBIP VType, OBIP VNum, OBIP Amount, OBIP Date, OBIP Party, OBIP Txn, OBIP FContact, OBIP FEmail, OBIP FPincode, OBIP FPAN, OBIP FCreditDays, OBIP FBrand, OBIP Extras
     JSON Tag : "rec"
 
 [Field: OBIP Kind]
@@ -1396,6 +1525,12 @@
 [Field: OBIP HSN]
     Set as  : ##OBInHSN
     JSON Tag : "hsn_code"
+[Field: OBIP GSTRate]
+    Set as  : ##OBInGSTRate
+    JSON Tag : "gst_rate"
+[Field: OBIP Price]
+    Set as  : ##OBInPrice
+    JSON Tag : "standard_price"
 [Field: OBIP Base]
     Set as  : ##OBInBaseUnits
     JSON Tag : "base_units"
@@ -1463,6 +1598,8 @@
     09 : Set : OBInCreditLimit : ""
     10 : Set : OBInClosing     : ""
     11 : Set : OBInHSN         : ""
+    11a : Set : OBInGSTRate    : ""
+    11b : Set : OBInPrice      : ""
     12 : Set : OBInBaseUnits   : ""
     13 : Set : OBInAltUnits    : ""
     14 : Set : OBInDenominator : ""
@@ -1528,7 +1665,7 @@
 
 [Collection: OBTallyItems]
     Type   : Stock Item
-    Fetch  : Name, Parent, GUID, AlterID, BaseUnits, AdditionalUnits, Denominator, Conversion, HSNCode, ClosingBalance, Category
+    Fetch  : Name, Parent, GUID, AlterID, BaseUnits, AdditionalUnits, Denominator, Conversion, HSNCode, ClosingBalance, Category, GSTDetails, StandardPrice, StandardPriceList
     Filter : OBItemAfter, OB Stock Group Filter
     Sort   : Default : $AlterID
 
@@ -1548,6 +1685,8 @@
     13 :       Set  : OBInConversion  : $$String:$Conversion
     14 :       Set  : OBInHSN         : $HSNCode
     15 :       Set  : OBInFBrand      : $Category
+    15a :      Set  : OBInGSTRate     : $$String:$GSTDetails[Last].StateWiseDetails[1].RateDetails[3].GSTRate
+    15b :      Set  : OBInPrice       : $$String:$StandardPrice
     16 :       Call : OBPostInbound
     17 :    End If
     18 : End Walk

@@ -475,6 +475,10 @@ func postPull(cfg Config, items []map[string]any) (halted bool, err error) {
 }
 
 func queryTallyXML(cfg Config, xmlBody string) ([]byte, error) {
+	return postTallyXML(cfg, withPeriod(cfg, xmlBody))
+}
+
+func postTallyXML(cfg Config, xmlBody string) ([]byte, error) {
 	req, err := http.NewRequest(http.MethodPost, cfg.TallyHTTPURL, bytes.NewBufferString(xmlBody))
 	if err != nil {
 		return nil, err

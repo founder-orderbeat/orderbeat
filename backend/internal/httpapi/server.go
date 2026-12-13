@@ -399,6 +399,7 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("POST /v1/sync/account-ledgers", s.handleAccountLedgers)
 	s.Mux.HandleFunc("POST /v1/sync/tally-lists", s.handleTallyLists)
 	s.Mux.HandleFunc("POST /v1/tdl/sync/tally-list", s.handleTDLTallyList)
+	s.Mux.HandleFunc("POST /v1/tdl/sync/figures", s.handleTDLFigures)
 	s.Mux.HandleFunc("POST /v1/sync/pull", s.handleSyncPull)
 	s.Mux.HandleFunc("POST /v1/sync/halt", s.handleSyncHalt)
 	s.Mux.HandleFunc("POST /v1/sync/resume", s.requireAuth(s.handleSyncResume))

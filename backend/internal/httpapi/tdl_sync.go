@@ -608,6 +608,13 @@ func (s *Server) handleTDLInbound(w http.ResponseWriter, r *http.Request) {
 			snap[k] = v
 		}
 	}
+	// Tally's standard price reads "450.00/bag": the rate per base unit, as the
+	// connector takes it. A blank must not wipe ours.
+	if p, _, _ := strings.Cut(str("standard_price"), "/"); kind == "STOCK_ITEM" && strings.TrimSpace(p) != "" {
+		if v, ok := tdlNum(p); ok {
+			snap["wholesale_rate"] = v
+		}
+	}
 	// Switchable standard fields: the add-on always sends what it has, and only
 	// those the company switched on are kept (tally_fields.go).
 	fields := map[string]any{}

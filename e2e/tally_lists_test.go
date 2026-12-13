@@ -96,3 +96,45 @@ func TestTallyListsAndSubGroups(t *testing.T) {
 		t.Errorf("the same tree asked again: %q then %q", first, again)
 	}
 }
+
+// The add-on sends item GST and price with the item, and every run what each
+// customer owes and each item's stock, as TallyPrime writes them.
+func TestTallyAddonFigures(t *testing.T) {
+	tn := w.B
+	key := agentKey(t, tn)
+	hdr := []string{"X-Workspace-Code", tn.Workspace, "X-OrderBeat-TDL-Version", "13.33.0"}
+	start, err := call("GET", "/v1/tdl/sync/start?trigger=E2E", key, nil, hdr...)
+	if err != nil || start.Status != 200 {
+		t.Fatalf("start: %v %s", err, start)
+	}
+	run := str(start.m(t), "run_id")
+	party, item := "E2E Addon Dues "+w.Run, "E2E Addon Rice "+w.Run
+	for _, rec := range []map[string]any{
+		{"kind": "LEDGER", "guid": "ADDON-D-" + w.Run, "alter_id": "700001", "name": party, "parent": "Sundry Debtors", "closing_balance": "0"},
+		{"kind": "STOCK_ITEM", "guid": "ADDON-I-" + w.Run, "alter_id": "700002", "name": item, "parent": "Staples",
+			"base_units": "bag", "gst_rate": "5", "standard_price": "450.00/bag", "hsn_code": "10063020"},
+	} {
+		if r, err := call("POST", "/v1/tdl/sync/runs/"+run+"/inbound", key, map[string]any{"data": map[string]any{"rec": []any{rec}}}, hdr...); err != nil || r.Status != 200 || str(r.m(t), "ok") != "Yes" {
+			t.Fatalf("inbound %v: %v %s", rec["kind"], err, r)
+		}
+	}
+	figs := func(kind string, recs ...map[string]any) {
+		t.Helper()
+		r, err := call("POST", "/v1/tdl/sync/figures?kind="+kind, key, map[string]any{"data": map[string]any{"rec": recs}}, hdr...)
+		if err != nil || r.Status != 200 || num(r.m(t), "updated") != 1 {
+			t.Fatalf("%s: %v %s", kind, err, r)
+		}
+	}
+	figs("balances", map[string]any{"guid": "ADDON-D-" + w.Run, "name": party, "closing": "-2,756.80"}, map[string]any{"guid": "x", "name": "Not A Customer", "closing": "-1"})
+	figs("stock", map[string]any{"guid": "ADDON-I-" + w.Run, "name": item, "closing": "50 bag"})
+
+	admin := tn.admin()
+	p := findBy(items(t, ok(t, admin, "GET", "/v1/parties?q=Addon%20Dues", nil)), "name", party)
+	if p == nil || num(p, "open_due") != 2756.80 {
+		t.Errorf("dues (a debit is owed to us): %v", p)
+	}
+	it := findBy(items(t, ok(t, admin, "GET", "/v1/items?limit=500", nil)), "name", item)
+	if it == nil || num(it, "gst_rate") != 5 || num(it, "wholesale_rate") != 450 || num(it, "available") != 50 {
+		t.Errorf("item GST 5, price 450, stock 50: %v", it)
+	}
+}

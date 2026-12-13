@@ -293,6 +293,7 @@ var accessRules = map[string]rule{
 	"POST /v1/sync/account-ledgers":                      agent,
 	"POST /v1/sync/tally-lists":                          agent,
 	"POST /v1/tdl/sync/tally-list":                       agent,
+	"POST /v1/tdl/sync/figures":                          agent,
 	"POST /v1/sync/pull":                                 agent,
 	"POST /v1/sync/halt":                                 agent,
 	"POST /v1/sync/history":                              agent,
