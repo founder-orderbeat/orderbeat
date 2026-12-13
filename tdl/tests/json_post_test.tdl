@@ -5,7 +5,9 @@
 ;;
 ;; Round 1 (A-E: tags on fields only) all arrived as {"ENVELOPE":{}}: a Form,
 ;; Part or Line without a JSON Tag is left out with everything in it. Round 2
-;; tags those levels too.
+;; tags those levels too. Result: F, G and H sent {"data":{}}; only I sent the
+;; fields, as {"data":{"rec":[{"kind":"TEST","name":"probe"}]}}. The add-on's
+;; request reports are built like I from 13.31.3.
 ;;
 ;; It only sends the two made-up values below. It reads nothing from the books
 ;; and changes nothing in Tally.

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -209,6 +210,26 @@ func wrongTallyCompany(boundGUID, boundName, gotGUID, gotName string) string {
 		gotName = "this Tally company"
 	}
 	return fmt.Sprintf("OrderBeat is linked to the Tally company %q, not %q. Select %q in Tally (F3) and sync again, or change the link in OrderBeat: Settings > Companies & FY.", boundName, gotName, boundName)
+}
+
+// decodeTDLBody reads a record the add-on sent. TallyPrime builds a request
+// body from a report and sends a line's fields only when the line repeats over
+// objects, so the record arrives as {"data":{"rec":[{...}]}}; plain JSON (older
+// add-ons, tests) is read as it is.
+func decodeTDLBody(r *http.Request, v any) error {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		return err
+	}
+	var wrapped struct {
+		Data struct {
+			Rec []json.RawMessage `json:"rec"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(raw, &wrapped) == nil && len(wrapped.Data.Rec) > 0 {
+		raw = wrapped.Data.Rec[0]
+	}
+	return json.Unmarshal(raw, v)
 }
 
 func (s *Server) handleTDLSyncStart(w http.ResponseWriter, r *http.Request) {
@@ -459,7 +480,7 @@ func (s *Server) handleTDLResult(w http.ResponseWriter, r *http.Request) {
 		AlterID   string `json:"alter_id"`
 		ChangedAt string `json:"changed_at"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+	if err := decodeTDLBody(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
@@ -557,7 +578,7 @@ func (s *Server) handleTDLInbound(w http.ResponseWriter, r *http.Request) {
 	}
 	runID := r.PathValue("run")
 	var in map[string]any
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+	if err := decodeTDLBody(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
@@ -652,7 +673,7 @@ func (s *Server) handleTDLFinish(w http.ResponseWriter, r *http.Request) {
 		Message string `json:"message"`
 		AlterID string `json:"alter_id"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&in)
+	_ = decodeTDLBody(r, &in)
 	alterID, _ := strconv.ParseInt(strings.TrimSpace(in.AlterID), 10, 64)
 	var status string
 	var okN, failN, inN int

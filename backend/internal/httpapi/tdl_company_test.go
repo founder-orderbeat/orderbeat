@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -19,5 +21,18 @@ func TestWrongTallyCompany(t *testing.T) {
 	}
 	if r := wrongTallyCompany(ts, "Test-Sync", "", ""); r == "" {
 		t.Error("a company that does not say which it is must be refused")
+	}
+}
+
+func TestDecodeTDLBody(t *testing.T) {
+	for _, body := range []string{
+		`{"data":{"rec":[{"kind":"TEST","name":"probe"}]}}`, // as a real TallyPrime sent it
+		`{"kind":"TEST","name":"probe"}`,                    // plain
+	} {
+		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+		var in map[string]any
+		if err := decodeTDLBody(r, &in); err != nil || in["kind"] != "TEST" || in["name"] != "probe" {
+			t.Errorf("%s: %v %v", body, in, err)
+		}
 	}
 }

@@ -23,7 +23,7 @@
 ;; ============================================================================
 
 [System: Formula]
-    OBTDLVersion : "13.31.2"
+    OBTDLVersion : "13.31.3"
 
 ;; ----------------------------------------------------------------------------
 ;; Company-level settings stored in Tally (entered once per company)
@@ -644,45 +644,62 @@
     Export Header : @@OBCompanyIDHdr
     Export Header : @@OBVersionHeader
 
+;; Tally sends a request report's fields only from a Line repeated over
+;; objects, and drops a Form or Line without a JSON Tag (checked in a real
+;; TallyPrime with tdl/tests/json_post_test.tdl). So each body is one line
+;; repeated over this one-object collection, and arrives as
+;; {"data":{"rec":[{...}]}}, which OrderBeat unwraps.
+[Collection: OBOneObjColl]
+    Type   : Company
+    Filter : OBOneObjCurrent
+
+[System: Formula]
+    OBOneObjCurrent : $Name = ##SVCurrentCompany
+
 [Report: OBResultPayload]
-    Form : OBResultPayloadForm
+    Form       : OBResultPayloadForm
+    Plain JSON : Yes
 
 [Form: OBResultPayloadForm]
-    Part : OBResultPayloadPart
+    Part     : OBResultPayloadPart
+    JSON Tag : "data"
 
 [Part: OBResultPayloadPart]
-    Line : OBResultPayloadLine
+    Line     : OBResultPayloadLine
+    Scrolled : Vertical
+    Repeat   : OBResultPayloadLine : OBOneObjColl
 
 [Line: OBResultPayloadLine]
     Fields : OBRP Kind, OBRP Ref, OBRP Name, OBRP Status, OBRP Error, OBRP Code, OBRP Remote, OBRP Alter, OBRP Changed
+    JSON Tag : "rec"
 
 [Field: OBRP Kind]
     Set as  : ##OBResKind
-    JSONTag : "kind"
+    JSON Tag : "kind"
 [Field: OBRP Ref]
     Set as  : ##OBResRef
-    JSONTag : "ref"
+    JSON Tag : "ref"
 [Field: OBRP Name]
     Set as  : ##OBResName
-    JSONTag : "name"
+    JSON Tag : "name"
 [Field: OBRP Status]
     Set as  : ##OBResStatus
-    JSONTag : "status"
+    JSON Tag : "status"
 [Field: OBRP Error]
     Set as  : ##OBResError
-    JSONTag : "error"
+    JSON Tag : "error"
 [Field: OBRP Code]
     Set as  : ##OBResErrorCode
-    JSONTag : "error_code"
+    JSON Tag : "error_code"
 [Field: OBRP Remote]
     Set as  : ##OBResRemoteID
-    JSONTag : "remote_id"
+    JSON Tag : "remote_id"
 [Field: OBRP Alter]
     Set as  : $$String:@@OBCompanyAlterID
-    JSONTag : "alter_id"
+    JSON Tag : "alter_id"
 [Field: OBRP Changed]
     Set as  : ##OBResChangedAt
-    JSONTag : "changed_at"
+    JSON Tag : "changed_at"
 
 ;; Sends the current OBRes* values; OrderBeat may answer stop=Yes (orders halted).
 [Function: OBPostResult]
@@ -1203,103 +1220,108 @@
     Export Header : @@OBVersionHeader
 
 [Report: OBInboundPayload]
-    Form : OBInboundPayloadForm
+    Form       : OBInboundPayloadForm
+    Plain JSON : Yes
 
 [Form: OBInboundPayloadForm]
-    Part : OBInboundPayloadPart
+    Part     : OBInboundPayloadPart
+    JSON Tag : "data"
 
 [Part: OBInboundPayloadPart]
-    Line : OBInboundPayloadLine
+    Line     : OBInboundPayloadLine
+    Scrolled : Vertical
+    Repeat   : OBInboundPayloadLine : OBOneObjColl
 
 [Line: OBInboundPayloadLine]
     Fields : OBIP Kind, OBIP GUID, OBIP Alter, OBIP Name, OBIP Parent, OBIP Phone, OBIP GSTIN, OBIP State, OBIP Credit, OBIP Closing, OBIP HSN, OBIP Base, OBIP Alt, OBIP Den, OBIP Conv, OBIP VType, OBIP VNum, OBIP Amount, OBIP Date, OBIP Party, OBIP Txn, OBIP FContact, OBIP FEmail, OBIP FPincode, OBIP FPAN, OBIP FCreditDays, OBIP FBrand, OBIP Extras
+    JSON Tag : "rec"
 
 [Field: OBIP Kind]
     Set as  : ##OBInKind
-    JSONTag : "kind"
+    JSON Tag : "kind"
 [Field: OBIP GUID]
     Set as  : ##OBInGUID
-    JSONTag : "guid"
+    JSON Tag : "guid"
 [Field: OBIP Alter]
     Set as  : ##OBInAlterID
-    JSONTag : "alter_id"
+    JSON Tag : "alter_id"
 [Field: OBIP Name]
     Set as  : ##OBInName
-    JSONTag : "name"
+    JSON Tag : "name"
 [Field: OBIP Parent]
     Set as  : ##OBInParent
-    JSONTag : "parent"
+    JSON Tag : "parent"
 [Field: OBIP Phone]
     Set as  : ##OBInPhone
-    JSONTag : "phone"
+    JSON Tag : "phone"
 [Field: OBIP GSTIN]
     Set as  : ##OBInGSTIN
-    JSONTag : "gstin"
+    JSON Tag : "gstin"
 [Field: OBIP State]
     Set as  : ##OBInState
-    JSONTag : "state_name"
+    JSON Tag : "state_name"
 [Field: OBIP Credit]
     Set as  : ##OBInCreditLimit
-    JSONTag : "credit_limit"
+    JSON Tag : "credit_limit"
 [Field: OBIP Closing]
     Set as  : ##OBInClosing
-    JSONTag : "closing_balance"
+    JSON Tag : "closing_balance"
 [Field: OBIP HSN]
     Set as  : ##OBInHSN
-    JSONTag : "hsn_code"
+    JSON Tag : "hsn_code"
 [Field: OBIP Base]
     Set as  : ##OBInBaseUnits
-    JSONTag : "base_units"
+    JSON Tag : "base_units"
 [Field: OBIP Alt]
     Set as  : ##OBInAltUnits
-    JSONTag : "alt_units"
+    JSON Tag : "alt_units"
 [Field: OBIP Den]
     Set as  : ##OBInDenominator
-    JSONTag : "denominator"
+    JSON Tag : "denominator"
 [Field: OBIP Conv]
     Set as  : ##OBInConversion
-    JSONTag : "conversion"
+    JSON Tag : "conversion"
 [Field: OBIP VType]
     Set as  : ##OBInVchType
-    JSONTag : "voucher_type"
+    JSON Tag : "voucher_type"
 [Field: OBIP VNum]
     Set as  : ##OBInVchNumber
-    JSONTag : "voucher_number"
+    JSON Tag : "voucher_number"
 [Field: OBIP Amount]
     Set as  : ##OBInAmount
-    JSONTag : "net_amount"
+    JSON Tag : "net_amount"
 [Field: OBIP Date]
     Set as  : ##OBInDate
-    JSONTag : "date"
+    JSON Tag : "date"
 [Field: OBIP Party]
     Set as  : ##OBInParty
-    JSONTag : "party_name"
+    JSON Tag : "party_name"
 [Field: OBIP Txn]
     Set as  : ##OBInTxn
-    JSONTag : "txn_id"
+    JSON Tag : "txn_id"
 ;; Switchable fields (Tally fields page in OrderBeat). Always sent; OrderBeat
 ;; keeps only those the company switched on, so switching needs no new .tcp.
 [Field: OBIP FContact]
     Set as  : ##OBInFContact
-    JSONTag : "f_contact_person"
+    JSON Tag : "f_contact_person"
 [Field: OBIP FEmail]
     Set as  : ##OBInFEmail
-    JSONTag : "f_email"
+    JSON Tag : "f_email"
 [Field: OBIP FPincode]
     Set as  : ##OBInFPincode
-    JSONTag : "f_pincode"
+    JSON Tag : "f_pincode"
 [Field: OBIP FPAN]
     Set as  : ##OBInFPAN
-    JSONTag : "f_pan"
+    JSON Tag : "f_pan"
 [Field: OBIP FCreditDays]
     Set as  : ##OBInFCreditDays
-    JSONTag : "f_credit_days"
+    JSON Tag : "f_credit_days"
 [Field: OBIP FBrand]
     Set as  : ##OBInFBrand
-    JSONTag : "f_brand"
+    JSON Tag : "f_brand"
 [Field: OBIP Extras]
     Set as  : ##OBInExtras
-    JSONTag : "extras"
+    JSON Tag : "extras"
 
 [Function: OBClearInbound]
     Parameter : pKind : String
@@ -1441,24 +1463,29 @@
     Export Header : @@OBVersionHeader
 
 [Report: OBFinishPayload]
-    Form : OBFinishPayloadForm
+    Form       : OBFinishPayloadForm
+    Plain JSON : Yes
 
 [Form: OBFinishPayloadForm]
-    Part : OBFinishPayloadPart
+    Part     : OBFinishPayloadPart
+    JSON Tag : "data"
 
 [Part: OBFinishPayloadPart]
-    Line : OBFinishPayloadLine
+    Line     : OBFinishPayloadLine
+    Scrolled : Vertical
+    Repeat   : OBFinishPayloadLine : OBOneObjColl
 
 [Line: OBFinishPayloadLine]
     Fields : OBFP Message, OBFP Alter
+    JSON Tag : "rec"
 
 [Field: OBFP Message]
     Set as  : $$String:##OBOk + " sent to Tally, " + $$String:##OBIn + " received, " + $$String:##OBFail + " failed"
-    JSONTag : "message"
+    JSON Tag : "message"
 
 [Field: OBFP Alter]
     Set as  : $$String:@@OBCompanyAlterID
-    JSONTag : "alter_id"
+    JSON Tag : "alter_id"
 
 [Function: OrderBeatFinish]
     01 : Walk Collection : OBFinishColl
