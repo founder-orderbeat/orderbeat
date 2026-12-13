@@ -3,13 +3,17 @@
 ;; plain JSON body such as {"kind":"TEST","name":"probe"}? The add-on's results
 ;; and Tally changes arrive at OrderBeat as {"ENVELOPE":{}}, with no fields.
 ;;
+;; Round 1 (A-E: tags on fields only) all arrived as {"ENVELOPE":{}}: a Form,
+;; Part or Line without a JSON Tag is left out with everything in it. Round 2
+;; tags those levels too.
+;;
 ;; It only sends the two made-up values below. It reads nothing from the books
 ;; and changes nothing in Tally.
 ;;
 ;; How to run it:
 ;;   1. Set OBProbeURL below to the listener's address.
 ;;   2. Load this file (F1 Help > TDLs & Add-ons > Manage Local TDLs).
-;;   3. Gateway of Tally > "OrderBeat JSON test" > A, B, C, D and E in turn.
+;;   3. Gateway of Tally > "OrderBeat JSON test" > F, G, H and I in turn.
 ;;   4. The listener shows the body each one sent. If Tally reports an error
 ;;      for one, note it, remove its line from the menu and load again.
 ;; ============================================================================
@@ -22,111 +26,120 @@
 
 [Menu: OB JSON Test]
     Title : "OrderBeat JSON test"
-    Item  : "A. JSON Tag on fields (as now)" : Call : OBJTA
-    Item  : "B. XML Tag on fields"           : Call : OBJTB
-    Item  : "C. Plain JSON + JSON Tag"       : Call : OBJTC
-    Item  : "D. Plain JSON + XML Tag"        : Call : OBJTD
-    Item  : "E. HTTP JSONEx + JSON Tag"      : Call : OBJTE
+    Item  : "F. Tags on form and line"         : Call : OBJTF
+    Item  : "G. Tags on form, part and line"   : Call : OBJTG
+    Item  : "H. As F, without Plain JSON"      : Call : OBJTH
+    Item  : "I. As F, line repeated once"      : Call : OBJTI
 
-;; --- A: as the add-on does it now
-[Collection: OBJTAColl]
-    Data Source    : HTTP JSON : @@OBProbeURL + "/A"
-    Remote Request : OBJTARep : UTF8
-[Report: OBJTARep]
-    Form : OBJTAForm
-[Form: OBJTAForm]
-    Part : OBJTAPart
-[Part: OBJTAPart]
-    Line : OBJTALine
-[Line: OBJTALine]
-    Fields : OBJTAKind, OBJTAName
-[Field: OBJTAKind]
+;; One object to repeat the line over (the current company).
+[Collection: OBJTOneColl]
+    Type   : Company
+    Filter : OBJTCurrentCo
+[System: Formula]
+    OBJTCurrentCo : $Name = ##SVCurrentCompany
+
+;; --- F: JSON Tag on form and line
+[Collection: OBJTFColl]
+    Data Source    : HTTP JSON : @@OBProbeURL + "/F"
+    Remote Request : OBJTFRep : UTF8
+[Report: OBJTFRep]
+    Form : OBJTFForm
+    Plain JSON : Yes
+[Form: OBJTFForm]
+    Part : OBJTFPart
+    JSON Tag : "data"
+[Part: OBJTFPart]
+    Line : OBJTFLine
+[Line: OBJTFLine]
+    Fields : OBJTFKind, OBJTFName
+    JSON Tag : "rec"
+[Field: OBJTFKind]
     Set as   : "TEST"
     JSON Tag : "kind"
-[Field: OBJTAName]
+[Field: OBJTFName]
     Set as   : "probe"
     JSON Tag : "name"
-[Function: OBJTA]
-    01 : Walk Collection : OBJTAColl
+[Function: OBJTF]
+    01 : Walk Collection : OBJTFColl
     02 : End Walk
-    03 : Msg Box : "OrderBeat JSON test" : "A sent"
+    03 : Msg Box : "OrderBeat JSON test" : "F sent"
 
-;; --- B: XML Tag on fields, as in Tally's own POST example
-[Collection: OBJTBColl]
-    Data Source    : HTTP JSON : @@OBProbeURL + "/B"
-    Remote Request : OBJTBRep : UTF8
-[Report: OBJTBRep]
-    Form : OBJTBForm
-[Form: OBJTBForm]
-    Part : OBJTBPart
-[Part: OBJTBPart]
-    Line : OBJTBLine
-[Line: OBJTBLine]
-    Fields : OBJTBKind, OBJTBName
-[Field: OBJTBKind]
-    Set as  : "TEST"
-    XML Tag : "kind"
-[Field: OBJTBName]
-    Set as  : "probe"
-    XML Tag : "name"
-[Function: OBJTB]
-    01 : Walk Collection : OBJTBColl
-    02 : End Walk
-    03 : Msg Box : "OrderBeat JSON test" : "B sent"
-
-;; --- C: Plain JSON on the report, JSON Tag on fields
-[Collection: OBJTCColl]
-    Data Source    : HTTP JSON : @@OBProbeURL + "/C"
-    Remote Request : OBJTCRep : UTF8
-[Report: OBJTCRep]
-    Form       : OBJTCForm
+;; --- G: JSON Tag on form, part and line
+[Collection: OBJTGColl]
+    Data Source    : HTTP JSON : @@OBProbeURL + "/G"
+    Remote Request : OBJTGRep : UTF8
+[Report: OBJTGRep]
+    Form : OBJTGForm
     Plain JSON : Yes
-[Form: OBJTCForm]
-    Part : OBJTCPart
-[Part: OBJTCPart]
-    Line : OBJTCLine
-[Line: OBJTCLine]
-    Fields : OBJTCKind, OBJTCName
-[Field: OBJTCKind]
+[Form: OBJTGForm]
+    Part : OBJTGPart
+    JSON Tag : "data"
+[Part: OBJTGPart]
+    Line : OBJTGLine
+    JSON Tag : "part"
+[Line: OBJTGLine]
+    Fields : OBJTGKind, OBJTGName
+    JSON Tag : "rec"
+[Field: OBJTGKind]
     Set as   : "TEST"
     JSON Tag : "kind"
-[Field: OBJTCName]
+[Field: OBJTGName]
     Set as   : "probe"
     JSON Tag : "name"
-[Function: OBJTC]
-    01 : Walk Collection : OBJTCColl
+[Function: OBJTG]
+    01 : Walk Collection : OBJTGColl
     02 : End Walk
-    03 : Msg Box : "OrderBeat JSON test" : "C sent"
+    03 : Msg Box : "OrderBeat JSON test" : "G sent"
 
-;; --- D: Plain JSON on the report, XML Tag on fields
-[Collection: OBJTDColl]
-    Data Source    : HTTP JSON : @@OBProbeURL + "/D"
-    Remote Request : OBJTDRep : UTF8
-[Report: OBJTDRep]
-    Form       : OBJTDForm
+;; --- H: as F without Plain JSON
+[Collection: OBJTHColl]
+    Data Source    : HTTP JSON : @@OBProbeURL + "/H"
+    Remote Request : OBJTHRep : UTF8
+[Report: OBJTHRep]
+    Form : OBJTHForm
+[Form: OBJTHForm]
+    Part : OBJTHPart
+    JSON Tag : "data"
+[Part: OBJTHPart]
+    Line : OBJTHLine
+[Line: OBJTHLine]
+    Fields : OBJTHKind, OBJTHName
+    JSON Tag : "rec"
+[Field: OBJTHKind]
+    Set as   : "TEST"
+    JSON Tag : "kind"
+[Field: OBJTHName]
+    Set as   : "probe"
+    JSON Tag : "name"
+[Function: OBJTH]
+    01 : Walk Collection : OBJTHColl
+    02 : End Walk
+    03 : Msg Box : "OrderBeat JSON test" : "H sent"
+
+;; --- I: as F, the line repeated over one object
+[Collection: OBJTIColl]
+    Data Source    : HTTP JSON : @@OBProbeURL + "/I"
+    Remote Request : OBJTIRep : UTF8
+[Report: OBJTIRep]
+    Form : OBJTIForm
     Plain JSON : Yes
-[Form: OBJTDForm]
-    Part : OBJTDPart
-[Part: OBJTDPart]
-    Line : OBJTDLine
-[Line: OBJTDLine]
-    Fields : OBJTDKind, OBJTDName
-[Field: OBJTDKind]
-    Set as  : "TEST"
-    XML Tag : "kind"
-[Field: OBJTDName]
-    Set as  : "probe"
-    XML Tag : "name"
-[Function: OBJTD]
-    01 : Walk Collection : OBJTDColl
+[Form: OBJTIForm]
+    Part : OBJTIPart
+    JSON Tag : "data"
+[Part: OBJTIPart]
+    Line : OBJTILine
+    Scrolled : Vertical
+    Repeat   : OBJTILine : OBJTOneColl
+[Line: OBJTILine]
+    Fields : OBJTIKind, OBJTIName
+    JSON Tag : "rec"
+[Field: OBJTIKind]
+    Set as   : "TEST"
+    JSON Tag : "kind"
+[Field: OBJTIName]
+    Set as   : "probe"
+    JSON Tag : "name"
+[Function: OBJTI]
+    01 : Walk Collection : OBJTIColl
     02 : End Walk
-    03 : Msg Box : "OrderBeat JSON test" : "D sent"
-
-;; --- E: the newer HTTP JSONEx source (TallyPrime 7.0 and later)
-[Collection: OBJTEColl]
-    Data Source    : HTTP JSONEx : @@OBProbeURL + "/E"
-    Remote Request : OBJTARep : UTF8
-[Function: OBJTE]
-    01 : Walk Collection : OBJTEColl
-    02 : End Walk
-    03 : Msg Box : "OrderBeat JSON test" : "E sent"
+    03 : Msg Box : "OrderBeat JSON test" : "I sent"
