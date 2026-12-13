@@ -12,13 +12,28 @@ import (
 // Tally answers an export for the period it has loaded, which can be a past
 // year (or another company's): then this year's invoices, receipts and orders
 // are missing and balances stop at that year's end. Every export that sets no
-// dates is given one: from the start of last financial year (or when the books
-// begin, if later) to today.
+// dates is given the period OrderBeat sends with the settings (read_from,
+// read_to), started later if the books begin later. Until OrderBeat has
+// answered: from the start of last financial year to today.
 
 var (
 	booksFromMu   sync.Mutex
 	booksFromSeen = map[string]time.Time{} // company name -> books from
+	serverFrom    time.Time                // OrderBeat's period, when it sent one
+	serverTo      time.Time
 )
+
+// setServerPeriod keeps the period OrderBeat sent ("1-Apr-2025").
+func setServerPeriod(from, to string) {
+	f, errF := time.ParseInLocation("2-Jan-2006", strings.TrimSpace(from), time.Local)
+	t, errT := time.ParseInLocation("2-Jan-2006", strings.TrimSpace(to), time.Local)
+	if errF != nil || errT != nil || t.Before(f) {
+		return
+	}
+	booksFromMu.Lock()
+	serverFrom, serverTo = f, t
+	booksFromMu.Unlock()
+}
 
 var svCompanyRe = regexp.MustCompile(`</SVCURRENTCOMPANY>`)
 
@@ -28,7 +43,16 @@ func withPeriod(cfg Config, body string) string {
 		strings.Count(body, "</SVCURRENTCOMPANY>") != 1 || cfg.CompanyName == "" {
 		return body
 	}
+	booksFromMu.Lock()
+	sf, st := serverFrom, serverTo
+	booksFromMu.Unlock()
 	from, to := tallyPeriod(time.Now(), booksFrom(cfg))
+	if !sf.IsZero() {
+		from, to = sf, st
+		if b := booksFrom(cfg); !b.IsZero() && b.After(from) && !b.After(to) {
+			from = b
+		}
+	}
 	dates := fmt.Sprintf(`</SVCURRENTCOMPANY><SVFROMDATE TYPE="Date">%s</SVFROMDATE><SVTODATE TYPE="Date">%s</SVTODATE>`,
 		from.Format("2-Jan-2006"), to.Format("2-Jan-2006"))
 	return svCompanyRe.ReplaceAllLiteralString(body, dates)

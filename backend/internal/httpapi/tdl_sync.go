@@ -285,6 +285,8 @@ func (s *Server) handleTDLSyncStart(w http.ResponseWriter, r *http.Request) {
 		"units_count": 0, "groups_count": 0, "masters_count": 0, "vouchers_count": 0,
 		"ledger_from": 0, "item_from": 0, "voucher_from": 0, "sync_halted": "No", "halt_reason": "",
 	}
+	// Every time, not only when the settings change: "to" is today.
+	resp["read_from"], resp["read_to"] = tallyReadPeriod(time.Now())
 	// Flatten config too: TDL reads top-level fields most simply.
 	cfgFlat, _ := json.Marshal(cfg)
 	var cfgMap map[string]any

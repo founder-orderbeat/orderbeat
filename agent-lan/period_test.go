@@ -51,3 +51,20 @@ func TestParseBooksFrom(t *testing.T) {
 		t.Errorf("escaped name: %v", got)
 	}
 }
+
+func TestServerPeriod(t *testing.T) {
+	defer func() { serverFrom, serverTo = time.Time{}, time.Time{} }()
+	booksFromSeen["Old Co"] = time.Date(2019, 4, 1, 0, 0, 0, 0, time.Local)
+	booksFromSeen["Test-Sync"] = time.Date(2026, 4, 1, 0, 0, 0, 0, time.Local)
+	setServerPeriod("1-Apr-2025", "13-Dec-2026")
+	if got := withPeriod(Config{CompanyName: "Old Co"}, buildFiguresXML("X", "Ledger", "", "Old Co")); !strings.Contains(got, `<SVFROMDATE TYPE="Date">1-Apr-2025</SVFROMDATE><SVTODATE TYPE="Date">13-Dec-2026</SVTODATE>`) {
+		t.Errorf("OrderBeat's period: %s", got)
+	}
+	if got := withPeriod(Config{CompanyName: "Test-Sync"}, buildFiguresXML("X", "Ledger", "", "Test-Sync")); !strings.Contains(got, `<SVFROMDATE TYPE="Date">1-Apr-2026</SVFROMDATE><SVTODATE TYPE="Date">13-Dec-2026</SVTODATE>`) {
+		t.Errorf("books begin later: %s", got)
+	}
+	setServerPeriod("garbage", "13-Dec-2026") // ignored: the last good one stays
+	if serverFrom.Format("2006-01-02") != "2025-04-01" {
+		t.Errorf("bad period taken: %v", serverFrom)
+	}
+}

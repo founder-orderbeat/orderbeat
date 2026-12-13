@@ -263,6 +263,9 @@ type agentSyncConfig struct {
 	HistoryImport *historyImportReq `json:"history_import"`
 	TallyFields   tallyFieldsConfig `json:"tally_fields"`
 	TrackBatches  bool              `json:"track_batches"`
+	// The period to ask Tally for, decided by OrderBeat (period.go).
+	ReadFrom string `json:"read_from"`
+	ReadTo   string `json:"read_to"`
 }
 
 func fetchSyncConfig(cfg Config) agentSyncConfig {
@@ -283,6 +286,7 @@ func fetchSyncConfig(cfg Config) agentSyncConfig {
 	}
 	defer resp.Body.Close()
 	_ = json.NewDecoder(resp.Body).Decode(&out)
+	setServerPeriod(out.ReadFrom, out.ReadTo)
 	return out
 }
 

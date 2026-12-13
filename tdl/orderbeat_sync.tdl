@@ -133,6 +133,15 @@
     Type       : Logical
     Persistent : No
 
+;; The period OrderBeat says to read ("1-Apr-2025", "13-Dec-2026").
+[Variable: OBReadFrom]
+    Type       : String
+    Persistent : No
+
+[Variable: OBReadTo]
+    Type       : String
+    Persistent : No
+
 [Variable: OBMinutesSinceRun]
     Type       : Number
     Persistent : No
@@ -381,6 +390,8 @@
     OBRequiredVersion : ""
     OBRunning         : No
     OBPeriodSet       : No
+    OBReadFrom        : ""
+    OBReadTo          : ""
     OBMinutesSinceRun : 0
     OBTrigger         : "TIMER"
     OBCheckOnly       : "0"
@@ -563,6 +574,8 @@
     11 :    Set : OBLedgerFrom      : $$Number:$ledger_from
     12 :    Set : OBItemFrom        : $$Number:$item_from
     13 :    Set : OBVoucherFrom     : $$Number:$voucher_from
+    13a :   Set : OBReadFrom        : $read_from
+    13b :   Set : OBReadTo          : $read_to
     14 :    If  : $config_changed = "Yes"
     15 :       Set : OBAutoSync                   : $cfg_auto_sync
     16 :       Set : OBIntervalMin                : $$Number:$cfg_interval_minutes
@@ -632,13 +645,20 @@
     36 :    Call : OrderBeatEndRun
     37 :    Return
     38 : End If
-    ;; Read from when the books begin to today, whatever period is open:
-    ;; otherwise this year's invoices, receipts and orders can be missing.
+    ;; Read the period OrderBeat sends, whatever period is open: otherwise
+    ;; this year's invoices, receipts and orders can be missing. It starts
+    ;; later if the books begin later; without one, books' start to today.
     38a : Set : OBSavedFrom : ##SVFromDate
     38b : Set : OBSavedTo   : ##SVToDate
     38c : Set : OBPeriodSet : Yes
     38d : Set : SVFromDate  : $BooksFrom:Company:##SVCurrentCompany
     38e : Set : SVToDate    : $$MachineDate
+    38f : If : NOT $$IsEmpty:##OBReadFrom And NOT $$IsEmpty:##OBReadTo
+    38g :    Set : SVToDate : $$Date:##OBReadTo
+    38h :    If : $$Date:##OBReadFrom > $BooksFrom:Company:##SVCurrentCompany
+    38i :       Set : SVFromDate : $$Date:##OBReadFrom
+    38j :    End If
+    38k : End If
     39 : If : ##OBPushToTally = "Yes"
     40 :    Call : OrderBeatPushUnits
     41 :    Call : OrderBeatPushGroups

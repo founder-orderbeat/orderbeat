@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/orderbeat/backend-api/backend/internal/auth"
@@ -334,4 +335,21 @@ func (s *Server) handleTallyListsGet(w http.ResponseWriter, r *http.Request, cla
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// tallyReadPeriod is the period the connector and the add-on ask Tally for:
+// from 1 April of last financial year to today, India time, written as Tally
+// reads dates ("1-Apr-2025"). Tally otherwise answers for whatever year it has
+// loaded, which can be a past one. Each side starts later if its books do.
+func tallyReadPeriod(now time.Time) (from, to string) {
+	loc, err := time.LoadLocation("Asia/Kolkata")
+	if err != nil {
+		loc = time.FixedZone("IST", 5*3600+1800)
+	}
+	now = now.In(loc)
+	y := now.Year() - 1
+	if now.Month() < time.April {
+		y--
+	}
+	return time.Date(y, time.April, 1, 0, 0, 0, 0, loc).Format("2-Jan-2006"), now.Format("2-Jan-2006")
 }

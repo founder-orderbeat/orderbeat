@@ -138,3 +138,24 @@ func TestTallyAddonFigures(t *testing.T) {
 		t.Errorf("item GST 5, price 450, stock 50: %v", it)
 	}
 }
+
+// OrderBeat says which period both sync methods read from Tally.
+func TestTallyReadPeriod(t *testing.T) {
+	tn := w.B
+	key := agentKey(t, tn)
+	r, err := call("GET", "/v1/tdl/sync/start?check_only=1", key, nil, "X-Workspace-Code", tn.Workspace, "X-OrderBeat-TDL-Version", "13.33.0")
+	if err != nil || r.Status != 200 {
+		t.Fatalf("start: %v %s", err, r)
+	}
+	st := r.m(t)
+	c, err := call("GET", "/v1/sync/agent/config?company_id="+tn.CompanyID, key, nil, "X-Company-ID", tn.CompanyID)
+	if err != nil || c.Status != 200 {
+		t.Fatalf("config: %v %s", err, c)
+	}
+	cfg := c.m(t)
+	for _, m := range []map[string]any{st, cfg} {
+		if !strings.HasPrefix(str(m, "read_from"), "1-Apr-20") || str(m, "read_to") == "" {
+			t.Errorf("period: %q to %q", str(m, "read_from"), str(m, "read_to"))
+		}
+	}
+}

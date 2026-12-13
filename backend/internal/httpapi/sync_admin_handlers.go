@@ -249,6 +249,7 @@ func (s *Server) handleAgentSyncConfig(w http.ResponseWriter, r *http.Request) {
 	includedGroups["stock"] = expandSelection(includedGroups["stock"], tallyLists["stock_groups"])
 	includedGroups["godown"] = expandSelection(includedGroups["godown"], tallyLists["godowns"])
 
+	readFrom, readTo := tallyReadPeriod(time.Now())
 	allVch := append([]string{}, includedGroups["salesVch"]...)
 	allVch = append(allVch, includedGroups["receiptVch"]...)
 
@@ -268,6 +269,9 @@ func (s *Server) handleAgentSyncConfig(w http.ResponseWriter, r *http.Request) {
 		"included_ledger_groups_csv": strings.Join(includedGroups["ledger"], ","),
 		"included_stock_groups_csv":  strings.Join(includedGroups["stock"], ","),
 		"included_godowns_csv":       strings.Join(includedGroups["godown"], ","),
+		// The period to ask Tally for (tally_lists.go).
+		"read_from": readFrom,
+		"read_to":   readTo,
 		// Set when an admin asked for past sales invoices to be read from Tally.
 		"history_import": historyImport,
 		// Switchable fields to read, and work asked for on the Tally Fields page.

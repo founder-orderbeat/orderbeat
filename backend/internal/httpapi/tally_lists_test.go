@@ -3,6 +3,7 @@ package httpapi
 import (
 	"reflect"
 	"testing"
+	"time"
 )
 
 // Ledger groups as Test-Sync's TallyPrime reports them (a part).
@@ -53,6 +54,20 @@ func TestCleanTallyName(t *testing.T) {
 	for in, want := range map[string]string{"\x04 Primary": "Primary", "&#4; Primary": "Primary", " Retail Customers ": "Retail Customers"} {
 		if got := cleanTallyName(in); got != want {
 			t.Errorf("%q: %q", in, got)
+		}
+	}
+}
+
+func TestTallyReadPeriod(t *testing.T) {
+	ist := time.FixedZone("IST", 5*3600+1800)
+	for now, want := range map[time.Time][2]string{
+		time.Date(2026, 12, 13, 10, 0, 0, 0, ist):     {"1-Apr-2025", "13-Dec-2026"},
+		time.Date(2027, 2, 10, 10, 0, 0, 0, ist):      {"1-Apr-2025", "10-Feb-2027"},
+		time.Date(2026, 4, 1, 0, 30, 0, 0, ist):       {"1-Apr-2025", "1-Apr-2026"},
+		time.Date(2026, 3, 31, 20, 0, 0, 0, time.UTC): {"1-Apr-2025", "1-Apr-2026"}, // already 1 April in India
+	} {
+		if f, to := tallyReadPeriod(now); f != want[0] || to != want[1] {
+			t.Errorf("%v: %s..%s, want %v", now, f, to, want)
 		}
 	}
 }
